@@ -298,7 +298,7 @@ public class SqlTextWriterTests
             float singleNumber = 1.5f;
             int? nullableNumber = 12;
             object? missing = null;
-            var literal = new Value.SingleQuotedString("it's");
+            var literal = Value.SingleQuotedString.FromDecoded("it's");
             var raw = new StringBuilder("raw");
             if (indented)
             {

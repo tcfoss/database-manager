@@ -1,14 +1,20 @@
 using System.Text;
+using TcfOss.DatabaseManager.Core.Common;
 
 namespace TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
 internal static class StringLiteralEncodingHelpers
 {
-    /// <summary>
-    /// Replace escape sequences in a string with their actual characters
-    /// </summary>
-    /// <param name="text"></param>
-    /// <returns></returns>
+    public static Value.SingleQuotedString FromDecoded(string text)
+    {
+        return new Value.SingleQuotedString(Encode(text));
+    }
+
+    public static string Normalize(string text)
+    {
+        return Encode(Decode(text));
+    }
+
     public static string Decode(string text)
     {
         var result = new StringBuilder(text.Length);
@@ -46,11 +52,6 @@ internal static class StringLiteralEncodingHelpers
         return result.ToString();
     }
 
-    /// <summary>
-    /// Replace control characters in a string with their escape sequences
-    /// </summary>
-    /// <param name="text"></param>
-    /// <returns></returns>
     public static string Encode(string text)
     {
         var result = new StringBuilder(text.Length);

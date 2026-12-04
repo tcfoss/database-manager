@@ -1,4 +1,5 @@
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -112,7 +113,7 @@ public class PgCreateTypeParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("CREATE TYPE app.widget")]
     [InlineData("CREATE TYPE \"App\".\"Widget\"")]
     [InlineData("CREATE TYPE app.widget (INPUT = app.widget_in, OUTPUT = app.widget_out)")]
-    [InlineData("CREATE TYPE app.widget (OUTPUT = \"App\".\"WidgetOut\", \"input\" = 'WidgetIn')")]
+    [InlineData("CREATE TYPE app.widget (OUTPUT = \"App\".\"WidgetOut\", \"input\" = \"WidgetIn\")")]
     [InlineData("CREATE TYPE app.widget (INPUT = widget_in, OUTPUT = widget_out, INTERNALLENGTH = VARIABLE, ALIGNMENT = double, STORAGE = extended, PASSEDBYVALUE = false)")]
     public void BaseAndShellTypes_RoundTripSqlJsonAndFormatting(string sql)
     {
@@ -129,46 +130,84 @@ public class PgCreateTypeParserTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData("RECEIVE = \"App\".\"Read\"", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("SEND = app.write", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("TYPMOD_IN = app.mod_in", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("TYPMOD_OUT = app.mod_out", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("ANALYZE = app.analyze", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("ANALYSE = app.analyze", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("SUBSCRIPT = app.subscript", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("INTERNALLENGTH = 8", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("INTERNALLENGTH = -1", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("INTERNALLENGTH = +8", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("INTERNALLENGTH = VARIABLE", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("PASSEDBYVALUE", typeof(PgStatementBaseTypeOption.Flag))]
-    [InlineData("PASSEDBYVALUE = FALSE", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("ALIGNMENT = int4", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("ALIGNMENT = INT", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("STORAGE = 'extended'", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("LIKE = NUMERIC(10,2)", typeof(PgStatementBaseTypeOption.TypeReference))]
-    [InlineData("CATEGORY = 'U'", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("PREFERRED = TRUE", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("PREFERRED = off", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("PREFERRED", typeof(PgStatementBaseTypeOption.Flag))]
-    [InlineData("DEFAULT = 'it''s a value'", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("DEFAULT = $$opaque$$", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("DEFAULT = INT", typeof(PgStatementBaseTypeOption.Named))]
-    [InlineData("ELEMENT = \"App\".\"Element\"[]", typeof(PgStatementBaseTypeOption.TypeReference))]
-    [InlineData("DELIMITER = ';'", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("COLLATABLE = TRUE", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("COLLATABLE = 0", typeof(PgStatementBaseTypeOption.Literal))]
-    [InlineData("COLLATABLE", typeof(PgStatementBaseTypeOption.Flag))]
-    public void BaseTypes_PreserveOptionalClauses(string clause, Type optionType)
+    [InlineData("RECEIVE = \"App\".\"Read\"", typeof(PgStatementBaseTypeOption.Receive), "\"App\".\"Read\"")]
+    [InlineData("SEND = app.write", typeof(PgStatementBaseTypeOption.Send), "app.write")]
+    [InlineData("TYPMOD_IN = app.mod_in", typeof(PgStatementBaseTypeOption.TypmodIn), "app.mod_in")]
+    [InlineData("TYPMOD_OUT = app.mod_out", typeof(PgStatementBaseTypeOption.TypmodOut), "app.mod_out")]
+    [InlineData("ANALYZE = app.analyze", typeof(PgStatementBaseTypeOption.Analyze), "app.analyze")]
+    [InlineData("ANALYSE = app.analyze", typeof(PgStatementBaseTypeOption.Analyze), "app.analyze")]
+    [InlineData("SUBSCRIPT = app.subscript", typeof(PgStatementBaseTypeOption.Subscript), "app.subscript")]
+    [InlineData("INTERNALLENGTH = 8", typeof(PgStatementBaseTypeOption.InternalLength), 8u)]
+    [InlineData("INTERNALLENGTH = -1", typeof(PgStatementBaseTypeOption.InternalLength), "VARIABLE")]
+    [InlineData("INTERNALLENGTH = +8", typeof(PgStatementBaseTypeOption.InternalLength), 8u)]
+    [InlineData("INTERNALLENGTH = -01", typeof(PgStatementBaseTypeOption.InternalLength), "VARIABLE")]
+    [InlineData("INTERNALLENGTH = -0x1", typeof(PgStatementBaseTypeOption.InternalLength), "VARIABLE")]
+    [InlineData("INTERNALLENGTH = +32767", typeof(PgStatementBaseTypeOption.InternalLength), 32767u)]
+    [InlineData("INTERNALLENGTH = VARIABLE", typeof(PgStatementBaseTypeOption.InternalLength), "VARIABLE")]
+    [InlineData("PASSEDBYVALUE", typeof(PgStatementBaseTypeOption.PassedByValue), true)]
+    [InlineData("PASSEDBYVALUE = FALSE", typeof(PgStatementBaseTypeOption.PassedByValue), false)]
+    [InlineData("ALIGNMENT = int4", typeof(PgStatementBaseTypeOption.Alignment), "int4")]
+    [InlineData("ALIGNMENT = INT", typeof(PgStatementBaseTypeOption.Alignment), "int4")]
+    [InlineData("ALIGNMENT = 'double'", typeof(PgStatementBaseTypeOption.Alignment), "double")]
+    [InlineData("ALIGNMENT = E'int\\x34'", typeof(PgStatementBaseTypeOption.Alignment), "int4")]
+    [InlineData("ALIGNMENT = U&'int\\0032'", typeof(PgStatementBaseTypeOption.Alignment), "int2")]
+    [InlineData("STORAGE = 'extended'", typeof(PgStatementBaseTypeOption.Storage), "EXTENDED")]
+    [InlineData("STORAGE = E'ext\\x65nded'", typeof(PgStatementBaseTypeOption.Storage), "EXTENDED")]
+    [InlineData("STORAGE = plain", typeof(PgStatementBaseTypeOption.Storage), "PLAIN")]
+    [InlineData("LIKE = NUMERIC(10,2)", typeof(PgStatementBaseTypeOption.Like), "NUMERIC(10,2)")]
+    [InlineData("LIKE = \"App\".\"Template\"", typeof(PgStatementBaseTypeOption.Like), "\"App\".\"Template\"")]
+    [InlineData("CATEGORY = 'U'", typeof(PgStatementBaseTypeOption.Category), "U")]
+    [InlineData("CATEGORY = E'\\x55'", typeof(PgStatementBaseTypeOption.Category), "U")]
+    [InlineData("CATEGORY = U&'\\0055'", typeof(PgStatementBaseTypeOption.Category), "U")]
+    [InlineData("CATEGORY = $$U$$", typeof(PgStatementBaseTypeOption.Category), "U")]
+    [InlineData("CATEGORY = ''''", typeof(PgStatementBaseTypeOption.Category), "'")]
+    [InlineData("PREFERRED = TRUE", typeof(PgStatementBaseTypeOption.Preferred), true)]
+    [InlineData("PREFERRED = off", typeof(PgStatementBaseTypeOption.Preferred), false)]
+    [InlineData("PREFERRED = 'yes'", typeof(PgStatementBaseTypeOption.Preferred), true)]
+    [InlineData("PREFERRED", typeof(PgStatementBaseTypeOption.Preferred), true)]
+    [InlineData("DEFAULT = 'it''s a value'", typeof(PgStatementBaseTypeOption.Default), "it's a value")]
+    [InlineData("DEFAULT = $$opaque$$", typeof(PgStatementBaseTypeOption.Default), "opaque")]
+    [InlineData("DEFAULT = INT", typeof(PgStatementBaseTypeOption.Default), "INT")]
+    [InlineData("DEFAULT = -3.50", typeof(PgStatementBaseTypeOption.Default), "-3.50")]
+    [InlineData("DEFAULT = +8", typeof(PgStatementBaseTypeOption.Default), "8")]
+    [InlineData("DEFAULT = -0x10", typeof(PgStatementBaseTypeOption.Default), "-16")]
+    [InlineData("ELEMENT = \"App\".\"Element\"[]", typeof(PgStatementBaseTypeOption.Element), "\"App\".\"Element\"[]")]
+    [InlineData("DELIMITER = ';'", typeof(PgStatementBaseTypeOption.Delimiter), ";")]
+    [InlineData("DELIMITER = E'\\x3b'", typeof(PgStatementBaseTypeOption.Delimiter), ";")]
+    [InlineData("DELIMITER = U&'\\003b'", typeof(PgStatementBaseTypeOption.Delimiter), ";")]
+    [InlineData("COLLATABLE = TRUE", typeof(PgStatementBaseTypeOption.Collatable), true)]
+    [InlineData("COLLATABLE = 0", typeof(PgStatementBaseTypeOption.Collatable), false)]
+    [InlineData("COLLATABLE = 1", typeof(PgStatementBaseTypeOption.Collatable), true)]
+    [InlineData("COLLATABLE", typeof(PgStatementBaseTypeOption.Collatable), true)]
+    public void BaseTypes_PreserveOptionalClauses(string clause, Type optionType, object expectedValue)
     {
         string sql = $"CREATE TYPE app.widget (INPUT = app.widget_in, OUTPUT = app.widget_out, {clause})";
         var statement = Assert.IsType<CreateType.PgBase>(ParseStatement(sql));
 
         Assert.Equal(3, statement.Options.Count);
         Assert.IsType(optionType, statement.Options[2]);
+        object value = statement.Options[2] switch
+        {
+            PgStatementBaseTypeOption.Function option => option.Value.ToSql(),
+            PgStatementBaseTypeOption.TypeReference option => option.Value.ToSql(),
+            PgStatementBaseTypeOption.InternalLength option when option.Length is PgInternalTypeLength.Fixed fx => fx.Value,
+            PgStatementBaseTypeOption.InternalLength option when option.Length is PgInternalTypeLength.Variable => "VARIABLE",
+            PgStatementBaseTypeOption.Boolean option => option.Value,
+            PgStatementBaseTypeOption.Text option => option.Value.GetDecodedText(),
+            PgStatementBaseTypeOption.Alignment option => option.Value.ToString(),
+            PgStatementBaseTypeOption.Storage option => option.Value.ToString(),
+            _ => throw new InvalidOperationException("Unexpected option")
+        };
+        Assert.Equal(expectedValue, value);
+        if (clause.StartsWith("CATEGORY = E'", StringComparison.Ordinal)
+            || clause.StartsWith("DELIMITER = E'", StringComparison.Ordinal))
+        {
+            Assert.IsType<Value.EscapeString>(Assert.IsType<PgStatementBaseTypeOption.Text>(statement.Options[2], exactMatch: false).Value);
+        }
         Assert.Equal(PgBaseTypeOptionName.Input, statement.Options[0].Name);
-        Assert.Equal("app.widget_in", Assert.IsType<PgStatementBaseTypeOption.Named>(statement.Options[0]).Value.ToSql());
+        Assert.Equal("app.widget_in", Assert.IsType<PgStatementBaseTypeOption.Input>(statement.Options[0]).Value.ToSql());
         Assert.Equal(PgBaseTypeOptionName.Output, statement.Options[1].Name);
-        Assert.Equal("app.widget_out", Assert.IsType<PgStatementBaseTypeOption.Named>(statement.Options[1]).Value.ToSql());
+        Assert.Equal("app.widget_out", Assert.IsType<PgStatementBaseTypeOption.Output>(statement.Options[1]).Value.ToSql());
         string expectedClause = clause.StartsWith("ANALYSE", StringComparison.Ordinal)
             ? clause.Replace("ANALYSE", "ANALYZE", StringComparison.Ordinal)
             : clause;
@@ -232,6 +271,78 @@ public class PgCreateTypeParserTests : ParserTestsBase<PgLexer, PgParser>
     public void BaseAndShellTypes_RejectMalformedSyntax(string sql)
     {
         Assert.ThrowsAny<ParseException>(() => ParseStatements(sql));
+    }
+
+    [Theory]
+    [InlineData("PREFERRED = perhaps")]
+    [InlineData("INTERNALLENGTH = 0")]
+    [InlineData("INTERNALLENGTH = -2")]
+    [InlineData("INTERNALLENGTH = 1.5")]
+    [InlineData("INTERNALLENGTH = 2147483648")]
+    [InlineData("INTERNALLENGTH = 32768")]
+    [InlineData("INTERNALLENGTH = '8'")]
+    [InlineData("ALIGNMENT = unknown")]
+    [InlineData("ALIGNMENT = 4")]
+    [InlineData("ALIGNMENT = +4")]
+    [InlineData("ALIGNMENT = \"int4\"")]
+    [InlineData("STORAGE = DEFAULT")]
+    [InlineData("STORAGE = 1")]
+    [InlineData("STORAGE = -1")]
+    [InlineData("STORAGE = \"plain\"")]
+    [InlineData("CATEGORY = ''")]
+    [InlineData("CATEGORY = 'UU'")]
+    [InlineData("CATEGORY = 'é'")]
+    [InlineData("CATEGORY = E'\\n'")]
+    [InlineData("DELIMITER = ''")]
+    [InlineData("DELIMITER = ';;'")]
+    [InlineData("DELIMITER = 'é'")]
+    [InlineData("DELIMITER = E'\\x00'")]
+    [InlineData("INPUT = 'invalid name here'")]
+    [InlineData("INPUT = '\"unterminated'")]
+    [InlineData("LIKE = 'template'")]
+    [InlineData("LIKE = E'template'")]
+    [InlineData("LIKE = U&'template'")]
+    [InlineData("LIKE = $$template$$")]
+    [InlineData("ELEMENT = 'integer'")]
+    [InlineData("ELEMENT = E'integer'")]
+    [InlineData("ELEMENT = U&'integer'")]
+    [InlineData("ELEMENT = $$integer$$")]
+    [InlineData("ELEMENT = 'int trailing'")]
+    public void BaseTypes_RejectInvalidOptionValues(string option)
+    {
+        string otherOptions = option.StartsWith("INPUT", StringComparison.Ordinal) ? "" : "INPUT = widget_in, ";
+        string sql = $"CREATE TYPE widget ({otherOptions}OUTPUT = widget_out, {option})";
+        string value = option[(option.IndexOf('=', StringComparison.Ordinal) + 1)..].TrimStart();
+
+        var error = Assert.ThrowsAny<ParseException>(() => ParseStatements(sql));
+
+        var formatted = new ParseException.WithText(error, "type.sql", sql);
+        Assert.Contains("\n" + new string(' ', sql.LastIndexOf(value, StringComparison.Ordinal)) + "^", formatted.Message);
+    }
+
+    [Theory]
+    [InlineData("INPUT")]
+    [InlineData("OUTPUT")]
+    [InlineData("RECEIVE")]
+    [InlineData("SEND")]
+    [InlineData("TYPMOD_IN")]
+    [InlineData("TYPMOD_OUT")]
+    [InlineData("ANALYZE")]
+    [InlineData("SUBSCRIPT")]
+    public void BaseTypes_RejectStringLiteralFunctionNames(string optionName)
+    {
+        string requiredOptions = optionName switch
+        {
+            "INPUT" => "OUTPUT = widget_out",
+            "OUTPUT" => "INPUT = widget_in",
+            _ => "INPUT = widget_in, OUTPUT = widget_out"
+        };
+        string[] literals = ["'handler'", "E'handler'", "U&'handler'", "$$handler$$"];
+        foreach (string literal in literals)
+        {
+            Assert.ThrowsAny<ParseException>(() =>
+                ParseStatements($"CREATE TYPE widget ({requiredOptions}, {optionName} = {literal})"));
+        }
     }
 
     [Theory]

@@ -78,7 +78,6 @@ public abstract class ParserBase : IParser
 
         AttachStatementMetadata(statement, token, state);
         return AttachLabelToStatement(statement, state);
-
     }
 
     protected virtual Statement ParseNormalStatement(ParserState state, Token token)

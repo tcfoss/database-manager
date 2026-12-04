@@ -35,29 +35,29 @@ public abstract class DefinitionBuilder<TDefinition, TConfig, TSchemaMapping>(TC
     // ReSharper restore MemberCanBeProtected.Global
     // ReSharper restore UnusedMemberInSuper.Global
 
-    protected ObjectNameAndHandle GetName<T>(T statement, SchemaIdentifier activeSchemaId)
+    protected ObjectNameAndHandle GetName<T>(T statement, SchemaIdentifier activeSchemaId, string? nameScope = null)
         where T : ICreateStatement
     {
         ObjectIdentifier objectId = ComponentNormalizer.NormalizeObjectIdentifier(
             ObjectIdentifier.FromObjectName(statement.Name, activeSchemaId, QuoteStyle));
-        ObjectHandle handle = ObjectHandle.Create(statement.Name, activeSchemaId, _nameHandling);
+        ObjectHandle handle = ObjectHandle.Create(statement.Name, activeSchemaId, _nameHandling, nameScope);
 
         return new ObjectNameAndHandle(objectId, handle);
     }
 
-    protected ObjectNameAndHandle GetName(Identifier name, SchemaIdentifier activeSchemaId)
+    protected ObjectNameAndHandle GetName(Identifier name, SchemaIdentifier activeSchemaId, string? nameScope = null)
     {
         ObjectIdentifier objectId = ComponentNormalizer.NormalizeObjectIdentifier(
             ObjectIdentifier.FromIdentifier(name, activeSchemaId, QuoteStyle));
-        ObjectHandle handle = ObjectHandle.Create(objectId, _nameHandling);
+        ObjectHandle handle = ObjectHandle.Create(objectId, _nameHandling, nameScope);
 
         return new ObjectNameAndHandle(objectId, handle);
     }
 
-    protected ObjectNameAndHandle GetAndValidateName<T>(T statement, SchemaIdentifier activeSchemaId, SourceRef? sourceRef)
+    protected ObjectNameAndHandle GetAndValidateName<T>(T statement, SchemaIdentifier activeSchemaId, SourceRef? sourceRef, string? nameScope = null)
         where T : ICreateStatement
     {
-        ObjectNameAndHandle nameAndHandle = GetName(statement, activeSchemaId);
+        ObjectNameAndHandle nameAndHandle = GetName(statement, activeSchemaId, nameScope);
 
         if (!ObjectHandles.Add(nameAndHandle.Key))
         {
@@ -67,9 +67,9 @@ public abstract class DefinitionBuilder<TDefinition, TConfig, TSchemaMapping>(TC
         return nameAndHandle;
     }
 
-    protected ObjectNameAndHandle GetAndValidateName(Identifier name, SchemaIdentifier activeSchemaId, SourceRef? sourceRef)
+    protected ObjectNameAndHandle GetAndValidateName(Identifier name, SchemaIdentifier activeSchemaId, SourceRef? sourceRef, string? nameScope = null)
     {
-        ObjectNameAndHandle nameAndHandle = GetName(name, activeSchemaId);
+        ObjectNameAndHandle nameAndHandle = GetName(name, activeSchemaId, nameScope);
 
         if (!ObjectHandles.Add(nameAndHandle.Key))
         {

@@ -49,7 +49,7 @@ public class FormatComponentsTests
         PgRoutineSetting[] settings =
         [
             new PgRoutineSetting.FromCurrent(name),
-            new PgRoutineSetting.ToValues(name, [new Value.SingleQuotedString("it's"), new Value.Number("2", false)])
+            new PgRoutineSetting.ToValues(name, [Value.SingleQuotedString.FromDecoded("it's"), new Value.Number("2", false)])
         ];
         string[] expected = ["SET app.mode FROM CURRENT", "SET app.mode TO 'it''s', 2"];
         for (int index = 0; index < settings.Length; index++)
@@ -70,7 +70,7 @@ public class FormatComponentsTests
             new PgStatementTriggerArgument.Named(new Identifier("Quoted", QuoteStyle.Ansi)),
             new PgStatementTriggerArgument.Literal(new Value.Number("1", false)),
             new PgStatementTriggerArgument.Literal(new Value.SingleQuotedString("1")),
-            new PgStatementTriggerArgument.Literal(new Value.SingleQuotedString("it's"))
+            new PgStatementTriggerArgument.Literal(Value.SingleQuotedString.FromDecoded("it's"))
         ];
         string[] expected = ["plain", "\"Quoted\"", "1", "'1'", "'it''s'"];
         for (int index = 0; index < arguments.Length; index++)
@@ -385,7 +385,7 @@ public class FormatComponentsTests
 
     [Theory]
     [InlineData("!", " ESCAPE '!'")]
-    [InlineData("'", " ESCAPE ''''")]
+    [InlineData("''", " ESCAPE ''''")]
     public void PatternEscapeCharacter_FormatsLiteral(string value, string expected)
     {
         var escape = new PatternEscape.Character(value);

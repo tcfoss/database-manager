@@ -15,7 +15,7 @@
     <PackageVersion Include="TestableIO.System.IO.Abstractions" Version="22.3.0" />
     <PackageVersion Include="TestableIO.System.IO.Abstractions.Wrappers" Version="22.3.0" />
     <PackageVersion Include="TcfOss.DataStructures" Version="2.0.0" />
-    <PackageVersion Include="TcfOss.StringEnumGenerator" Version="1.2.1" />
+    <PackageVersion Include="TcfOss.StringEnumGenerator" Version="1.2.2" />
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
   <!-- Application Dependencies -->
@@ -30,7 +30,7 @@
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <PackageVersion Include="MinVer" Version="7.0.0" PrivateAssets="All" />
+    <PackageVersion Include="MinVer" Version="7.0.0" />
   </ItemGroup>
   <!-- Database Providers -->
   <ItemGroup>

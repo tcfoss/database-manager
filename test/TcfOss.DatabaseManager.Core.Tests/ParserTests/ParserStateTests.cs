@@ -64,6 +64,23 @@ public static class ParserStateTests
     }
 
     [Theory]
+    [InlineData(-1, 2, 1)]
+    [InlineData(-2, 1, 2)]
+    [InlineData(-10, 0, 3)]
+    [InlineData(1, 1, 2)]
+    [InlineData(10, 3, 0)]
+    public static void PeekFromN_ReturnsConsumedTokensFromAbsoluteOrRelativePosition(int offset, int start, int count)
+    {
+        Token[] tokens = TokenSet1;
+        var state = new ParserState(Grammar.All, tokens);
+        state.Next();
+        state.Next();
+        state.Next();
+
+        Assert.True(state.PeekFromN(offset).SequenceEqual(tokens.AsSpan(start, count)));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(1)]
     [InlineData(4)]

@@ -214,4 +214,25 @@ public class SourceManagerTests
 
         Assert.Equal(expected, actual);
     }
+
+    [Fact]
+    public void RegisterObject_KeepsSourcesWithDifferentNameScopesIndependent()
+    {
+        var manager = new SourceManager();
+        ObjectHandle relation = MakeHandle("shared_name");
+        ObjectHandle type = relation with { NameScope = "type" };
+        var relationSource = new SourceRef(0, 0, 10);
+        var typeSource = new SourceRef(1, 0, 20);
+        manager.RegisterObject(relation, relationSource);
+        manager.RegisterObject(type, typeSource);
+
+        Assert.Equal(relationSource, manager.GetSourceRef(relation));
+        Assert.Equal(typeSource, manager.GetSourceRef(type));
+
+        var replacement = new SourceRef(2, 0, 30);
+        manager.RegisterObject(relation, replacement);
+
+        Assert.Equal(replacement, manager.GetSourceRef(relation));
+        Assert.Equal(typeSource, manager.GetSourceRef(type));
+    }
 }

@@ -14,7 +14,8 @@ public class ParserState
     private readonly Token[] _tokens;
     private readonly int _tokenCount;
     private readonly Eof _finalEof;
-    private int _position;
+
+    public int Position { get; private set; }
 
     public int SourceId { get; }
 
@@ -57,7 +58,7 @@ public class ParserState
 
     public Token PeekNth(int n)
     {
-        int target = _position + n;
+        int target = Position + n;
         if ((uint)target >= (uint)_tokenCount)
         {
             return _finalEof;
@@ -71,16 +72,22 @@ public class ParserState
     /// <returns></returns>
     public Token Peek()
     {
-        if ((uint)_position >= (uint)_tokenCount)
+        if ((uint)Position >= (uint)_tokenCount)
         {
             return _finalEof;
         }
-        return _tokens[_position];
+        return _tokens[Position];
     }
 
     public ReadOnlySpan<Token> PeekN(int n)
     {
-        return _tokens.AsSpan(_position, Math.Min(n, _tokenCount - _position));
+        return _tokens.AsSpan(Position, Math.Min(n, _tokenCount - Position));
+    }
+
+    public ReadOnlySpan<Token> PeekFromN(int n)
+    {
+        int start = n < 0 ? Math.Max(Position + n, 0) : Math.Min(n, Position);
+        return _tokens.AsSpan(start, Position - start);
     }
 
     public bool PeekIs<T>() where T : Token
@@ -122,11 +129,11 @@ public class ParserState
     /// <returns></returns>
     public Token Next()
     {
-        if ((uint)_position >= (uint)_tokenCount)
+        if ((uint)Position >= (uint)_tokenCount)
         {
             return _finalEof;
         }
-        return _tokens[_position++];
+        return _tokens[Position++];
     }
 
     /// <summary>
@@ -134,9 +141,9 @@ public class ParserState
     /// </summary>
     public void Rewind()
     {
-        if (_position > 0)
+        if (Position > 0)
         {
-            _position--;
+            Position--;
         }
     }
 
@@ -167,13 +174,13 @@ public class ParserState
     /// <returns></returns>
     public bool ParseKeywordsAll(params ReadOnlySpan<Keyword> keywords)
     {
-        int position = _position;
+        int position = Position;
 
         foreach (Keyword kw in keywords)
         {
             if (!ParseKeyword(kw))
             {
-                _position = position;
+                Position = position;
                 return false;
             }
         }
@@ -234,7 +241,7 @@ public class ParserState
     public List<Keyword> ParseKeywordSequence(params ReadOnlySpan<KeywordSearchCondition> keywords)
     {
         List<Keyword>? keywordsFound = null;
-        int position = _position;
+        int position = Position;
         foreach (KeywordSearchCondition keywordCondition in keywords)
         {
             switch (keywordCondition)
@@ -249,7 +256,7 @@ public class ParserState
                     }
                     else
                     {
-                        _position = position;
+                        Position = position;
                         keywordsFound?.Clear();
                         return keywordsFound ?? [];
                     }
@@ -266,7 +273,7 @@ public class ParserState
                     }
                     else
                     {
-                        _position = position;
+                        Position = position;
                         keywordsFound?.Clear();
                         return keywordsFound ?? [];
                     }
@@ -369,7 +376,7 @@ public class ParserState
 
     public bool TryParse<T>(Func<ParserState, T?> parse, [NotNullWhen(true)] out T? result) where T : class
     {
-        int position = _position;
+        int position = Position;
 
         try
         {
@@ -380,12 +387,12 @@ public class ParserState
                 return true;
             }
 
-            _position = position;
+            Position = position;
             result = null;
         }
         catch (ParseException)
         {
-            _position = position;
+            Position = position;
             result = null;
         }
         return result != null;

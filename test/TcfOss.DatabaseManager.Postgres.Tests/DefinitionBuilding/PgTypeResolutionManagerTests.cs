@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
@@ -25,9 +26,9 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig();
         var names = new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "app", "mood")] = ObjectIdentifier.FromStrings("catalog", "app", "mood"),
-            [new ObjectHandle("catalog", "public", "mood")] = ObjectIdentifier.FromStrings("catalog", "public", "mood"),
-            [new ObjectHandle("catalog", "App", "Mood")] = ObjectIdentifier.FromStrings("catalog", "App", "Mood", QuoteStyle.Ansi),
+            [new ObjectHandle("catalog", "app", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "app", "mood"),
+            [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood"),
+            [new ObjectHandle("catalog", "App", "Mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "App", "Mood", QuoteStyle.Ansi),
         };
         var manager = new PgTypeResolutionManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
@@ -73,7 +74,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig() with { SearchPath = [new Identifier("absent")] };
         var names = new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "mood")] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
+            [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
         var manager = new PgTypeResolutionManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
@@ -87,7 +88,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig();
         var names = new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "mood")] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
+            [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
         var manager = new PgTypeResolutionManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
@@ -103,7 +104,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig() with { SearchPath = [new Identifier("App", QuoteStyle.Ansi)] };
         var names = new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "App", "mood")] = ObjectIdentifier.FromStrings("catalog", "App", "mood", QuoteStyle.Ansi)
+            [new ObjectHandle("catalog", "App", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "App", "mood", QuoteStyle.Ansi)
         };
         var manager = new PgTypeResolutionManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
@@ -119,7 +120,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig() with { SearchPath = [] };
         var names = new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "mood")] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
+            [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
         var manager = new PgTypeResolutionManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
@@ -176,7 +177,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig();
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "app", "mood")] = ObjectIdentifier.FromStrings("catalog", "app", "mood")
+            [new ObjectHandle("catalog", "app", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "app", "mood")
         });
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood[][]"));
 
@@ -192,8 +193,8 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         var config = CreateConfig();
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "app", "mood")] = ObjectIdentifier.FromStrings("catalog", "app", "mood"),
-            [new ObjectHandle("catalog", "public", "mood")] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
+            [new ObjectHandle("catalog", "app", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "app", "mood"),
+            [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         });
         var activeSchema = new SchemaIdentifier("public", config.Catalog);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));

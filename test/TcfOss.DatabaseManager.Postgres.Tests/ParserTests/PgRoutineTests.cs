@@ -583,7 +583,10 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
             Assert.Contains(literal, statement.ToSql());
         }
         ParserState state = GetState(literal);
-        Assert.Equal(Assert.IsType<DollarQuotedStringLiteral>(state.Peek()).Value, ValueParser.ParseLiteralString(state));
+        string decoded = Assert.IsType<DollarQuotedStringLiteral>(state.Peek()).Value;
+        var ordinary = new Value.SingleQuotedString(ValueParser.ParseLiteralString(state));
+        Assert.Equal(decoded, ordinary.GetDecodedText());
+        Assert.Contains(ordinary.ToSql(), ParseStatement("SELECT " + ordinary.ToSql()).ToSql());
     }
 
     [Theory]

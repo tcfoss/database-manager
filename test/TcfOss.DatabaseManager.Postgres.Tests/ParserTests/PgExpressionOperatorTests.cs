@@ -266,10 +266,13 @@ public class PgExpressionOperatorTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void UnicodeStrings_LiteralStringConsumersReceiveDecodedText()
+    public void UnicodeStrings_LiteralStringConsumersReceiveOrdinaryLiteralContents()
     {
         var state = new ParserState(Grammar.Pg | Grammar.PgPl, [.. new PgLexer().Tokenize("U&'it''s !00e9' UESCAPE '!'")]);
-        Assert.Equal("it's \u00e9", ValueParser.ParseLiteralString(state));
+        string encoded = ValueParser.ParseLiteralString(state);
+        Assert.Equal("it''s \u00e9", encoded);
+        var expression = Assert.IsType<LiteralValue>(ParseExpression(new Core.Common.Value.SingleQuotedString(encoded).ToSql()));
+        Assert.Equal("it's \u00e9", Assert.IsType<Core.Common.Value.SingleQuotedString>(expression.Value).GetDecodedText());
 
         state = new ParserState(Grammar.Pg | Grammar.PgPl, [.. new PgLexer().Tokenize("U&'\\0041'")]);
         Assert.Equal("A", ValueParser.ParseLiteralStringOptionalQuotes(state));

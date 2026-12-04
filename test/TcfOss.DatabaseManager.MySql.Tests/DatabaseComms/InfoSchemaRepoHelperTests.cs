@@ -268,21 +268,23 @@ public class InfoSchemaRepoHelperTests
     [InlineData("VARCHAR(20)", "NULL")]
     [InlineData("VARCHAR(20)", "123")]
     [InlineData("VARCHAR(20)", "")]
-    [InlineData("VARCHAR(20)", "a''b")]
-    [InlineData("VARCHAR(20)", "a'b\\c")]
+    [InlineData("VARCHAR(20)", "a''b", @"'a\'\'b'")]
+    [InlineData("VARCHAR(20)", "a'b\\c", @"'a\'b\\c'")]
     [InlineData("DATE", "2024-01-01")]
     [InlineData("DATETIME(6)", "2024-01-01 12:34:56.123456")]
     [InlineData("TIMESTAMP", "2024-01-01 12:34:56")]
     [InlineData("TIME(6)", "-12:34:56.123456")]
     [InlineData("ENUM('a', 'b')", "a")]
     [InlineData("SET('a', 'b')", "a,b")]
-    public void ColumnDefault_PreservesUnquotedLiteral(string dataType, string text)
+    public void ColumnDefault_PreservesUnquotedLiteral(string dataType, string text, string? expectedSql = null)
     {
         var repoHelper = new InfoSchemaRepoHelper(_lexer, _parser, QuoteStyle.Backticks);
 
-        ColumnOption.ColumnDefault? actual = repoHelper.ParseColumnDefault(text, false, repoHelper.ParseDataType(dataType), "", false);
+        var actual = Assert.IsType<ColumnOption.ColumnDefault.DefaultValue>(
+            repoHelper.ParseColumnDefault(text, false, repoHelper.ParseDataType(dataType), "", false));
 
-        Assert.Equal(new ColumnOption.ColumnDefault.DefaultValue(new Value.SingleQuotedString(text)), actual);
+        Assert.Equal(expectedSql ?? $"'{text}'", actual.Value.ToSql());
+        Assert.Equal(actual, repoHelper.ParseColumnDefault(actual.Value.ToSql(), false));
     }
 
     [Theory]

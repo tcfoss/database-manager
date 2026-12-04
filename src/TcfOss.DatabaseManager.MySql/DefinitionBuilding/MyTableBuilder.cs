@@ -513,7 +513,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         ColumnOption.ColumnDefault normalized = NormalizeDefault(defaultOption);
         if (normalized is ColumnOption.ColumnDefault.DefaultValue { Value: Value.SingleQuotedString text } value)
         {
-            return value with { NormalizedValue = new Value.SingleQuotedString(StringLiteralEncodingHelpers.Decode(text.Value)) };
+            return value with { NormalizedValue = new Value.SingleQuotedString(StringLiteralEncodingHelpers.Normalize(text.Value)) };
         }
         return normalized;
     }

@@ -129,4 +129,40 @@ public class ObjectHandleTests
         Assert.True(a >= a2);
         Assert.False(a >= b);
     }
+
+    [Theory]
+    [InlineData("Tbl")]
+    [InlineData("Other.Tbl")]
+    [InlineData("Cat.Other.Tbl")]
+    public void Create_PreservesNameScopeWithoutApplyingIdentifierNormalization(string name)
+    {
+        var objectName = new ObjectName([.. name.Split('.').Select(part => new Identifier(part))]);
+        ObjectHandle unscoped = ObjectHandle.Create(objectName, s_schema, NameHandling.Lowercase);
+        ObjectHandle expected = unscoped with { NameScope = "Type" };
+
+        Assert.Equal(expected, ObjectHandle.Create(objectName, s_schema, NameHandling.Lowercase, "Type"));
+        Assert.Equal(expected, ObjectHandle.Create(objectName.Values, s_schema, NameHandling.Lowercase, "Type"));
+        ObjectIdentifier identifier = ObjectIdentifier.FromObjectName(objectName, s_schema, null);
+        Assert.Equal(expected, ObjectHandle.Create(identifier, NameHandling.Lowercase, "Type"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("type")]
+    public void NameScope_DistinguishesDictionaryAndSortedSetKeys(string? otherScope)
+    {
+        var handle = new ObjectHandle("cat", "sch", "name", "Type");
+        ObjectHandle other = handle with { NameScope = otherScope };
+        var dictionary = new Dictionary<ObjectHandle, int> { [handle] = 1, [other] = 2 };
+        var sorted = new SortedSet<ObjectHandle> { handle, other };
+
+        Assert.NotEqual(handle, other);
+        Assert.Equal(1, dictionary[handle]);
+        Assert.Equal(2, dictionary[other]);
+        Assert.Equal(2, sorted.Count);
+        Assert.NotEqual(0, handle.CompareTo(other));
+        Assert.Equal(-Math.Sign(handle.CompareTo(other)), Math.Sign(other.CompareTo(handle)));
+        Assert.Equal(0, handle.CompareTo(handle with { }));
+    }
 }

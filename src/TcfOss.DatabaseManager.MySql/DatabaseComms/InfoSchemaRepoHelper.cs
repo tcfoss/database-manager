@@ -144,9 +144,9 @@ public partial class InfoSchemaRepoHelper(ILexer lexer, IParser parser, QuoteSty
             or DataTypeClass.Date or DataTypeClass.DateTime or DataTypeClass.Time
             or DataTypeClass.Enum or DataTypeClass.Set)
         {
-            return new ColumnOption.ColumnDefault.DefaultValue(new Value.SingleQuotedString(StringLiteralEncodingHelpers.Encode(text)))
+            return new ColumnOption.ColumnDefault.DefaultValue(StringLiteralEncodingHelpers.FromDecoded(text))
             {
-                NormalizedValue = new Value.SingleQuotedString(text)
+                NormalizedValue = StringLiteralEncodingHelpers.FromDecoded(text)
             };
         }
 
@@ -188,7 +188,7 @@ public partial class InfoSchemaRepoHelper(ILexer lexer, IParser parser, QuoteSty
             {
                 return new ColumnOption.ColumnDefault.DefaultValue(val)
                 {
-                    NormalizedValue = new Value.SingleQuotedString(StringLiteralEncodingHelpers.Decode(textValue.Value))
+                    NormalizedValue = textValue with { Value = StringLiteralEncodingHelpers.Normalize(textValue.Value) }
                 };
             }
             return new ColumnOption.ColumnDefault.DefaultValue(val);

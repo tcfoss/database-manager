@@ -926,6 +926,7 @@ public enum Keyword
     VARBINARY,
     VARBIT,
     VARCHAR,
+    VARIABLE,
     VARIABLES,
     VARIADIC,
     VARYING,

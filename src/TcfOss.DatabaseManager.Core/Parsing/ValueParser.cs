@@ -11,6 +11,10 @@ public class ValueParser
 {
     public static Value ParseValue(ParserState state)
     {
+        if (state.Peek() is Plus or Minus)
+        {
+            return ParseNumericValue(state);
+        }
         Token token = state.Next();
 
         return token switch
@@ -72,6 +76,17 @@ public class ValueParser
         };
     }
 
+    public static Value.StringBasedValue ParseStringValueOptionalQuotes(ParserState state)
+    {
+        if (state.Peek() is Word { QuoteStyle: QuoteStyle.None, Sigil: SigilKind.None } word)
+        {
+            state.Next();
+            return new Value.SingleQuotedString(word.Value);
+        }
+        return ParseStringValue(state);
+    }
+
+    /// <summary>Returns encoded contents suitable for an ordinary single-quoted SQL literal.</summary>
     public static string ParseLiteralString(ParserState state)
     {
         Token token = state.Next();
@@ -79,13 +94,14 @@ public class ValueParser
         return token switch
         {
             StringLiteral s => s.Value,
-            EscapeStringLiteral s => ParseEscapeString(s).DecodedValue,
-            UnicodeStringLiteral s => ParseUnicodeString(s).DecodedValue,
-            DollarQuotedStringLiteral s => s.Value,
+            EscapeStringLiteral s => Value.SingleQuotedString.FromDecoded(ParseEscapeString(s).DecodedValue).Value,
+            UnicodeStringLiteral s => Value.SingleQuotedString.FromDecoded(ParseUnicodeString(s).DecodedValue).Value,
+            DollarQuotedStringLiteral s => Value.SingleQuotedString.FromDecoded(s.Value).Value,
             _ => throw ParserState.ExpectedCategoryException("literal_string", token)
         };
     }
 
+    /// <inheritdoc cref="ParseLiteralString"/>
     public static string ParseLiteralStringOptionalQuotes(ParserState state)
     {
         Token token = state.Next();
@@ -94,9 +110,9 @@ public class ValueParser
         {
             Word { QuoteStyle: QuoteStyle.None, Sigil: SigilKind.None } word => word.Value,
             StringLiteral s => s.Value,
-            EscapeStringLiteral s => ParseEscapeString(s).DecodedValue,
-            UnicodeStringLiteral s => ParseUnicodeString(s).DecodedValue,
-            DollarQuotedStringLiteral s => s.Value,
+            EscapeStringLiteral s => Value.SingleQuotedString.FromDecoded(ParseEscapeString(s).DecodedValue).Value,
+            UnicodeStringLiteral s => Value.SingleQuotedString.FromDecoded(ParseUnicodeString(s).DecodedValue).Value,
+            DollarQuotedStringLiteral s => Value.SingleQuotedString.FromDecoded(s.Value).Value,
             _ => throw ParserState.ExpectedCategoryException("literal_string", token)
         };
     }
@@ -169,9 +185,13 @@ public class ValueParser
         throw IntegerParseFailure(text, token, "literal_int", int.MinValue, int.MaxValue);
     }
 
-    public static uint ParseLiteralUInt(ParserState state)
+    public static uint ParseLiteralUInt(ParserState state, bool allowUnaryPlus)
     {
         Token token = state.Next();
+        if (allowUnaryPlus && token is Plus)
+        {
+            token = state.Next();
+        }
         if (token is not NumericLiteral number)
         {
             throw ParserState.ExpectedCategoryException("literal_int", token);
@@ -182,6 +202,11 @@ public class ValueParser
             return value;
         }
         throw IntegerParseFailure(text, token, "literal_int", uint.MinValue, uint.MaxValue);
+    }
+
+    public static uint ParseLiteralUInt(ParserState state)
+    {
+        return ParseLiteralUInt(state, false);
     }
 
     public static long ParseLiteralLong(ParserState state)
@@ -204,10 +229,79 @@ public class ValueParser
         throw ParserState.ExpectedCategoryException("literal_long", token);
     }
 
+    public static int ParseBoundedInt(ParserState state, int min = 0, int max = int.MaxValue, string label = "precision")
+    {
+        return ParseBoundedInteger(state, ParseLiteralInt, min, max, label);
+    }
+
+    public static uint ParseBoundedUInt(ParserState state, uint min = 0, uint max = uint.MaxValue, bool allowUnaryPlus = false, string label = "precision")
+    {
+        return ParseBoundedInteger(state, inner => ParseLiteralUInt(inner, allowUnaryPlus), min, max, label);
+    }
+
+    public static long ParseBoundedLong(ParserState state, long min = 0, long max = long.MaxValue, string label = "precision")
+    {
+        return ParseBoundedInteger(state, ParseLiteralLong, min, max, label);
+    }
+
+    private static T ParseBoundedInteger<T>(ParserState state, Func<ParserState, T> parse, T min, T max, string label)
+        where T : struct, IBinaryInteger<T>
+    {
+        Token first = state.Peek();
+        T value;
+        try
+        {
+            value = parse(state);
+        }
+        catch (ParseException.ValueOutOfRange exception)
+        {
+            throw new ParseException.ValueOutOfRange(label, exception.Value, long.CreateChecked(min), long.CreateChecked(max), first.Location);
+        }
+        if (value < min || value > max)
+        {
+            throw new ParseException.ValueOutOfRange(label, value.ToString(null, CultureInfo.InvariantCulture), long.CreateChecked(min), long.CreateChecked(max), first.Location);
+        }
+        return value;
+    }
+
+    /// <summary>
+    /// <code><![CDATA[
+    /// TRUE | YES | 1 | ON |
+    ///     FALSE | NO | 0 | OFF
+    /// ]]>
+    /// </summary>
+    /// <remarks>Accepts the literals case-insensitively, with or without quotation marks</remarks>
+    public static bool ParseLiteralBooleanExtended(ParserState state, out Token token)
+    {
+        token = state.Peek();
+        string text;
+
+        if (token is NumericLiteral number)
+        {
+            state.Next();
+            text = number.GetDecimalText();
+        }
+        else
+        {
+            text = ParseLiteralStringOptionalQuotes(state);
+        }
+
+        bool result = text.ToUpperInvariant() switch
+        {
+            "TRUE" or "YES" or "1" or "ON" => true,
+            "FALSE" or "NO" or "0" or "OFF" => false,
+            _ => throw ParserState.ExpectedCategoryException("literal_boolean", token)
+        };
+
+        return result;
+    }
+
     private static ParseException IntegerParseFailure(string text, Token token, string category, long minimum, long maximum)
     {
         return BigInteger.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
             ? new ParseException.ValueOutOfRange("integer", text, minimum, maximum, token.Location)
             : ParserState.ExpectedCategoryException(category, token);
     }
+
+
 }

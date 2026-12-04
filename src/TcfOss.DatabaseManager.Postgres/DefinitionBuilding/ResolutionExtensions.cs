@@ -5,11 +5,11 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 public static class ResolutionExtensions
 {
-    public static IEnumerable<ObjectHandle> GetCandidateHandles(this PgConfig config, ObjectName name, SchemaIdentifier activeSchema)
+    public static IEnumerable<ObjectHandle> GetCandidateHandles(this PgConfig config, ObjectName name, SchemaIdentifier activeSchema, string? nameScope = null)
     {
         foreach (SchemaIdentifier schema in config.GetCandidateSchemas(name, activeSchema))
         {
-            yield return ObjectHandle.Create(name, schema, config.NameHandling);
+            yield return ObjectHandle.Create(name, schema, config.NameHandling, nameScope);
         }
     }
 

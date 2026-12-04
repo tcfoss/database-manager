@@ -11,7 +11,9 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+
 using CreateOrLabel = TcfOss.DatabaseManager.Core.Statements.LabelAttributes.CreateOrLabel;
+using PgTypeOptionKind = TcfOss.DatabaseManager.Core.Statements.Attributes.PgBaseTypeOptionName.ValueKind;
 using TriggerOrder = TcfOss.DatabaseManager.Core.Statements.Components.TriggerOrder;
 
 namespace TcfOss.DatabaseManager.Core.Parsing;
@@ -2132,38 +2134,170 @@ public class DdlParser
             throw new ParseException.Duplicate("base type option", optionToken.Location);
         }
 
-        if (!state.ConsumeTokenIs<Equal>())
+        bool hasEquals = state.ConsumeTokenIs<Equal>();
+
+        PgStatementBaseTypeOption.Boolean? boolOption = MaybeParsePgBaseTypeBoolean(state, name, hasEquals);
+        if (boolOption is not null)
         {
-            if (name.Kind is PgBaseTypeOptionName.ValueKind.PassedByValue or PgBaseTypeOptionName.ValueKind.Preferred
-                or PgBaseTypeOptionName.ValueKind.Collatable)
-            {
-                return new PgStatementBaseTypeOption.Flag(name);
-            }
+            return boolOption;
+        }
+
+        if (!hasEquals)
+        {
             throw state.ExpectedException("=");
         }
 
-        if (state.Peek() is StringLiteral or EscapeStringLiteral or UnicodeStringLiteral or DollarQuotedStringLiteral)
-        {
-            return new PgStatementBaseTypeOption.Literal(name, ValueParser.ParseValue(state));
-        }
         if (name == PgBaseTypeOptionName.Like || name == PgBaseTypeOptionName.Element)
         {
-            return new PgStatementBaseTypeOption.TypeReference(name, _p.DataTypeParser.ParseDataTypeReference(state));
+            DataTypeReference value = _p.DataTypeParser.ParseDataTypeReference(state);
+            return name == PgBaseTypeOptionName.Like
+                ? new PgStatementBaseTypeOption.Like(value)
+                : new PgStatementBaseTypeOption.Element(value);
         }
-        if (name == PgBaseTypeOptionName.Input || name == PgBaseTypeOptionName.Output
-            || name == PgBaseTypeOptionName.Receive || name == PgBaseTypeOptionName.Send
-            || name == PgBaseTypeOptionName.TypmodIn || name == PgBaseTypeOptionName.TypmodOut
-            || name == PgBaseTypeOptionName.Analyze || name == PgBaseTypeOptionName.Subscript)
+
+        if (name.Kind is PgTypeOptionKind.Input or PgTypeOptionKind.Output
+            or PgTypeOptionKind.Receive or PgTypeOptionKind.Send
+            or PgTypeOptionKind.TypmodIn or PgTypeOptionKind.TypmodOut
+            or PgTypeOptionKind.Analyze or PgTypeOptionKind.Subscript)
         {
-            return new PgStatementBaseTypeOption.Named(name, _p.ComponentParser.ParseObjectName(state, "function_name"));
+            ObjectName value = _p.ComponentParser.ParseObjectName(state, "function_name");
+            return name.Kind switch
+            {
+                PgTypeOptionKind.Input => new PgStatementBaseTypeOption.Input(value),
+                PgTypeOptionKind.Output => new PgStatementBaseTypeOption.Output(value),
+                PgTypeOptionKind.Receive => new PgStatementBaseTypeOption.Receive(value),
+                PgTypeOptionKind.Send => new PgStatementBaseTypeOption.Send(value),
+                PgTypeOptionKind.TypmodIn => new PgStatementBaseTypeOption.TypmodIn(value),
+                PgTypeOptionKind.TypmodOut => new PgStatementBaseTypeOption.TypmodOut(value),
+                PgTypeOptionKind.Analyze => new PgStatementBaseTypeOption.Analyze(value),
+                PgTypeOptionKind.Subscript => new PgStatementBaseTypeOption.Subscript(value),
+                _ => throw new DefensiveGuardException("base type function option", name.ToString())
+            };
         }
-        if (state.Peek() is Plus or Minus or NumericLiteral
-            || state.PeekKeyword(Keyword.TRUE)
-            || state.PeekKeyword(Keyword.FALSE))
+
+        if (name == PgBaseTypeOptionName.Category)
         {
-            return new PgStatementBaseTypeOption.Literal(name, ComponentParser.ParseSimpleValue(state));
+            Token literalToken = state.Peek();
+            Value.StringBasedValue literal = ValueParser.ParseStringValue(state);
+            string text = literal.GetDecodedText();
+            if (text.Length != 1 || text[0] is < ' ' or > '~')
+            {
+                throw ParserState.ExpectedCategoryException("single printable ASCII category", literalToken);
+            }
+            return new PgStatementBaseTypeOption.Category(literal)
+            {
+                OriginalValueSql = literalToken.ToString()
+            };
         }
-        return new PgStatementBaseTypeOption.Named(name, _p.ComponentParser.ParseObjectName(state, "base_type_option_value"));
+
+        if (name == PgBaseTypeOptionName.InternalLength)
+        {
+            if (state.Peek() is Word { Keyword: Keyword.VARIABLE } w)
+            {
+                state.Next();
+                return new PgStatementBaseTypeOption.InternalLength(new PgInternalTypeLength.Variable())
+                {
+                    OriginalValueSql = w.ToString()
+                };
+            }
+            int pos = state.Position;
+            Token lengthToken = state.Peek();
+            int length = ValueParser.ParseBoundedInt(state, -1, short.MaxValue, "internal length");
+            if (length == 0)
+            {
+                throw ParserState.ExpectedCategoryException("positive internal length or VARIABLE", lengthToken);
+            }
+            PgInternalTypeLength representation = length == -1
+                ? new PgInternalTypeLength.Variable() : new PgInternalTypeLength.Fixed((uint)length);
+            return new PgStatementBaseTypeOption.InternalLength(representation)
+            {
+                OriginalValueSql = state.PeekFromN(pos).ToStringRange()
+            };
+        }
+
+        Token valueToken = state.Peek();
+        if (name == PgBaseTypeOptionName.Alignment)
+        {
+            string text = ValueParser.ParseStringValueOptionalQuotes(state).GetDecodedText();
+            if (!PgTypeAlignment.TryParse(text, out PgTypeAlignment? alignment))
+            {
+                throw ParserState.ExpectedCategoryException("type alignment", valueToken);
+            }
+            return new PgStatementBaseTypeOption.Alignment(alignment)
+            {
+                OriginalValueSql = valueToken.ToString()
+            };
+        }
+        if (name == PgBaseTypeOptionName.Storage)
+        {
+            string text = ValueParser.ParseStringValueOptionalQuotes(state).GetDecodedText();
+            if (!PgColumnStorageMode.TryParse(text, out PgColumnStorageMode? storage) || storage == PgColumnStorageMode.Default)
+            {
+                throw ParserState.ExpectedCategoryException("type storage", valueToken);
+            }
+            return new PgStatementBaseTypeOption.Storage(storage)
+            {
+                OriginalValueSql = valueToken.ToString()
+            };
+        }
+
+        int valueStart = state.Position;
+        Value.StringBasedValue literalValue = state.Peek() is NumericLiteral or Plus or Minus
+            ? (Value.Number)ValueParser.ParseValue(state)
+            : ValueParser.ParseStringValueOptionalQuotes(state);
+        string sql = state.PeekFromN(valueStart).ToStringRange();
+        if (name == PgBaseTypeOptionName.Delimiter)
+        {
+            string valueText = literalValue.GetDecodedText();
+            if (valueText.Length != 1 || valueText[0] > '\x7f' || valueText[0] == '\0')
+            {
+                throw ParserState.ExpectedCategoryException("single non-NUL ASCII delimiter", valueToken);
+            }
+            return new PgStatementBaseTypeOption.Delimiter(literalValue) { OriginalValueSql = sql };
+        }
+        if (name == PgBaseTypeOptionName.Default)
+        {
+            return new PgStatementBaseTypeOption.Default(literalValue) { OriginalValueSql = sql };
+        }
+        throw new DefensiveGuardException("base type option", name.ToString());
+    }
+
+    private static PgStatementBaseTypeOption.Boolean? MaybeParsePgBaseTypeBoolean(ParserState state, PgBaseTypeOptionName name, bool hasEqual)
+    {
+        switch (name.Kind)
+        {
+            case PgTypeOptionKind.PassedByValue:
+                (bool passedValue, string? passedSql) = ParsePgBooleanValueSub(state, hasEqual);
+                return new PgStatementBaseTypeOption.PassedByValue(passedValue)
+                {
+                    OriginalValueSql = passedSql,
+                    IsBare = !hasEqual
+                };
+            case PgTypeOptionKind.Preferred:
+                (bool preferredValue, string? preferredSql) = ParsePgBooleanValueSub(state, hasEqual);
+                return new PgStatementBaseTypeOption.Preferred(preferredValue)
+                {
+                    OriginalValueSql = preferredSql,
+                    IsBare = !hasEqual
+                };
+            case PgTypeOptionKind.Collatable:
+                (bool collatableValue, string? collatableSql) = ParsePgBooleanValueSub(state, hasEqual);
+                return new PgStatementBaseTypeOption.Collatable(collatableValue)
+                {
+                    OriginalValueSql = collatableSql,
+                    IsBare = !hasEqual
+                };
+        }
+        return null;
+    }
+
+    private static (bool Value, string? Sql) ParsePgBooleanValueSub(ParserState state, bool hasEqual)
+    {
+        if (!hasEqual)
+        {
+            return (true, null);
+        }
+        return (ValueParser.ParseLiteralBooleanExtended(state, out Token token), token.ToString()!);
     }
 
     private CreateType.PgRange ParseCreateTypePgRange(ParserState state, ObjectName name)

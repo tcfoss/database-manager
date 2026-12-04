@@ -124,8 +124,8 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var config = PgTestConfig.GetTestConfig();
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "items")] = tableName,
-            [new ObjectHandle("catalog", "public", "label")] = typeName
+            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = tableName,
+            [new ObjectHandle("catalog", "public", "label", PgNameScopes.Type)] = typeName
         });
         var statement = Assert.IsType<CreateTable>(ParseStatement("""
             CREATE TABLE items (
@@ -188,7 +188,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var config = PgTestConfig.GetTestConfig();
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "items")] = tableName
+            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = tableName
         }, normalizer);
         var literal = new Value.Number("1", false);
         var constraintName = new Identifier("DefaultName");

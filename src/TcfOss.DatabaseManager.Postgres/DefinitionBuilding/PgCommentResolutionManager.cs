@@ -66,7 +66,7 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table, table.Name);
             }
             if ((target.ObjectType == PgCommentObjectType.Type || target.ObjectType == PgCommentObjectType.Domain)
-                && _definition.CustomTypes.TryGetValue(candidate, out PgCustomType? customType)
+                && _definition.CustomTypes.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgCustomType? customType)
                 && (target.ObjectType != PgCommentObjectType.Domain || customType is PgCustomType.Domain))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, customType.Name);

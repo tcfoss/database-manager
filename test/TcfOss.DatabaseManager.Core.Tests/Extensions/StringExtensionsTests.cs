@@ -15,11 +15,11 @@ public class StringExtensionsTests
     }
 
     [Fact]
-    public void EscapeQuotedString_Empty_Returns_Null()
+    public void EscapeQuotedString_Empty_Returns_Empty()
     {
         string? result = "".EscapeQuotedString('\'');
 
-        Assert.Null(result);
+        Assert.Equal("", result);
     }
 
     [Fact]
@@ -39,21 +39,19 @@ public class StringExtensionsTests
     }
 
     [Fact]
-    public void EscapeQuotedString_Already_Doubled_Quote_Preserved()
+    public void EscapeQuotedString_Consecutive_Quotes_Are_Each_Doubled()
     {
-        // Input has '' (already escaped pair) — the method recognizes this and preserves it
         string? result = "a''b".EscapeQuotedString('\'');
 
-        Assert.Equal("a''b", result);
+        Assert.Equal("a''''b", result);
     }
 
     [Fact]
-    public void EscapeQuotedString_Backslash_Escaped_Quote_Preserved()
+    public void EscapeQuotedString_Backslash_Does_Not_Suppress_Doubling()
     {
-        // A backslash-escaped quote should be preserved as-is (not doubled)
         string? result = "a\\'b".EscapeQuotedString('\'');
 
-        Assert.Equal("a\\'b", result);
+        Assert.Equal("a\\''b", result);
     }
 
     [Fact]

@@ -46,7 +46,7 @@ public class PgTypeResolutionManager(PgConfig config, IReadOnlyDictionary<Object
         }
 
         var named = (DataTypeReference.Named)reference;
-        foreach (ObjectHandle handle in _config.GetCandidateHandles(named.Name, activeSchema))
+        foreach (ObjectHandle handle in _config.GetCandidateHandles(named.Name, activeSchema, PgNameScopes.Type))
         {
             if (_names.TryGetValue(handle, out ObjectIdentifier? name))
             {
@@ -72,13 +72,15 @@ public class PgTypeResolutionManager(PgConfig config, IReadOnlyDictionary<Object
             {
                 PgCustomType.Domain domain => [domain.BaseType],
                 PgCustomType.Composite composite => composite.Attributes.Select(field => field.DataType),
+                PgCustomType.Range range => [range.Subtype],
+                PgCustomType.Base baseType => new[] { baseType.Options.Like, baseType.Options.Element }.OfType<DataType>(),
                 _ => []
             };
             AddDependencies(type.Key, references);
         }
         foreach (KeyValuePair<ObjectHandle, PgTable> table in definition.Tables)
         {
-            AddDependencies(table.Key, table.Value.Columns.Select(column => column.DataType));
+            AddDependencies(table.Key with { NameScope = PgNameScopes.Type }, table.Value.Columns.Select(column => column.DataType));
         }
 
         var dependents = _names.Keys.ToDictionary(handle => handle, _ => new List<ObjectHandle>());
@@ -131,7 +133,7 @@ public class PgTypeResolutionManager(PgConfig config, IReadOnlyDictionary<Object
                 }
                 if (elementType is PgDataType.Custom custom)
                 {
-                    dependencies[owner].Add(ObjectHandle.Create(custom.Name, _config.NameHandling));
+                    dependencies[owner].Add(ObjectHandle.Create(custom.Name, _config.NameHandling, PgNameScopes.Type));
                 }
             }
         }

@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Numerics;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
@@ -12,41 +10,6 @@ namespace TcfOss.DatabaseManager.Core.Parsing;
 
 public class DataTypeParser(ParserBase parser)
 {
-    protected static int ParseBoundedInt(ParserState state, int min = 0, int max = int.MaxValue, string label = "precision")
-    {
-        return ParseBoundedInteger(state, ValueParser.ParseLiteralInt, min, max, label);
-    }
-
-    protected static uint ParseBoundedUInt(ParserState state, uint min = 0, uint max = uint.MaxValue, string label = "precision")
-    {
-        return ParseBoundedInteger(state, ValueParser.ParseLiteralUInt, min, max, label);
-    }
-
-    protected static long ParseBoundedLong(ParserState state, long min = 0, long max = long.MaxValue, string label = "precision")
-    {
-        return ParseBoundedInteger(state, ValueParser.ParseLiteralLong, min, max, label);
-    }
-
-    private static T ParseBoundedInteger<T>(ParserState state, Func<ParserState, T> parse, T min, T max, string label)
-        where T : struct, IBinaryInteger<T>
-    {
-        Token first = state.Peek();
-        T value;
-        try
-        {
-            value = parse(state);
-        }
-        catch (ParseException.ValueOutOfRange exception)
-        {
-            throw new ParseException.ValueOutOfRange(label, exception.Value, long.CreateChecked(min), long.CreateChecked(max), first.Location);
-        }
-        if (value < min || value > max)
-        {
-            throw new ParseException.ValueOutOfRange(label, value.ToString(null, CultureInfo.InvariantCulture), long.CreateChecked(min), long.CreateChecked(max), first.Location);
-        }
-        return value;
-    }
-
     protected static uint? ParseOptionalSimplePrecision(ParserState state, uint min = 0, uint max = uint.MaxValue, string label = "precision")
     {
         if (!state.ConsumeTokenIs<ParenOpen>())
@@ -54,7 +17,7 @@ public class DataTypeParser(ParserBase parser)
             return null;
         }
 
-        uint precision = ParseBoundedUInt(state, min, max, label);
+        uint precision = ValueParser.ParseBoundedUInt(state, min, max, false, label);
         state.ExpectRightParen();
         return precision;
     }
@@ -62,7 +25,7 @@ public class DataTypeParser(ParserBase parser)
     protected static uint ParseSimplePrecision(ParserState state, uint min = 0, uint max = uint.MaxValue, string label = "precision")
     {
         state.ExpectLeftParen();
-        uint value = ParseBoundedUInt(state, min, max, label);
+        uint value = ValueParser.ParseBoundedUInt(state, min, max, false, label);
         state.ExpectRightParen();
         return value;
     }
@@ -344,7 +307,7 @@ public class DataTypeParser(ParserBase parser)
         {
             if (state.ConsumeTokenIs<BracketOpen>())
             {
-                dimensions.Add(new DataTypeReference.Array.Dimension(ParseBoundedUInt(state, max: int.MaxValue, label: "array_length")));
+                dimensions.Add(new DataTypeReference.Array.Dimension(ValueParser.ParseBoundedUInt(state, max: int.MaxValue, label: "array_length")));
                 state.ExpectToken<BracketClose>();
             }
         }
@@ -352,7 +315,7 @@ public class DataTypeParser(ParserBase parser)
         {
             while (state.ConsumeTokenIs<BracketOpen>())
             {
-                dimensions.Add(new DataTypeReference.Array.Dimension(state.PeekIs<BracketClose>() ? null : ParseBoundedUInt(state, max: int.MaxValue, label: "array_length")));
+                dimensions.Add(new DataTypeReference.Array.Dimension(state.PeekIs<BracketClose>() ? null : ValueParser.ParseBoundedUInt(state, max: int.MaxValue, label: "array_length")));
                 state.ExpectToken<BracketClose>();
             }
         }

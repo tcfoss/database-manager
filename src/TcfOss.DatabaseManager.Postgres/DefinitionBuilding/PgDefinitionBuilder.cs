@@ -23,8 +23,7 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, ILogger<PgDefinitionBuilder> logger)
     : DefinitionBuilder<PgDefinition, PgConfig, PgSchemaMapping>(config, sourceManager, logger, new PgComponentNormalizer(config))
 {
-    private readonly Dictionary<ObjectHandle, Declaration<CreateType.Enumerated>> _enumeratedTypes = [];
-    private readonly Dictionary<ObjectHandle, Declaration<CreateType.Composite>> _compositeTypes = [];
+    private readonly Dictionary<ObjectHandle, Declaration<CreateType>> _types = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateDomain>> _domains = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateFunction>> _functions = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateProcedure>> _procedures = [];
@@ -50,20 +49,19 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 case CreateTable table:
                     ObjectNameAndHandle nameAndHandle = GetAndValidateName(table, activeSchemaId, sourceRef);
+                    ObjectNameAndHandle rowType = GetAndValidateName(table, activeSchemaId, sourceRef, PgNameScopes.Type);
+                    SourceManager.RegisterObject(rowType.Key, sourceRef);
                     var tableBuilder = new PgTableBuilder(nameAndHandle.Id, Config.NameHandling, ComponentNormalizer,
                         Config.AttributeDefaults, Config.ServerDefaults, new PgExpressionNormalizer(Config, ComponentNormalizer), RegisterRelationName, sourceRef);
                     tableBuilder.ApplyCreateTable(table);
                     _tableBuilders.Add(nameAndHandle.Key, tableBuilder);
                     SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
                     break;
-                case CreateType.Enumerated enumerated:
-                    AddDeclaration(enumerated, activeSchemaId, sourceRef, _enumeratedTypes);
-                    break;
-                case CreateType.Composite composite:
-                    AddDeclaration(composite, activeSchemaId, sourceRef, _compositeTypes);
+                case CreateType type:
+                    AddDeclaration(type, activeSchemaId, sourceRef, _types, PgNameScopes.Type);
                     break;
                 case CreateDomain domain:
-                    AddDeclaration(domain, activeSchemaId, sourceRef, _domains);
+                    AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
                     break;
                 case CreateFunction function:
                     AddFunctionDeclaration(function, activeSchemaId, sourceRef);
@@ -97,10 +95,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private void AddDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef,
-        Dictionary<ObjectHandle, Declaration<TStatement>> declarations)
+        Dictionary<ObjectHandle, Declaration<TStatement>> declarations, string? nameScope = null)
         where TStatement : Statement, ICreateStatement
     {
-        ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef);
+        ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
         declarations.Add(nameAndHandle.Key, new Declaration<TStatement>(nameAndHandle.Id, statement, sourceRef));
         SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
     }
@@ -121,12 +119,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private PgTypeResolutionManager GetTypeResolutionManager()
     {
-        var names = _tableBuilders.ToDictionary(entry => entry.Key, entry => entry.Value.ToPseudoTable().Identifier!);
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType.Enumerated>> declaration in _enumeratedTypes)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType.Composite>> declaration in _compositeTypes)
+        var names = _tableBuilders.ToDictionary(entry => entry.Key with { NameScope = PgNameScopes.Type },
+            entry => entry.Value.ToPseudoTable().Identifier!);
+        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType>> declaration in _types)
         {
             names.Add(declaration.Key, declaration.Value.Name);
         }
@@ -140,51 +135,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private DatabaseObjectDict<PgCustomType> GetCustomTypes(PgTypeResolutionManager manager)
     {
         var types = new DatabaseObjectDict<PgCustomType>(Config.NameHandling);
-
-        foreach ((ObjectHandle handle, Declaration<CreateType.Enumerated> declaration) in _enumeratedTypes)
+        var builder = new PgTypeBuilder(Config, ComponentNormalizer, manager);
+        foreach ((ObjectHandle handle, Declaration<CreateType> declaration) in _types)
         {
-            if (declaration.Statement.Labels.Distinct(StringComparer.Ordinal).Count() != declaration.Statement.Labels.Count)
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce("enum label", "type", declaration.Name, declaration.SourceRef);
-            }
-            types.Add(handle, new PgCustomType.Enumerated(manager.GetName(handle), [.. declaration.Statement.Labels]));
+            types.Add(handle, builder.Build(declaration.Statement, manager.GetName(handle), declaration.SourceRef));
         }
-
-        foreach ((ObjectHandle handle, Declaration<CreateType.Composite> declaration) in _compositeTypes)
-        {
-            SqlValueList<PgCompositeTypeField> fields = declaration.Statement.Attributes.Map(field => new PgCompositeTypeField(
-                ComponentNormalizer.NormalizeSingleIdentifier(field.Name),
-                manager.Resolve(field.DataType, declaration.Name.Schema, declaration.SourceRef),
-                ComponentNormalizer.NormalizeObjectNameNullable(field.Collation)));
-
-            var fieldNames = new HashSet<string>();
-            foreach (PgCompositeTypeField field in fields)
-            {
-                if (!fieldNames.Add(field.Name.Name))
-                {
-                    throw new SqlSyntaxException.DuplicateColumn(field.Name.Name, declaration.Name, declaration.SourceRef);
-                }
-            }
-            types.Add(handle, new PgCustomType.Composite(manager.GetName(handle), fields));
-        }
-
         foreach ((ObjectHandle handle, Declaration<CreateDomain> declaration) in _domains)
         {
-            SqlValueList<PgDomainConstraint> constraints = declaration.Statement.Constraints.Map<PgDomainConstraint>(constraint => constraint switch
-            {
-                StatementDomainConstraint.Nullability nullability => new PgDomainConstraint.Nullability(nullability.NotNull,
-                    ComponentNormalizer.NormalizeSingleIdentifierNullable(nullability.Name)),
-                StatementDomainConstraint.Check check => new PgDomainConstraint.Check(check.Expression,
-                    ComponentNormalizer.NormalizeSingleIdentifier(check.Name
-                        ?? throw new DefinitionException.DomainConstraintNameRequired("CHECK constraint", declaration.Name, declaration.SourceRef))),
-                _ => throw new NotImplementedException()
-            });
-            types.Add(handle, new PgCustomType.Domain(manager.GetName(handle), manager.Resolve(declaration.Statement.DataType, declaration.Name.Schema, declaration.SourceRef))
-            {
-                Collation = ComponentNormalizer.NormalizeObjectNameNullable(declaration.Statement.Collation),
-                Default = declaration.Statement.Default,
-                Constraints = constraints
-            });
+            types.Add(handle, builder.BuildDomain(declaration.Statement, manager.GetName(handle), declaration.SourceRef));
         }
 
         return types;
@@ -515,7 +473,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             }
             string? comment = pending.Statement.Comment switch
             {
-                Value.SingleQuotedString literal => literal.Value.Replace("''", "'", StringComparison.Ordinal),
+                Value.SingleQuotedString literal => literal.GetDecodedText(),
                 Value.EscapeString literal => literal.DecodedValue,
                 Value.UnicodeString literal => literal.DecodedValue,
                 Value.DollarQuotedString literal => literal.Value,
