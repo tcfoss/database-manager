@@ -31,6 +31,14 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_Domain_UnnamedConstraint);
     }
 
+    public class UnresolvedShellType(ObjectIdentifier typeName, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(typeName), sourceRef)
+    {
+        public ObjectIdentifier TypeName { get; } = typeName;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_Type_UnresolvedShell);
+    }
+
     public class TableUniqueConflictingNames(string tableName, string constraintName, string indexName, SourceRef? sourceRef = null)
         : DefinitionException(s_compositeFormat.Apply(tableName, constraintName, indexName), sourceRef)
     {

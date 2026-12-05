@@ -53,7 +53,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
             case CreateType.PgBase baseType:
                 return new PgBaseTypeBuilder(_componentNormalizer, _typeResolver).Build(baseType, name, source);
             case CreateType.PgShell:
-                return new PgCustomType.Shell(name);
+                throw new DefinitionException.UnresolvedShellType(name, source);
             default:
                 throw new DefinitionException("PostgreSQL type " + statement.GetType().Name, source);
         }

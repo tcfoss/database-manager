@@ -4455,7 +4455,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData("CREATE TYPE Widget", typeof(PgCustomType.Shell))]
     [InlineData("CREATE TYPE Widget (INPUT = Widget_In, OUTPUT = Widget_Out)", typeof(PgCustomType.Base))]
     [InlineData("CREATE TYPE Widget AS RANGE (SUBTYPE = INT)", typeof(PgCustomType.Range))]
     public void TypeConstruction_NewVariantsAreCanonicalAndRoundTrip(string sql, Type expectedType)
@@ -4919,11 +4918,10 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void TypeResolution_ImplicitTypeCommentsAndShellIdentityRemainDistinct()
+    public void TypeResolution_ImplicitTypeCommentsResolveArraysAndMultiranges()
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TYPE pending;
             CREATE TYPE mood AS ENUM ('happy');
             CREATE TYPE span AS RANGE (SUBTYPE = INT);
             CREATE TABLE items (id INT);
@@ -4934,21 +4932,16 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.True(definition.TypeIdentities.ContainsKey(new ObjectHandle("catalog", "public", "pending", PgNameScopes.Type)));
-        Assert.False(definition.TypeIdentities.ContainsKey(new ObjectHandle("catalog", "public", "_pending", PgNameScopes.Type)));
         Assert.Equal(3, definition.Comments.Count);
         Assert.All(definition.Comments.Keys, target =>
             Assert.Equal(PgCommentObjectType.Type, Assert.IsType<PgCommentTarget.DatabaseObject>(target).ObjectType));
     }
 
-    [Theory]
-    [InlineData("_pending")]
-    [InlineData("pending[]")]
-    [InlineData("_mood[]")]
-    public void TypeResolution_DoesNotInventArraysForShellsOrImplicitArrays(string typeName)
+    [Fact]
+    public void TypeResolution_DoesNotInventArraysForImplicitArrays()
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements($"CREATE TYPE pending; CREATE TYPE mood AS ENUM (); CREATE TABLE items (value {typeName})"), GetSchema(), 120);
+        builder.ProcessStatements(ParseStatements("CREATE TYPE mood AS ENUM (); CREATE TABLE items (value _mood[])"), GetSchema(), 120);
 
         var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(builder.ToDefinition);
 
@@ -4965,6 +4958,184 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.Equal("_int4", table.Name.Name);
         Assert.Equal("values_key", Assert.Single(table.Indexes.Values).Name.Name);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ShellCompletion_ResolvesSupportSignaturesAndImplicitTypesRegardlessOfDeclarationOrder(bool rangeType, bool completionFirst)
+    {
+        var sources = new SourceManager();
+        var builder = CreateBuilder(sources);
+        Statement shell = Assert.IsType<CreateType.PgShell>(ParseStatement("CREATE TYPE \"App\".\"Widget\""));
+        Statement completion = Assert.IsType<CreateType>(ParseStatement(rangeType
+            ? """CREATE TYPE "App"."Widget" AS RANGE (SUBTYPE = INT, CANONICAL = "App"."Normalize")"""
+            : """CREATE TYPE "App"."Widget" (INPUT = "App"."Read", OUTPUT = "App"."Write")"""), exactMatch: false);
+        builder.ProcessStatements(ParseStatements(rangeType
+            ? """CREATE FUNCTION "App"."Normalize"(value "App"."Widget") RETURNS "App"."Widget" LANGUAGE C AS 'opaque'"""
+            : """
+                CREATE FUNCTION "App"."Read"(value CSTRING) RETURNS "App"."Widget" LANGUAGE C AS 'opaque';
+                CREATE FUNCTION "App"."Write"(value "App"."Widget") RETURNS CSTRING LANGUAGE C AS 'opaque'
+                """), GetSchema(), 122);
+        if (completionFirst)
+        {
+            builder.ProcessStatements([completion], GetSchema(), 124);
+            builder.ProcessStatements([shell], GetSchema(), 123);
+        }
+        else
+        {
+            builder.ProcessStatements([shell], GetSchema(), 123);
+            builder.ProcessStatements([completion], GetSchema(), 124);
+        }
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE "App".items (value "App"."Widget"[], named "App"."_Widget");
+            COMMENT ON TYPE "App"."Widget" IS 'complete';
+            COMMENT ON TYPE "App"."_Widget" IS 'array'
+            """), GetSchema(), 125);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        var handle = new ObjectHandle("catalog", "App", "Widget", PgNameScopes.Type);
+
+        PgCustomType type = Assert.Single(definition.CustomTypes.Values);
+        Assert.Equal(("catalog", "App", "Widget"), type.Name.Strings);
+        Assert.Equal(rangeType ? typeof(PgCustomType.Range) : typeof(PgCustomType.Base), type.GetType());
+        Assert.Equal(124, sources.GetSourceRef(handle)?.SourceId);
+
+        PgTypeIdentity array = definition.TypeIdentities[handle with { Name = "_Widget" }];
+        Assert.Equal(type.Name, array.Owner);
+        Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.IsType<PgDataType.Array>(array.DataType).ElementType).Name);
+        Assert.Equal(124, sources.GetSourceRef(handle with { Name = "_Widget" })?.SourceId);
+        Assert.Equal(rangeType ? 6 : 4, definition.TypeIdentities.Count);
+
+        PgTable table = Assert.Single(definition.Tables.Values);
+        Assert.Equal(array.DataType, table.Columns[0].DataType);
+        Assert.Equal(array.DataType, table.Columns[1].DataType);
+        Assert.Equal(2, definition.Comments.Count);
+
+        string functionName = rangeType ? "Normalize" : "Read";
+        PgStoredFunction function = definition.Functions[new ObjectHandle("catalog", "App", functionName)];
+        DataType returnType = Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType).DataType;
+        Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(returnType).Name);
+
+        if (type is PgCustomType.Base baseType)
+        {
+            Assert.Equal("\"App\".\"Read\"", baseType.Options.Input.ToSql());
+            Assert.Equal("\"App\".\"Write\"", baseType.Options.Output.ToSql());
+            PgStoredFunction output = definition.Functions[new ObjectHandle("catalog", "App", "Write")];
+            Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(output.Parameters).DataType).Name);
+        }
+        else
+        {
+            var range = Assert.IsType<PgCustomType.Range>(type);
+            Assert.Equal("\"App\".\"Normalize\"", range.Canonical?.ToSql());
+            Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(function.Parameters).DataType).Name);
+            Assert.Equal(124, sources.GetSourceRef(handle with { Name = "Widget_multirange" })?.SourceId);
+        }
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(
+            type.ToCreateStatement(true).ToSql() + "; " + table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()),
+            GetSchema(), 126);
+        PgDefinition roundTrip = rebuilt.ToDefinition();
+
+        Assert.Equal(definition.CustomTypes, roundTrip.CustomTypes);
+        Assert.Equal(definition.TypeIdentities, roundTrip.TypeIdentities);
+        Assert.Equal(definition.Tables, roundTrip.Tables);
+    }
+
+    [Fact]
+    public void ShellCompletion_PreservesRelationNamespaceAndCompletionSource()
+    {
+        var sources = new SourceManager();
+        var builder = CreateBuilder(sources);
+        builder.ProcessStatements(ParseStatements("CREATE TYPE widget"), GetSchema(), 127);
+        builder.ProcessStatements(ParseStatements("CREATE TYPE widget (INPUT = read, OUTPUT = write)"), GetSchema(), 128);
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE INDEX widget ON items (id)"), GetSchema(), 129);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        var relation = new ObjectHandle("catalog", "public", "widget");
+        ObjectHandle type = relation with { NameScope = PgNameScopes.Type };
+        Assert.IsType<PgCustomType.Base>(definition.CustomTypes[type]);
+        Assert.Equal("widget", Assert.Single(Assert.Single(definition.Tables.Values).Indexes.Values).Name.Name);
+        Assert.Equal(128, sources.GetSourceRef(type)?.SourceId);
+        Assert.Equal(129, sources.GetSourceRef(relation)?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("""CREATE TABLE items (value "App"."Pending")""")]
+    [InlineData("""CREATE TYPE "App".pending (INPUT = read, OUTPUT = write)""")]
+    [InlineData("""CREATE TYPE other."Pending" (INPUT = read, OUTPUT = write)""")]
+    public void ShellCompletion_RejectsIncompleteShellsWithoutGuessingNames(string otherStatements)
+    {
+        var builder = CreateBuilder();
+        Statement shell = Assert.IsType<CreateType.PgShell>(ParseStatement("CREATE TYPE \"App\".\"Pending\""));
+        builder.ProcessStatements([shell], GetSchema(), 130);
+        builder.ProcessStatements(ParseStatements(otherStatements), GetSchema(), 131);
+
+        var exception = Assert.Throws<DefinitionException.UnresolvedShellType>(builder.ToDefinition);
+
+        Assert.Equal(("catalog", "App", "Pending"), exception.TypeName.Strings);
+        Assert.Equal(new SourceRef(130, shell.Meta.Start!.Value, shell.Meta.End!.Value), exception.ObjectSourceRef);
+        Assert.Contains("no completing base or range type definition", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget")]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget (INPUT = read, OUTPUT = write); CREATE TYPE widget")]
+    [InlineData("CREATE TYPE widget (INPUT = read, OUTPUT = write); CREATE TYPE widget; CREATE TYPE widget")]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget (INPUT = read, OUTPUT = write); CREATE TYPE widget (INPUT = read, OUTPUT = write)")]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget AS RANGE (SUBTYPE = INT); CREATE TYPE widget AS RANGE (SUBTYPE = INT)")]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget AS ENUM ()")]
+    [InlineData("CREATE TYPE widget AS ENUM (); CREATE TYPE widget")]
+    [InlineData("CREATE TYPE widget; CREATE TYPE widget AS (value INT)")]
+    [InlineData("CREATE TYPE widget; CREATE DOMAIN widget AS TEXT")]
+    [InlineData("CREATE TYPE widget; CREATE TABLE widget (id INT)")]
+    [InlineData("CREATE TABLE widget (id INT); CREATE TYPE widget")]
+    public void ShellCompletion_RejectsDuplicatesAndNonCompletingObjects(string sql)
+    {
+        var builder = CreateBuilder();
+        Statement[] statements = [.. ParseStatements(sql)];
+
+        var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(() =>
+            builder.ProcessStatements(statements, GetSchema(), 132));
+
+        Statement duplicate = statements[^1];
+        Assert.Equal(new SourceRef(132, duplicate.Meta.Start!.Value, duplicate.Meta.End!.Value), exception.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("CREATE TYPE widget (INPUT = read, OUTPUT = write, LIKE = widget)")]
+    [InlineData("CREATE TYPE widget (INPUT = read, OUTPUT = write, ELEMENT = widget)")]
+    [InlineData("CREATE TYPE widget AS RANGE (SUBTYPE = widget)")]
+    public void ShellCompletion_CyclesUseTheCompletingDeclarationSource(string sql)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TYPE widget"), GetSchema(), 133);
+        Statement completion = Assert.IsType<CreateType>(ParseStatement(sql), exactMatch: false);
+        builder.ProcessStatements([completion], GetSchema(), 134);
+
+        var exception = Assert.Throws<SqlSyntaxException.CyclicTypeDependency>(builder.ToDefinition);
+
+        Assert.Equal(new SourceRef(134, completion.Meta.Start!.Value, completion.Meta.End!.Value), exception.ObjectSourceRef);
+        Assert.All(exception.Cycle, name => Assert.Equal("widget", name.Name));
+    }
+
+    [Fact]
+    public void ShellCompletion_ImplicitNameCollisionsUseTheCompletingDeclarationSource()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TYPE widget; CREATE TYPE _widget AS ENUM ()"), GetSchema(), 135);
+        Statement completion = Assert.IsType<CreateType.PgBase>(ParseStatement("CREATE TYPE widget (INPUT = read, OUTPUT = write)"));
+        builder.ProcessStatements([completion], GetSchema(), 136);
+
+        var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Equal(new SourceRef(136, completion.Meta.Start!.Value, completion.Meta.End!.Value), exception.ObjectSourceRef);
     }
 
     private static PgTable BuildExpressionTable(string expression)

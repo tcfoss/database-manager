@@ -249,6 +249,9 @@
     <data name="Err_Def_Domain_UnnamedConstraint" xml:space="preserve">
         <value>{0} on domain '{1}' must be named.</value>
     </data>
+    <data name="Err_Def_Type_UnresolvedShell" xml:space="preserve">
+        <value>The shell type '{0}' has no completing base or range type definition.</value>
+    </data>
     <data name="Err_Def_Table_Unique_ConflictingNames" xml:space="preserve">
         <value>UNIQUE constraint on table '{0}' cannot have different CONSTRAINT ('{1}') and INDEX ('{2}') names.</value>
     </data>

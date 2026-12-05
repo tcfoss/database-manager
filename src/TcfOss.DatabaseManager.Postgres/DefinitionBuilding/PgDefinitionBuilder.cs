@@ -24,6 +24,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     : DefinitionBuilder<PgDefinition, PgConfig, PgSchemaMapping>(config, sourceManager, logger, new PgComponentNormalizer(config))
 {
     private readonly Dictionary<ObjectHandle, Declaration<CreateType>> _types = [];
+    private readonly HashSet<ObjectHandle> _declaredShellTypes = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateDomain>> _domains = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateFunction>> _functions = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateProcedure>> _procedures = [];
@@ -58,7 +59,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
                     break;
                 case CreateType type:
-                    AddDeclaration(type, activeSchemaId, sourceRef, _types, PgNameScopes.Type);
+                    AddTypeDeclaration(type, activeSchemaId, sourceRef);
                     break;
                 case CreateDomain domain:
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
@@ -92,6 +93,29 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     throw new DefinitionException($"{statement.GetType().Name} statement", sourceRef);
             }
         }
+    }
+
+    private void AddTypeDeclaration(CreateType statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef)
+    {
+        ObjectHandle handle = ObjectHandle.Create(statement.Name, activeSchemaId, Config.NameHandling, PgNameScopes.Type);
+        if (statement is CreateType.PgShell && !_declaredShellTypes.Add(handle))
+        {
+            throw new SqlSyntaxException.DuplicateObject(GetName(statement, activeSchemaId, PgNameScopes.Type).Id, sourceRef);
+        }
+        if (_types.TryGetValue(handle, out Declaration<CreateType>? existing))
+        {
+            if (statement is CreateType.PgShell && existing.Statement is CreateType.PgBase or CreateType.PgRange)
+            {
+                return;
+            }
+            if (statement is CreateType.PgBase or CreateType.PgRange && existing.Statement is CreateType.PgShell)
+            {
+                _types[handle] = new Declaration<CreateType>(existing.Name, statement, sourceRef);
+                SourceManager.RegisterObject(handle, sourceRef);
+                return;
+            }
+        }
+        AddDeclaration(statement, activeSchemaId, sourceRef, _types, PgNameScopes.Type);
     }
 
     private void AddDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef,
