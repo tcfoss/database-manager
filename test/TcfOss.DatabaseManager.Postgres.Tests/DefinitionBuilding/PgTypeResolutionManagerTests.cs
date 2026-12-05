@@ -1,7 +1,9 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
@@ -30,7 +32,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
             [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood"),
             [new ObjectHandle("catalog", "App", "Mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "App", "Mood", QuoteStyle.Ansi),
         };
-        var manager = new PgTypeResolutionManager(config, names);
+        var manager = CreateManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
 
         var resolved = Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
@@ -43,7 +45,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_PreservesBuiltInType()
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        var manager = CreateManager(config);
         var dataType = new DataType.Text();
 
         DataType resolved = manager.Resolve(dataType, new SchemaIdentifier("public", config.Catalog));
@@ -55,13 +57,13 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_RejectsMissingTypes()
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        var manager = CreateManager(config);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("missing"));
 
         var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
         Assert.Equal("missing", exception.TypeName.Values[0].Name);
-        Assert.Equal(new[] { "app", "public" }, exception.SearchedSchemas.Select(schema => schema.Name));
-        Assert.Equal("Syntax Error: The type 'missing' could not be resolved. Searched schemas: [catalog.app, catalog.public].", exception.Message);
+        Assert.Equal(new[] { "pg_catalog", "app", "public" }, exception.SearchedSchemas.Select(schema => schema.Name));
+        Assert.Equal("Syntax Error: The type 'missing' could not be resolved. Searched schemas: [catalog.pg_catalog, catalog.app, catalog.public].", exception.Message);
     }
 
     [Theory]
@@ -76,7 +78,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         {
             [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
-        var manager = new PgTypeResolutionManager(config, names);
+        var manager = CreateManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
 
         Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
@@ -90,7 +92,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         {
             [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
-        var manager = new PgTypeResolutionManager(config, names);
+        var manager = CreateManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
 
         var resolved = Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, new SchemaIdentifier("other", config.Catalog)));
@@ -106,7 +108,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         {
             [new ObjectHandle("catalog", "App", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "App", "mood", QuoteStyle.Ansi)
         };
-        var manager = new PgTypeResolutionManager(config, names);
+        var manager = CreateManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
 
         var resolved = Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
@@ -122,12 +124,12 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         {
             [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
         };
-        var manager = new PgTypeResolutionManager(config, names);
+        var manager = CreateManager(config, names);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
 
         var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
-        Assert.Empty(exception.SearchedSchemas);
-        Assert.Contains("Searched schemas: []", exception.Message);
+        Assert.Equal("pg_catalog", Assert.Single(exception.SearchedSchemas).Name);
+        Assert.Contains("Searched schemas: [catalog.pg_catalog]", exception.Message);
     }
 
     [Theory]
@@ -137,7 +139,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_QualifiedMissingTypeReportsOnlyTheExplicitSchema(string sql, string catalog, string schema)
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        var manager = CreateManager(config);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
 
         var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
@@ -160,7 +162,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_ArraysIgnoreDeclaredSizesAndDimensions(string sql)
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        var manager = CreateManager(config);
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
 
         var resolved = Assert.IsType<PgDataType.Array>(manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
@@ -175,7 +177,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_ArrayElementsUseTheConfiguredSearchPath()
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
+        var manager = CreateManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
             [new ObjectHandle("catalog", "app", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "app", "mood")
         });
@@ -191,7 +193,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_UsesCurrentConfiguredSearchPathForLookupAndDiagnostics()
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
+        var manager = CreateManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
             [new ObjectHandle("catalog", "app", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "app", "mood"),
             [new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type)] = ObjectIdentifier.FromStrings("catalog", "public", "mood")
@@ -205,8 +207,8 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal("public", Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, activeSchema)).Name.Schema.Name);
         DataTypeReference missing = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("missing"));
         var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(missing, activeSchema));
-        Assert.Equal(["Missing", "public"], exception.SearchedSchemas.Select(schema => schema.Name));
-        Assert.Equal(QuoteStyle.Ansi, exception.SearchedSchemas[0].QuoteStyle);
+        Assert.Equal(["pg_catalog", "Missing", "public"], exception.SearchedSchemas.Select(schema => schema.Name));
+        Assert.Equal(QuoteStyle.Ansi, exception.SearchedSchemas[1].QuoteStyle);
     }
 
     [Theory]
@@ -216,7 +218,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Resolve_MissingTypeUsesNameLocationOrStatementFallback(bool hasNameSource, bool hasStatementSource)
     {
         var config = CreateConfig();
-        var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        var manager = CreateManager(config);
         SourceRef? nameSource = hasNameSource ? new SourceRef(0, 5, 12) : null;
         SourceRef? statementSource = hasStatementSource ? new SourceRef(49, 0, 20) : null;
         var reference = new DataTypeReference.Named(new ObjectName(new Identifier("missing") { Source = nameSource }));
@@ -227,6 +229,129 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         SourceRef? expected = nameSource is { } location && statementSource is { } statement
             ? location with { SourceId = statement.SourceId } : statementSource;
         Assert.Equal(expected, exception.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("pg_catalog.int4", "INT")]
+    [InlineData("pg_catalog.\"int4\"", "INT")]
+    [InlineData("\"int4\"", "INT")]
+    [InlineData("pg_catalog._int4", "INT[]")]
+    [InlineData("_int4", "INT[]")]
+    [InlineData("pg_catalog._timestamptz", "TIMESTAMP WITH TIME ZONE[]")]
+    [InlineData("pg_catalog.int4range", "INT4RANGE")]
+    [InlineData("pg_catalog._int4multirange", "INT4MULTIRANGE[]")]
+    [InlineData("pg_catalog.bpchar", "BPCHAR")]
+    public void Resolve_CatalogBuiltInNamesAndArraysMatchSqlTypes(string sql, string expected)
+    {
+        var config = CreateConfig() with { SearchPath = [] };
+        var manager = CreateManager(config);
+        DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
+
+        DataType type = manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog));
+
+        Assert.Equal(expected, type.ToSql());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Resolve_PgCatalogIsImplicitlyFirstButHonorsExplicitSearchPathPosition(bool catalogExplicit)
+    {
+        var config = CreateConfig() with
+        {
+            SearchPath = catalogExplicit ? [new Identifier("app"), new Identifier("pg_catalog")] : [new Identifier("app")]
+        };
+        ObjectIdentifier name = ObjectIdentifier.FromStrings("catalog", "app", "_int4");
+        var manager = CreateManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
+        {
+            [ObjectHandle.Create(name, config.NameHandling, PgNameScopes.Type)] = name
+        });
+        var reference = new DataTypeReference.Named(new ObjectName(new Identifier("_int4")));
+
+        DataType resolved = manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog));
+
+        if (catalogExplicit)
+        {
+            Assert.Equal(name.Strings, Assert.IsType<PgDataType.Custom>(resolved).Name.Strings);
+        }
+        else
+        {
+            Assert.IsType<DataType.Int>(Assert.IsType<PgDataType.Array>(resolved).ElementType);
+        }
+    }
+
+    [Theory]
+    [InlineData("public._int4")]
+    [InlineData("other_catalog.pg_catalog._int4")]
+    [InlineData("pg_catalog.\"INT4\"")]
+    [InlineData("pg_catalog._int4[]")]
+    public void Resolve_DoesNotInventBuiltInCatalogAliasesOrArraysOfArrays(string sql)
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState(sql));
+
+        Assert.Throws<SqlSyntaxException.TypeNotFound>(() => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog)));
+    }
+
+    [Fact]
+    public void Resolve_PreservesAlreadyResolvedArrayTypes()
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        var type = new PgDataType.Array(new DataType.Int());
+
+        DataType resolved = manager.Resolve(type, new SchemaIdentifier("public", config.Catalog));
+
+        Assert.Same(type, resolved);
+    }
+
+    [Fact]
+    public void Resolve_RejectsAlreadyResolvedArrayElementTypes()
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        var source = new SourceRef(17, 5, 20);
+        var element = new DataTypeReference.BuiltIn(new PgDataType.Array(new DataType.Int()));
+        var reference = new DataTypeReference.Array(element, [new(null)]);
+
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog), source));
+
+        Assert.Equal(source, exception.ObjectSourceRef);
+        Assert.Contains(reference.ToSql(), exception.Message);
+    }
+
+    [Fact]
+    public void Resolve_RejectsAlreadyResolvedShellArrayElements()
+    {
+        var config = CreateConfig();
+        var normalizer = new PgComponentNormalizer(config);
+        ObjectIdentifier name = normalizer.NormalizeObjectIdentifier(ObjectIdentifier.FromStrings("catalog", "app", "pending"));
+        ObjectHandle handle = ObjectHandle.Create(name, config.NameHandling, PgNameScopes.Type);
+        var declarationSource = new SourceRef(17, 0, 20);
+        var shell = Assert.IsType<CreateType.PgShell>(ParseStatement("CREATE TYPE app.pending"));
+        var manager = new PgTypeResolutionManager(config, [],
+            new Dictionary<ObjectHandle, Declaration<CreateType>>
+            {
+                [handle] = new(name, shell, declarationSource)
+            }, [], normalizer, new SourceManager());
+        var source = new SourceRef(18, 5, 20);
+        var reference = new DataTypeReference.Array(new PgDataType.Custom(name), [new(null)]);
+
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog), source));
+
+        Assert.Equal(source, exception.ObjectSourceRef);
+        Assert.Contains(reference.ToSql(), exception.Message);
+    }
+
+    private static PgTypeResolutionManager CreateManager(PgConfig config, Dictionary<ObjectHandle, ObjectIdentifier>? names = null)
+    {
+        var normalizer = new PgComponentNormalizer(config);
+        Dictionary<ObjectHandle, ObjectIdentifier> tableNames = names?.ToDictionary(
+            entry => entry.Key, entry => normalizer.NormalizeObjectIdentifier(entry.Value)) ?? [];
+        return new PgTypeResolutionManager(config, tableNames, [], [], normalizer, new SourceManager());
     }
 
     private static PgConfig CreateConfig()

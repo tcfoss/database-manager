@@ -1,4 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -25,5 +28,13 @@ public static class ResolutionExtensions
         {
             yield return new SchemaIdentifier(schema.Name, activeSchema.Catalog, schema.QuoteStyle);
         }
+    }
+
+    public static bool TryGetBuiltInType(this PgConfig config, ObjectHandle handle, [NotNullWhen(true)] out DataType? dataType)
+    {
+        dataType = null;
+        return handle.Catalog == config.CatalogName
+            && handle.Schema == "pg_catalog"
+            && PgBuiltInTypes.ByCatalogName.TryGetValue(handle.Name, out dataType);
     }
 }

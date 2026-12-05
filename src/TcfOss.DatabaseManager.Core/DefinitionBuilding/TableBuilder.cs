@@ -13,7 +13,7 @@ namespace TcfOss.DatabaseManager.Core.DefinitionBuilding;
 
 public abstract class TableBuilder<TTable>(ObjectIdentifier name, NameHandling nameHandling, INormalizeComponents componentNormalizer, SourceRef sourceRef)
 {
-    protected ObjectIdentifier Name { get; } = name;
+    public ObjectIdentifier Name { get; } = name;
     protected NameHandling NameHandling { get; } = nameHandling;
     protected INormalizeComponents ComponentNormalizer { get; } = componentNormalizer;
     protected SourceRef SourceRef { get; } = sourceRef;

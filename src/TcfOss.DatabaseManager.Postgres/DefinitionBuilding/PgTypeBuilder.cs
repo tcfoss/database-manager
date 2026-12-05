@@ -48,7 +48,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
                     Collation = _componentNormalizer.NormalizeObjectNameNullable(range.Collation),
                     Canonical = _componentNormalizer.NormalizeObjectNameNullable(range.Canonical),
                     SubtypeDiff = _componentNormalizer.NormalizeObjectNameNullable(range.SubtypeDiff),
-                    MultirangeTypeName = _componentNormalizer.NormalizeObjectNameNullable(range.MultirangeTypeName)
+                    MultirangeTypeName = _typeResolver.GetMultirangeName(name).ToObjectName(2)
                 };
             case CreateType.PgBase baseType:
                 return new PgBaseTypeBuilder(_componentNormalizer, _typeResolver).Build(baseType, name, source);

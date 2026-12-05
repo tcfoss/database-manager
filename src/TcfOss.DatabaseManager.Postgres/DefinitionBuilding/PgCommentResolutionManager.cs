@@ -75,6 +75,11 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, rowTable.Name);
             }
+            if (target.ObjectType == PgCommentObjectType.Type
+                && _definition.TypeIdentities.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgTypeIdentity? identity))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, identity.Name);
+            }
             if (target.ObjectType == PgCommentObjectType.Index)
             {
                 foreach (PgTable indexedTable in _definition.Tables.Values)

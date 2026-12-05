@@ -122,11 +122,12 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         ObjectIdentifier tableName = ObjectIdentifier.FromStrings("catalog", "public", "items");
         ObjectIdentifier typeName = ObjectIdentifier.FromStrings("catalog", "public", "label");
         var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgComponentNormalizer(config);
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = tableName,
-            [new ObjectHandle("catalog", "public", "label", PgNameScopes.Type)] = typeName
-        });
+            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = normalizer.NormalizeObjectIdentifier(tableName),
+            [new ObjectHandle("catalog", "public", "label", PgNameScopes.Type)] = normalizer.NormalizeObjectIdentifier(typeName)
+        }, [], [], normalizer, new SourceManager());
         var statement = Assert.IsType<CreateTable>(ParseStatement("""
             CREATE TABLE items (
                 Id INT CONSTRAINT Required NOT NULL CONSTRAINT DefaultId DEFAULT 1,
@@ -188,8 +189,8 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var config = PgTestConfig.GetTestConfig();
         var manager = new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>
         {
-            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = tableName
-        }, normalizer);
+            [new ObjectHandle("catalog", "public", "items", PgNameScopes.Type)] = normalizer.NormalizeObjectIdentifier(tableName)
+        }, [], [], normalizer, new SourceManager());
         var literal = new Value.Number("1", false);
         var constraintName = new Identifier("DefaultName");
         StatementColumnOption.Default option = asExpression
@@ -1248,7 +1249,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     private static PgTypeResolutionManager CreateManager()
     {
         var config = PgTestConfig.GetTestConfig();
-        return new PgTypeResolutionManager(config, new Dictionary<ObjectHandle, ObjectIdentifier>());
+        return new PgTypeResolutionManager(config, [], [], [], new PgComponentNormalizer(config), new SourceManager());
     }
 
     private static PgTableBuilder CreateBuilder(SourceRef? sourceRef = null, ComponentNormalizer? componentNormalizer = null)

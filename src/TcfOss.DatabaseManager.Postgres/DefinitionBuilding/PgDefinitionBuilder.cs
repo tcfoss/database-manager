@@ -119,17 +119,16 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private PgTypeResolutionManager GetTypeResolutionManager()
     {
-        var names = _tableBuilders.ToDictionary(entry => entry.Key with { NameScope = PgNameScopes.Type },
-            entry => entry.Value.ToPseudoTable().Identifier!);
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType>> declaration in _types)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateDomain>> declaration in _domains)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        return new PgTypeResolutionManager(Config, names, ComponentNormalizer);
+        return new PgTypeResolutionManager(
+            Config,
+            _tableBuilders.ToDictionary(
+                tb => tb.Key with { NameScope = PgNameScopes.Type },
+                tb => tb.Value.Name),
+            _types,
+            _domains,
+            ComponentNormalizer,
+            SourceManager
+        );
     }
 
     private DatabaseObjectDict<PgCustomType> GetCustomTypes(PgTypeResolutionManager manager)
@@ -331,6 +330,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         {
             Tables = tables,
             CustomTypes = types,
+            TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
             Procedures = procedures,
             Triggers = GetTriggers(tables, functions)
@@ -387,7 +387,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager)
     {
-        ApplyIndexes(manager);
+        ApplyIndexes();
         var tables = new DatabaseObjectDict<PgTable>(Config.NameHandling);
         foreach (KeyValuePair<ObjectHandle, PgTableBuilder> table in _tableBuilders)
         {
@@ -487,24 +487,22 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
     }
 
-    private void ApplyIndexes(PgTypeResolutionManager manager)
+    private void ApplyIndexes()
     {
         foreach ((CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingIndexes)
         {
             CreateIndex statement = pending.Statement;
-            ObjectIdentifier tableName;
-            try
+            PgTableBuilder? tableBuilder = null;
+            foreach (ObjectHandle handle in Config.GetCandidateHandles(statement.TableName, pending.Schema))
             {
-                tableName = ((PgDataType.Custom)manager.Resolve(new DataTypeReference.Named(statement.TableName), pending.Schema, pending.Source)).Name;
+                if (_tableBuilders.TryGetValue(handle, out tableBuilder))
+                {
+                    break;
+                }
             }
-            catch (SqlSyntaxException.TypeNotFound)
+            if (tableBuilder == null)
             {
                 throw new SqlSyntaxException.CreateIndexUnknownTable(ObjectIdentifier.FromObjectName(statement.TableName, pending.Schema, null), pending.Source);
-            }
-            ObjectHandle tableHandle = ObjectHandle.Create(tableName, Config.NameHandling);
-            if (!_tableBuilders.TryGetValue(tableHandle, out PgTableBuilder? tableBuilder))
-            {
-                throw new SqlSyntaxException.CreateIndexUnknownTable(tableName, pending.Source);
             }
             tableBuilder.AddIndex(statement, pending.Source);
         }
@@ -675,7 +673,4 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     {
         return [.. _tableBuilders.Values.Select(table => table.ToPseudoTable())];
     }
-
-    private sealed record Declaration<TStatement>(ObjectIdentifier Name, TStatement Statement, SourceRef SourceRef)
-        where TStatement : Statement, ICreateStatement;
 }

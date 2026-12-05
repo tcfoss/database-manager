@@ -23,6 +23,7 @@ public static class PgTestConfig
 
     public static PgConfig GetTestConfig(SqlValueList<Identifier>? searchPath = null, FormattingSettings? formatSettings = null)
     {
+        var catalog = new CatalogIdentifier("catalog");
         var config = new PgConfig
         {
             ProjectDirectory = ".",
@@ -30,7 +31,8 @@ public static class PgTestConfig
             ServerDefaults = new FallbackDatabaseDefaultLoader(NullLogger.Instance).GetServerDefaults(),
             NameHandling = NameHandling.Postgres,
             QuoteStyle = QuoteStyle.Ansi,
-            Catalog = new CatalogIdentifier("catalog"),
+            Catalog = catalog,
+            CatalogName = Handle.GetNamePart(catalog, NameHandling.Postgres),
             DatabaseAvailable = false,
             ValidationSettings = new ValidationSettings(),
             AttributeDefaults = DefaultSettings.GetAttributeDefaults(),

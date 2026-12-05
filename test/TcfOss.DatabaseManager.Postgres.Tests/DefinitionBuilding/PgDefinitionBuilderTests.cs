@@ -330,7 +330,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.Contains("missing", exception.Message);
         Assert.Equal("missing", exception.TypeName.ToSql());
-        Assert.Equal("public", Assert.Single(exception.SearchedSchemas).Name);
+        Assert.Equal(["pg_catalog", "public"], exception.SearchedSchemas.Select(schema => schema.Name));
         Assert.Equal(8, exception.ObjectSourceRef?.SourceId);
         Assert.Equal(sql.IndexOf("missing", StringComparison.Ordinal), exception.ObjectSourceRef?.Start);
     }
@@ -4767,6 +4767,204 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             Assert.IsType<PgCommentTarget.DatabaseObject>(Assert.Single(definition.Comments, comment => comment.Value == "type").Key).ObjectType);
         Assert.Equal(PgCommentObjectType.Index,
             Assert.IsType<PgCommentTarget.DatabaseObject>(Assert.Single(definition.Comments, comment => comment.Value == "index").Key).ObjectType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeResolution_ImplicitIdentitiesResolveAcrossDeclarationsAndRoundTrip(bool reverse)
+    {
+        Statement[] declarations = [.. ParseStatements("""
+            CREATE TYPE mood AS ENUM ('happy');
+            CREATE DOMAIN label AS TEXT;
+            CREATE TYPE span AS RANGE (SUBTYPE = pg_catalog.int4, MULTIRANGE_TYPE_NAME = app.spans);
+            CREATE TYPE details AS (moods _mood, spans app.spans, labels _label);
+            CREATE TABLE items (data _details, times pg_catalog._timestamptz);
+            CREATE FUNCTION read(values _mood) RETURNS app.spans LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE save(IN values app._spans) LANGUAGE plpgsql AS 'opaque';
+            """)];
+        var sources = new SourceManager();
+        var builder = CreateBuilder(sources);
+        builder.ProcessStatements(reverse ? declarations.Reverse() : declarations, GetSchema(), 113);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Equal(4, definition.CustomTypes.Count);
+        Assert.Equal(12, definition.TypeIdentities.Count);
+        var moodHandle = new ObjectHandle("catalog", "public", "mood", PgNameScopes.Type);
+        var moodArrayHandle = moodHandle with { Name = "_mood" };
+        PgTypeIdentity mood = definition.TypeIdentities[moodHandle];
+        PgTypeIdentity moodArray = definition.TypeIdentities[moodArrayHandle];
+        Assert.Null(mood.Owner);
+        Assert.Equal(mood.Name, moodArray.Owner);
+        Assert.Equal(mood.DataType, Assert.IsType<PgDataType.Array>(moodArray.DataType).ElementType);
+        Assert.Equal(113, sources.GetSourceRef(moodArrayHandle)?.SourceId);
+        var spansHandle = new ObjectHandle("catalog", "app", "spans", PgNameScopes.Type);
+        PgTypeIdentity spans = definition.TypeIdentities[spansHandle];
+        Assert.Equal("span", spans.Owner!.Name);
+        DataType returnType = Assert.IsType<FunctionReturn.DataTypeReturn>(Assert.Single(definition.Functions.Values).ReturnType).DataType;
+        Assert.Equal(spans.Name, Assert.IsType<PgDataType.Custom>(returnType).Name);
+        PgTable table = Assert.Single(definition.Tables.Values);
+        Assert.Equal("details", Assert.IsType<PgDataType.Custom>(Assert.IsType<PgDataType.Array>(table.Columns[0].DataType).ElementType).Name.Name);
+        Assert.True(Assert.IsType<PgDataType.PgTimestamp>(Assert.IsType<PgDataType.Array>(table.Columns[1].DataType).ElementType).WithTimeZone);
+        Assert.IsType<PgDataType.Array>(Assert.Single(Assert.Single(definition.Procedures.Values).Parameters).DataType);
+
+        IEnumerable<Statement> emitted = definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true))
+            .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager())));
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 114);
+        PgDefinition roundTrip = rebuilt.ToDefinition();
+        Assert.Equal(definition.TypeIdentities, roundTrip.TypeIdentities);
+        Assert.Equal(definition.CustomTypes, roundTrip.CustomTypes);
+        Assert.Equal(definition.Tables, roundTrip.Tables);
+    }
+
+    [Theory]
+    [InlineData("price_range", "price_multirange")]
+    [InlineData("strange", "stmultirange")]
+    [InlineData("span", "span_multirange")]
+    [InlineData("\"Range\"", "Range_multirange")]
+    [InlineData("\"range_range\"", "multirange_range")]
+    public void TypeResolution_DefaultMultirangeNamesUseStoredCaseSensitiveNames(string rangeName, string expected)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TYPE {rangeName} AS RANGE (SUBTYPE = INT)"), GetSchema(), 115);
+
+        PgDefinition definition = builder.ToDefinition();
+        var range = Assert.IsType<PgCustomType.Range>(Assert.Single(definition.CustomTypes.Values));
+        Assert.Equal(expected, range.MultirangeTypeName!.Values[^1].Name);
+        PgTypeIdentity multirange = definition.TypeIdentities[new ObjectHandle("catalog", "public", expected, PgNameScopes.Type)];
+        Assert.Equal(range.Name, multirange.Owner);
+        Assert.Equal(4, definition.TypeIdentities.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeResolution_ImplicitArraysTruncateUtf8WithoutSplittingCharacters(bool multibyte)
+    {
+        string name = multibyte ? new string('\u00e9', 31) + "x" : new string('a', 63);
+        string expected = "_" + (multibyte ? new string('\u00e9', 31) : new string('a', 62));
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TYPE \"{name}\" AS ENUM ('a')"), GetSchema(), 116);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTypeIdentity array = definition.TypeIdentities[new ObjectHandle("catalog", "public", expected, PgNameScopes.Type)];
+
+        Assert.IsType<PgDataType.Array>(array.DataType);
+        Assert.Equal(name, array.Owner!.Name);
+        Assert.Equal(63, System.Text.Encoding.UTF8.GetByteCount(array.Name.Name));
+    }
+
+    [Fact]
+    public void TypeResolution_DefaultMultirangeSuffixPreservesUtf8BoundaryAndByteLimit()
+    {
+        string name = new string('\u00e9', 31) + "x";
+        string expected = new string('\u00e9', 26) + "_multirange";
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TYPE \"{name}\" AS RANGE (SUBTYPE = INT)"), GetSchema(), 116);
+
+        PgDefinition definition = builder.ToDefinition();
+        var range = Assert.IsType<PgCustomType.Range>(Assert.Single(definition.CustomTypes.Values));
+
+        Assert.Equal(expected, range.MultirangeTypeName!.Values[^1].Name);
+        Assert.Equal(63, System.Text.Encoding.UTF8.GetByteCount(expected));
+        Assert.Equal(4, definition.TypeIdentities.Count);
+    }
+
+    [Fact]
+    public void TypeResolution_ArrayNamesThatCollideAfterTruncationAreRejected()
+    {
+        string prefix = new('a', 62);
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TYPE {prefix}x AS ENUM (); CREATE TYPE {prefix}y AS ENUM ()"), GetSchema(), 117);
+
+        var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Equal(117, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE TYPE mood AS ENUM (); CREATE TYPE _mood AS ENUM ()")]
+    [InlineData("CREATE TYPE _mood AS ENUM (); CREATE TYPE mood AS ENUM ()")]
+    [InlineData("CREATE TABLE items (id INT); CREATE TYPE _items AS ENUM ()")]
+    [InlineData("CREATE TYPE span AS RANGE (SUBTYPE = INT); CREATE TYPE span_multirange AS ENUM ()")]
+    [InlineData("CREATE TYPE span AS RANGE (SUBTYPE = INT, MULTIRANGE_TYPE_NAME = public.span)")]
+    [InlineData("CREATE TYPE pg_catalog.int4 AS ENUM ()")]
+    [InlineData("CREATE TYPE pg_catalog.int4")]
+    [InlineData("CREATE DOMAIN pg_catalog.int4 AS TEXT")]
+    [InlineData("CREATE TABLE pg_catalog.int4 (id INT)")]
+    public void TypeResolution_RejectsConflictingImplicitNamesWithSource(string sql)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 117);
+
+        var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Equal(117, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE TYPE mood AS ENUM (); CREATE DOMAIN loop AS _loop")]
+    [InlineData("CREATE TYPE r AS RANGE (SUBTYPE = r_multirange)")]
+    [InlineData("CREATE TABLE items (value _items)")]
+    public void TypeResolution_ImplicitOwnershipParticipatesInDependencyCycles(string sql)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 118);
+
+        var exception = Assert.Throws<SqlSyntaxException.CyclicTypeDependency>(builder.ToDefinition);
+
+        Assert.Equal(118, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void TypeResolution_ImplicitTypeCommentsAndShellIdentityRemainDistinct()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE pending;
+            CREATE TYPE mood AS ENUM ('happy');
+            CREATE TYPE span AS RANGE (SUBTYPE = INT);
+            CREATE TABLE items (id INT);
+            COMMENT ON TYPE _mood IS 'array';
+            COMMENT ON TYPE span_multirange IS 'multirange';
+            COMMENT ON TYPE _items IS 'row array'
+            """), GetSchema(), 119);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.True(definition.TypeIdentities.ContainsKey(new ObjectHandle("catalog", "public", "pending", PgNameScopes.Type)));
+        Assert.False(definition.TypeIdentities.ContainsKey(new ObjectHandle("catalog", "public", "_pending", PgNameScopes.Type)));
+        Assert.Equal(3, definition.Comments.Count);
+        Assert.All(definition.Comments.Keys, target =>
+            Assert.Equal(PgCommentObjectType.Type, Assert.IsType<PgCommentTarget.DatabaseObject>(target).ObjectType));
+    }
+
+    [Theory]
+    [InlineData("_pending")]
+    [InlineData("pending[]")]
+    [InlineData("_mood[]")]
+    public void TypeResolution_DoesNotInventArraysForShellsOrImplicitArrays(string typeName)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TYPE pending; CREATE TYPE mood AS ENUM (); CREATE TABLE items (value {typeName})"), GetSchema(), 120);
+
+        var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(builder.ToDefinition);
+
+        Assert.Equal(120, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void TypeResolution_IndexTargetsUseRelationNamesRatherThanBuiltInTypeNames()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE _int4 (id INT); CREATE INDEX values_key ON _int4 (id)"), GetSchema(), 121);
+
+        PgTable table = Assert.Single(builder.ToDefinition().Tables.Values);
+
+        Assert.Equal("_int4", table.Name.Name);
+        Assert.Equal("values_key", Assert.Single(table.Indexes.Values).Name.Name);
     }
 
     private static PgTable BuildExpressionTable(string expression)
