@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
@@ -344,6 +345,44 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.Equal(source, exception.ObjectSourceRef);
         Assert.Contains(reference.ToSql(), exception.Message);
+    }
+
+    [Theory]
+    [InlineData("ANYELEMENT[]", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("ANYARRAY[]", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("pg_catalog.anycompatiblearray[]", typeof(SqlSyntaxException.TypeNotFound))]
+    [InlineData("pg_catalog._record[]", typeof(SqlSyntaxException.TypeNotFound))]
+    [InlineData("pg_catalog._cstring[]", typeof(SqlSyntaxException.TypeNotFound))]
+    public void Resolve_DoesNotInventPseudoTypeArrays(string sql, Type errorType)
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        DataTypeReference reference = new PgParser().DataTypeParser.ParseRoutineDataTypeReference(GetState(sql));
+        var source = new SourceRef(19, 0, sql.Length);
+
+        Exception exception = Assert.Throws(errorType, () => manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog), source));
+
+        Assert.Equal(19, Assert.IsType<SourcedException>(exception, exactMatch: false).ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Resolve_RejectsAlreadyResolvedArraysOfPolymorphicPseudoTypes(bool nested)
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        var source = new SourceRef(20, 0, 10);
+        var type = new PgDataType.Array(new PgDataType.PseudoType(PgPseudoType.AnyElement));
+        if (nested)
+        {
+            type = new PgDataType.Array(type);
+        }
+
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            manager.Resolve(type, new SchemaIdentifier("public", config.Catalog), source));
+
+        Assert.Equal(source, exception.ObjectSourceRef);
     }
 
     private static PgTypeResolutionManager CreateManager(PgConfig config, Dictionary<ObjectHandle, ObjectIdentifier>? names = null)

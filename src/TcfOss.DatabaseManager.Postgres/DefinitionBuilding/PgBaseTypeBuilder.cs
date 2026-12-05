@@ -66,7 +66,7 @@ public class PgBaseTypeBuilder(ComponentNormalizer componentNormalizer, PgTypeRe
 
         DataType? Resolve(Option.TypeReference? option)
         {
-            return option == null ? null : _typeResolver.Resolve(option.Value, name.Schema, source);
+            return option == null ? null : _typeResolver.ResolveStoredType(option.Value, name, source);
         }
 
         DefinitionException Unsupported(PgBaseTypeOptionName option)

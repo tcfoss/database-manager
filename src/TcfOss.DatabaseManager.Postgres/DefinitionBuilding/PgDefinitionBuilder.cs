@@ -374,13 +374,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgTypeResolutionManager manager)
     {
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateFunction>> declaration in _functions)
+        foreach ((ObjectHandle handle, Declaration<CreateFunction> item) in _functions)
         {
-            Declaration<CreateFunction> item = declaration.Value;
             SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager,
                 Config.AttributeDefaults.FunctionParameterDirection);
             FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, manager);
-            functions.Add(declaration.Key, new PgStoredFunction(item.Name,
+
+            PgRoutineTypeValidator.Validate(parameters, returnType, item.Name, item.SourceRef);
+
+            functions.Add(handle, new PgStoredFunction(item.Name,
                 parameters, returnType, item.Statement.Body)
             {
                 Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
@@ -395,10 +397,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgTypeResolutionManager manager)
     {
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
-        foreach ((ObjectHandle key, Declaration<CreateProcedure> item) in _procedures)
+        foreach ((ObjectHandle handle, Declaration<CreateProcedure> item) in _procedures)
         {
-            procedures.Add(key, new PgStoredProcedure(item.Name,
-                ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager, Config.AttributeDefaults.ProcedureParameterDirection), item.Statement.Body)
+            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager,
+                Config.AttributeDefaults.ProcedureParameterDirection);
+
+            PgRoutineTypeValidator.Validate(parameters, null, item.Name, item.SourceRef);
+
+            procedures.Add(handle, new PgStoredProcedure(item.Name, parameters, item.Statement.Body)
             {
                 Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
                     item.Statement.PgOptionsAfterBody, item.Statement.Body, item.Name, item.SourceRef, null),

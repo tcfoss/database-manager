@@ -675,7 +675,7 @@ public class PgTableBuilder(
         }
         SqlValueList<PgColumn> columns = [.. _columns.Select(column =>
         {
-            DataType dataType = manager.Resolve(column.DataType, Name.Schema, column.SourceRef);
+            DataType dataType = manager.ResolveStoredType(column.DataType, Name, column.SourceRef);
             PgColumnStorageMode? typeStorage = PgColumnDefaults.GetStorage(dataType);
             PgIdentityOptions? identityOptions = column.Identity is { } identity
                 ? ResolveIdentityOptions(identity, dataType, column.Name, column.SourceRef)

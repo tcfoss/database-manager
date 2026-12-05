@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
@@ -97,6 +98,7 @@ public class PgTypeResolutionManager
             }
             DataType element = Resolve(elementReference, activeSchema, sourceRef);
             if (element is PgDataType.Array
+                || (element is PgDataType.PseudoType pseudo && !SupportsArrayType(pseudo.Type))
                 || (element is PgDataType.Custom custom && _shells.Contains(ObjectHandle.Create(custom.Name, _config.NameHandling, PgNameScopes.Type))))
             {
                 if (elementReference is DataTypeReference.Named arrayElement)
@@ -109,6 +111,11 @@ public class PgTypeResolutionManager
         }
         if (reference is DataTypeReference.BuiltIn builtIn)
         {
+            if (builtIn.DataType is PgDataType.Array && GetArrayElementType(builtIn.DataType) is PgDataType.PseudoType pseudo
+                && !SupportsArrayType(pseudo.Type))
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
+            }
             return builtIn.DataType;
         }
         if (reference is DataTypeReference.PgPseudoType pseudoType)
@@ -135,6 +142,30 @@ public class PgTypeResolutionManager
         }
 
         throw TypeNotFound(named, activeSchema, sourceRef);
+    }
+
+    public DataType ResolveStoredType(DataTypeReference reference, ObjectIdentifier owner, SourceRef? sourceRef = null)
+    {
+        DataType dataType = Resolve(reference, owner.Schema, sourceRef);
+        if (GetArrayElementType(dataType) is PgDataType.PseudoType)
+        {
+            throw new DefinitionException.PseudoTypeInStoredDefinition(dataType, owner, sourceRef);
+        }
+        return dataType;
+    }
+
+    private static DataType GetArrayElementType(DataType type)
+    {
+        while (type is PgDataType.Array array)
+        {
+            type = array.ElementType;
+        }
+        return type;
+    }
+
+    private static bool SupportsArrayType(PgPseudoType type)
+    {
+        return type.Kind is PgPseudoType.ValueKind.Record or PgPseudoType.ValueKind.CString;
     }
 
     public void ValidateDependencies(PgDefinition definition, SourceManager sources)
@@ -207,11 +238,7 @@ public class PgTypeResolutionManager
         {
             foreach (DataType reference in references)
             {
-                DataType elementType = reference;
-                while (elementType is PgDataType.Array array)
-                {
-                    elementType = array.ElementType;
-                }
+                DataType elementType = GetArrayElementType(reference);
                 if (elementType is PgDataType.Custom custom)
                 {
                     dependencies[owner].Add(ObjectHandle.Create(custom.Name, _config.NameHandling, PgNameScopes.Type));

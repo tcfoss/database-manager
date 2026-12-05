@@ -4890,6 +4890,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("CREATE TYPE span AS RANGE (SUBTYPE = INT); CREATE TYPE span_multirange AS ENUM ()")]
     [InlineData("CREATE TYPE span AS RANGE (SUBTYPE = INT, MULTIRANGE_TYPE_NAME = public.span)")]
     [InlineData("CREATE TYPE pg_catalog.int4 AS ENUM ()")]
+    [InlineData("CREATE TYPE pg_catalog.anyelement AS ENUM ()")]
+    [InlineData("CREATE DOMAIN pg_catalog.void AS INT")]
     [InlineData("CREATE TYPE pg_catalog.int4")]
     [InlineData("CREATE DOMAIN pg_catalog.int4 AS TEXT")]
     [InlineData("CREATE TABLE pg_catalog.int4 (id INT)")]
@@ -5136,6 +5138,183 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
 
         Assert.Equal(new SourceRef(136, completion.Meta.Start!.Value, completion.Meta.End!.Value), exception.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void PseudoTypes_QualifiedCatalogNamesMatchDeclaredNativeRoutineTypes()
+    {
+        foreach (string name in PgPseudoType.AllowedValues)
+        {
+            var declaredBuilder = CreateBuilder();
+            declaredBuilder.ProcessStatements(ParseStatements(
+                $"CREATE FUNCTION f(value {name}) RETURNS {name} LANGUAGE C AS 'opaque'"), GetSchema(), 137);
+            var catalogBuilder = CreateBuilder();
+            string catalogName = $"pg_catalog.\"{name.ToLowerInvariant()}\"";
+            catalogBuilder.ProcessStatements(ParseStatements(
+                $"CREATE FUNCTION f(value {catalogName}) RETURNS {catalogName} LANGUAGE C AS 'opaque'"), GetSchema(), 138);
+
+            PgStoredFunction declared = Assert.Single(declaredBuilder.ToDefinition().Functions.Values);
+            PgStoredFunction catalog = Assert.Single(catalogBuilder.ToDefinition().Functions.Values);
+
+            Assert.Equal(declared.Parameters, catalog.Parameters);
+            Assert.Equal(declared.ReturnType, catalog.ReturnType);
+            Assert.Equal(PgPseudoType.Parse(name), Assert.IsType<PgDataType.PseudoType>(Assert.Single(catalog.Parameters).DataType).Type);
+            Assert.Equal(PgPseudoType.Parse(name), Assert.IsType<FunctionReturn.PseudoType>(catalog.ReturnType).Type);
+        }
+    }
+
+    [Theory]
+    [InlineData("CSTRING[]", "pg_catalog._cstring")]
+    [InlineData("RECORD[][]", "pg_catalog._record")]
+    public void PseudoTypes_RealArrayTypesRoundTripAndMatchCommentSignatures(string declaredType, string catalogType)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE FUNCTION f(value {declaredType}) RETURNS {catalogType} LANGUAGE C AS 'opaque';
+            COMMENT ON FUNCTION f({catalogType}) IS 'array'
+            """), GetSchema(), 139);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        var input = Assert.IsType<PgDataType.Array>(Assert.Single(function.Parameters).DataType);
+        Assert.IsType<PgDataType.PseudoType>(input.ElementType);
+        Assert.Equal(input, Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType).DataType);
+
+        var target = Assert.IsType<PgCommentTarget.Routine>(Assert.Single(definition.Comments).Key);
+        Assert.Equal(input, Assert.Single(target.ArgumentTypes));
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 140);
+        PgStoredFunction roundTrip = Assert.Single(rebuilt.ToDefinition().Functions.Values);
+        Assert.Equal(function.Parameters, roundTrip.Parameters);
+        Assert.Equal(function.ReturnType, roundTrip.ReturnType);
+    }
+
+    [Theory]
+    [InlineData("value ANYELEMENT", "ANYARRAY")]
+    [InlineData("value ANYARRAY", "ANYENUM")]
+    [InlineData("value ANYMULTIRANGE", "ANYRANGE")]
+    [InlineData("value ANYRANGE", "ANYMULTIRANGE")]
+    [InlineData("value ANYCOMPATIBLEARRAY", "ANYCOMPATIBLE")]
+    [InlineData("value ANYCOMPATIBLEMULTIRANGE", "ANYCOMPATIBLERANGE")]
+    [InlineData("value ANYCOMPATIBLERANGE", "ANYCOMPATIBLEMULTIRANGE")]
+    [InlineData("VARIADIC values ANYCOMPATIBLEARRAY", "ANYCOMPATIBLE")]
+    [InlineData("INOUT value INTERNAL", "INTERNAL")]
+    public void PseudoTypes_ResultsCanBeDeterminedFromMatchingInputFamilies(string parameters, string resultType)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            $"CREATE FUNCTION f({parameters}) RETURNS {resultType} LANGUAGE C AS 'opaque'"), GetSchema(), 141);
+
+        PgStoredFunction function = Assert.Single(builder.ToDefinition().Functions.Values);
+
+        Assert.Equal(PgPseudoType.Parse(resultType), Assert.IsType<FunctionReturn.PseudoType>(function.ReturnType).Type);
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 142);
+        PgStoredFunction roundTrip = Assert.Single(rebuilt.ToDefinition().Functions.Values);
+        Assert.Equal(function.Parameters, roundTrip.Parameters);
+        Assert.Equal(function.ReturnType, roundTrip.ReturnType);
+    }
+
+    [Fact]
+    public void PseudoTypes_SimpleAndCommonFamiliesRemainDistinctAcrossOutputShapes()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f(a ANYELEMENT, b ANYCOMPATIBLE, OUT simple ANYARRAY, OUT common ANYCOMPATIBLEARRAY)
+                LANGUAGE C AS 'opaque';
+            CREATE FUNCTION g(a ANYELEMENT, b ANYCOMPATIBLE)
+                RETURNS TABLE (simple ANYARRAY, common ANYCOMPATIBLEARRAY) LANGUAGE C AS 'opaque';
+            CREATE PROCEDURE p(a ANYRANGE, OUT result ANYMULTIRANGE) LANGUAGE C AS 'opaque'
+            """), GetSchema(), 143);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        PgStoredFunction function = definition.Functions[new ObjectHandle("catalog", "public", "f")];
+        PgStoredFunction tableFunction = definition.Functions[new ObjectHandle("catalog", "public", "g")];
+        Assert.Equal(PgPseudoType.Record, Assert.IsType<FunctionReturn.PseudoType>(function.ReturnType).Type);
+
+        var table = Assert.IsType<FunctionReturn.Table>(tableFunction.ReturnType);
+        Assert.Equal(PgPseudoType.AnyArray, Assert.IsType<PgDataType.PseudoType>(table.Columns[0].DataType).Type);
+        Assert.Equal(PgPseudoType.AnyCompatibleArray, Assert.IsType<PgDataType.PseudoType>(table.Columns[1].DataType).Type);
+        Assert.Equal(PgPseudoType.AnyElement, Assert.IsType<PgDataType.PseudoType>(function.Parameters[0].DataType).Type);
+        Assert.Equal(PgPseudoType.AnyCompatible, Assert.IsType<PgDataType.PseudoType>(function.Parameters[1].DataType).Type);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
+            definition.Functions.Values.Select(item => item.ToCreateStatement(true).ToSql())
+                .Concat(definition.Procedures.Values.Select(item => item.ToCreateStatement(true).ToSql())))), GetSchema(), 144);
+
+        PgDefinition roundTrip = rebuilt.ToDefinition();
+
+        Assert.Equal(function.Parameters, roundTrip.Functions[new ObjectHandle("catalog", "public", "f")].Parameters);
+        Assert.Equal(tableFunction.ReturnType, roundTrip.Functions[new ObjectHandle("catalog", "public", "g")].ReturnType);
+        Assert.Equal(Assert.Single(definition.Procedures.Values).Parameters, Assert.Single(roundTrip.Procedures.Values).Parameters);
+    }
+
+    [Fact]
+    public void PseudoTypes_ExplicitUserDefinedNamesAreNotTreatedAsPseudoTypes()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE app.anyelement AS ENUM ('one');
+            CREATE TABLE items (value app.anyelement);
+            CREATE FUNCTION f(value app.anyelement) RETURNS app.anyelement LANGUAGE C AS 'opaque'
+            """), GetSchema(), 145);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        PgCustomType type = Assert.Single(definition.CustomTypes.Values);
+        Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(Assert.Single(definition.Tables.Values).Columns).DataType).Name);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+        Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(function.Parameters).DataType).Name);
+        Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType).DataType).Name);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE items (value RECORD)", "items", "RECORD")]
+    [InlineData("CREATE TABLE items (value pg_catalog._record)", "items", "RECORD[]")]
+    [InlineData("CREATE TYPE pair AS (value pg_catalog.anyelement)", "pair", "ANYELEMENT")]
+    [InlineData("CREATE DOMAIN d AS CSTRING", "d", "CSTRING")]
+    [InlineData("CREATE TYPE r AS RANGE (SUBTYPE = pg_catalog.internal)", "r", "INTERNAL")]
+    [InlineData("CREATE TYPE t (INPUT = read, OUTPUT = write, LIKE = pg_catalog.cstring)", "t", "CSTRING")]
+    [InlineData("CREATE TYPE t (INPUT = read, OUTPUT = write, ELEMENT = pg_catalog.anyarray)", "t", "ANYARRAY")]
+    public void PseudoTypes_RejectStoredTypesWithOwnerAndSource(string sql, string owner, string typeSql)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 146);
+
+        var exception = Assert.Throws<DefinitionException.PseudoTypeInStoredDefinition>(builder.ToDefinition);
+
+        Assert.Equal(owner, exception.Owner.Name);
+        Assert.Equal(typeSql, exception.DataType.ToSql());
+        Assert.Equal(146, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE FUNCTION f() RETURNS ANYARRAY LANGUAGE C AS 'opaque'", "ANYARRAY")]
+    [InlineData("CREATE FUNCTION f(value ANYCOMPATIBLE) RETURNS ANYELEMENT LANGUAGE C AS 'opaque'", "ANYELEMENT")]
+    [InlineData("CREATE FUNCTION f(value ANYELEMENT) RETURNS ANYCOMPATIBLE LANGUAGE C AS 'opaque'", "ANYCOMPATIBLE")]
+    [InlineData("CREATE FUNCTION f(value ANYELEMENT) RETURNS ANYRANGE LANGUAGE C AS 'opaque'", "ANYRANGE")]
+    [InlineData("CREATE FUNCTION f(value ANYCOMPATIBLE) RETURNS ANYCOMPATIBLEMULTIRANGE LANGUAGE C AS 'opaque'", "ANYCOMPATIBLEMULTIRANGE")]
+    [InlineData("CREATE FUNCTION f(value INT) RETURNS SETOF ANYELEMENT LANGUAGE C AS 'opaque'", "ANYELEMENT")]
+    [InlineData("CREATE FUNCTION f(value ANYELEMENT) RETURNS TABLE (result ANYCOMPATIBLE) LANGUAGE C AS 'opaque'", "ANYCOMPATIBLE")]
+    [InlineData("CREATE FUNCTION f(value ANYELEMENT, OUT first INT, OUT second ANYCOMPATIBLE) LANGUAGE C AS 'opaque'", "ANYCOMPATIBLE")]
+    [InlineData("CREATE FUNCTION f(OUT result INTERNAL) LANGUAGE C AS 'opaque'", "INTERNAL")]
+    [InlineData("CREATE PROCEDURE p(OUT result ANYELEMENT) LANGUAGE C AS 'opaque'", "ANYELEMENT")]
+    [InlineData("CREATE PROCEDURE p(value INT, OUT result INTERNAL) LANGUAGE C AS 'opaque'", "INTERNAL")]
+    public void PseudoTypes_RejectResultsWithoutDeterminingInputs(string sql, string resultType)
+    {
+        var builder = CreateBuilder();
+        Statement statement = Assert.IsType<Statement>(ParseStatement(sql), exactMatch: false);
+        builder.ProcessStatements([statement], GetSchema(), 147);
+
+        var exception = Assert.Throws<SqlSyntaxException.RoutineResultTypeRequiresInput>(builder.ToDefinition);
+
+        Assert.Equal(PgPseudoType.Parse(resultType), exception.ResultType);
+        Assert.Equal(new SourceRef(147, statement.Meta.Start!.Value, statement.Meta.End!.Value), exception.ObjectSourceRef);
+        Assert.Equal(sql.StartsWith("CREATE PROCEDURE", StringComparison.Ordinal) ? "p" : "f", exception.Routine.Name);
     }
 
     private static PgTable BuildExpressionTable(string expression)

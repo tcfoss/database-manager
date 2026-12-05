@@ -30,7 +30,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
             case CreateType.Composite composite:
                 SqlValueList<PgCompositeTypeField> fields = composite.Attributes.Map(field => new PgCompositeTypeField(
                     _componentNormalizer.NormalizeSingleIdentifier(field.Name),
-                    _typeResolver.Resolve(field.DataType, name.Schema, source),
+                    _typeResolver.ResolveStoredType(field.DataType, name, source),
                     _componentNormalizer.NormalizeObjectNameNullable(field.Collation)));
                 var fieldNames = new HashSet<string>();
                 foreach (PgCompositeTypeField field in fields)
@@ -42,7 +42,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
                 }
                 return new PgCustomType.Composite(name, fields);
             case CreateType.PgRange range:
-                return new PgCustomType.Range(name, _typeResolver.Resolve(range.Subtype, name.Schema, source))
+                return new PgCustomType.Range(name, _typeResolver.ResolveStoredType(range.Subtype, name, source))
                 {
                     SubtypeOpClass = _componentNormalizer.NormalizeObjectNameNullable(range.SubtypeOpClass),
                     Collation = _componentNormalizer.NormalizeObjectNameNullable(range.Collation),
@@ -74,7 +74,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
             },
             _ => throw new DefinitionException("PostgreSQL domain constraint " + constraint.GetType().Name, source)
         });
-        return new PgCustomType.Domain(name, _typeResolver.Resolve(statement.DataType, name.Schema, source))
+        return new PgCustomType.Domain(name, _typeResolver.ResolveStoredType(statement.DataType, name, source))
         {
             Collation = _componentNormalizer.NormalizeObjectNameNullable(statement.Collation),
             Default = statement.Default == null ? null : _expressionNormalizer.NormalizeExpressionNoFlatten(statement.Default),

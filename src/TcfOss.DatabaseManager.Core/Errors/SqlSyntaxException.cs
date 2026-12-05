@@ -1,6 +1,7 @@
 using System.Text;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Resources;
@@ -115,6 +116,16 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         public IReadOnlyList<SchemaIdentifier> SearchedSchemas { get; } = searchedSchemas;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeNotFound);
+    }
+
+    public class RoutineResultTypeRequiresInput(ObjectIdentifier routine, PgPseudoType resultType,
+        IReadOnlyList<PgPseudoType> requiredInputTypes, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(resultType, routine, string.Join(", ", requiredInputTypes)), sourceRef)
+    {
+        public ObjectIdentifier Routine { get; } = routine;
+        public PgPseudoType ResultType { get; } = resultType;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_RoutineResultTypeRequiresInput);
     }
 
     public class CyclicTypeDependency(IReadOnlyList<ObjectIdentifier> cycle, SourceRef? sourceRef = null)

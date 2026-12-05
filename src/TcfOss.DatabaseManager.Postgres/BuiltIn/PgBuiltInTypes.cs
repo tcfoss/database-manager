@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using TcfOss.DatabaseManager.Core.BuiltIn;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using static TcfOss.DatabaseManager.Postgres.BuiltIn.PgDataType;
 
 namespace TcfOss.DatabaseManager.Postgres.BuiltIn;
@@ -70,6 +71,12 @@ public static class PgBuiltInTypes
         {
             types.Add("_" + name, new PgDataType.Array(type));
         }
+        foreach (string name in PgPseudoType.AllowedValues)
+        {
+            types.Add(name.ToLowerInvariant(), new PseudoType(PgPseudoType.Parse(name)));
+        }
+        types.Add("_record", new PgDataType.Array(new PseudoType(PgPseudoType.Record)));
+        types.Add("_cstring", new PgDataType.Array(new PseudoType(PgPseudoType.CString)));
         return types.ToFrozenDictionary(StringComparer.Ordinal);
     }
 }

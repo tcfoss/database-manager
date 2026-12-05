@@ -168,6 +168,9 @@
     <data name="Err_Syntax_TypeNotFound" xml:space="preserve">
         <value>The type '{0}' could not be resolved. Searched schemas: [{1}].</value>
     </data>
+    <data name="Err_Syntax_RoutineResultTypeRequiresInput" xml:space="preserve">
+        <value>The result type '{0}' of routine '{1}' requires at least one input of type [{2}].</value>
+    </data>
     <data name="Err_Syntax_CyclicTypeDependency" xml:space="preserve">
         <value>Cyclic type dependency: {0}.</value>
     </data>
@@ -251,6 +254,9 @@
     </data>
     <data name="Err_Def_Type_UnresolvedShell" xml:space="preserve">
         <value>The shell type '{0}' has no completing base or range type definition.</value>
+    </data>
+    <data name="Err_Def_PseudoTypeInStoredDefinition" xml:space="preserve">
+        <value>Pseudo-type '{0}' cannot be used as a stored type in '{1}'.</value>
     </data>
     <data name="Err_Def_Table_Unique_ConflictingNames" xml:space="preserve">
         <value>UNIQUE constraint on table '{0}' cannot have different CONSTRAINT ('{1}') and INDEX ('{2}') names.</value>

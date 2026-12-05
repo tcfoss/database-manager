@@ -1,5 +1,7 @@
 using System.Text;
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Resources;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 
@@ -37,6 +39,15 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         public ObjectIdentifier TypeName { get; } = typeName;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_Type_UnresolvedShell);
+    }
+
+    public class PseudoTypeInStoredDefinition(DataType dataType, ObjectIdentifier owner, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(dataType.ToSql(), owner), sourceRef)
+    {
+        public DataType DataType { get; } = dataType;
+        public ObjectIdentifier Owner { get; } = owner;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_PseudoTypeInStoredDefinition);
     }
 
     public class TableUniqueConflictingNames(string tableName, string constraintName, string indexName, SourceRef? sourceRef = null)

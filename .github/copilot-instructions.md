@@ -102,7 +102,7 @@ for its API and examples.
 - **NuGet**: The repository-level `nuget.config` controls feeds—do not hardcode external package sources.
 - **Human review**: Ask before making large refactors of `TcfOss.DatabaseManager.Core`, changes to CLI behavior in `Program.cs`/`CommandLineInterface.cs`, or changes to release/deployment scripts under `tools/`.
 - **Build configuration**: Ask before overriding repository-wide settings or analyzers in `Directory.Build.props` and `Directory.Build.targets`.
-- **Errors**: Reuse resource-backed diagnostics in `Core/Resources/ErrorMessages.resx`; consult the user before adding new application-specific errors.
+- **Errors**: Reuse resource-backed diagnostics in `Core/Resources/ErrorMessages.resx`.
 - **git**: A human will execute all `git add` and `git commit` commands. Agents may suggest commits and commit messages but must not execute them directly.
 - **Package-local guidance**: This file is the workspace-wide default.
 
