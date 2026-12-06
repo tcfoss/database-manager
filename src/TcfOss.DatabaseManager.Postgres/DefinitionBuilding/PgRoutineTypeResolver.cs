@@ -82,11 +82,8 @@ public class PgRoutineTypeResolver(
 
     public static DataType NormalizeIdentityType(DataType dataType)
     {
-        return dataType switch
+        return PgDataType.GetSerialBaseType(dataType) ?? dataType switch
         {
-            PgDataType.PgSmallSerial => new PgDataType.PgSmallInt(),
-            PgDataType.PgSerial => new DataType.Int(),
-            PgDataType.PgBigSerial => new DataType.BigInt(),
             PgDataType.PgNumeric => new PgDataType.PgNumeric(),
             PgDataType.PgChar or PgDataType.PgBpchar => new PgDataType.PgBpchar(),
             PgDataType.PgVarchar => new PgDataType.PgVarchar(),

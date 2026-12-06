@@ -167,4 +167,14 @@ public abstract record PgDataType : DataType
         }
     }
 
+    public static DataType? GetSerialBaseType(DataType type)
+    {
+        return type switch
+        {
+            PgSmallSerial => new PgSmallInt(),
+            PgSerial => new DataType.Int(),
+            PgBigSerial => new DataType.BigInt(),
+            _ => null
+        };
+    }
 }

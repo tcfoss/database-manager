@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
+using TcfOss.DatabaseManager.Postgres.BuiltIn;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
@@ -20,6 +21,29 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
 
     public StatementColumn.Typed ToStatementColumn(DifferFormatManager? manager = null)
     {
+        DataType dataType = DataType;
+        if (Default is ColumnOption.ColumnDefault.PgSequenceDefault sequenceDefault)
+        {
+            if (Generated != null || Identity != null)
+            {
+                throw new NotSupportedException("PostgreSQL sequence-backed defaults cannot be combined with generated or identity columns.");
+            }
+            if (sequenceDefault.BackingSequence.Name != null || sequenceDefault.BackingSequence.Options != null)
+            {
+                throw new NotSupportedException("PostgreSQL named or configured sequence-backed defaults require sequence declaration construction.");
+            }
+            dataType = DataType switch
+            {
+                PgDataType.PgSmallInt => new PgDataType.PgSmallSerial(),
+                DataType.Int => new PgDataType.PgSerial(),
+                DataType.BigInt => new PgDataType.PgBigSerial(),
+                _ => throw new NotSupportedException("PostgreSQL SERIAL reconstruction requires a SMALLINT, INT, or BIGINT column.")
+            };
+            if (Nullability is not ColumnOption.Nullability.NotNull || NullabilityOptions.NoInherit)
+            {
+                throw new NotSupportedException("PostgreSQL SERIAL reconstruction requires an inheritable NOT NULL column.");
+            }
+        }
         SqlValueList<StatementColumnOption> options = [];
         if (Storage != null)
         {
@@ -69,6 +93,6 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
         }
 
         return new StatementColumn.Typed(Name.ToSimpleIdentifier(),
-            manager != null ? DataType.ToDataTypeForTable(manager) : DataType, options);
+            manager != null ? dataType.ToDataTypeForTable(manager) : dataType, options);
     }
 }

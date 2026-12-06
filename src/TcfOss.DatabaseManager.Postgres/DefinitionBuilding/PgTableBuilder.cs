@@ -181,6 +181,40 @@ public class PgTableBuilder(
         {
             throw new SqlSyntaxException.MutuallyExclusive("IDENTITY", "DEFAULT", "column", typedColumn.Name.Name, actualSource);
         }
+        DataTypeReference dataType = NormalizeDataTypeReference(typedColumn.DataType);
+        DataTypeReference elementType = dataType.GetBaseDataType();
+        DataType? serialBaseType = elementType switch
+        {
+            DataTypeReference.BuiltIn builtIn => PgDataType.GetSerialBaseType(builtIn.DataType.GetBaseDataType()),
+            DataTypeReference.Named named when named.Name.Values.Count == 1 => named.Name.Values[0].Name switch
+            {
+                "smallserial" or "serial2" => new PgDataType.PgSmallInt(),
+                "serial" or "serial4" => new DataType.Int(),
+                "bigserial" or "serial8" => new DataType.BigInt(),
+                _ => null
+            },
+            _ => null
+        };
+        if (serialBaseType != null)
+        {
+            if (dataType is DataTypeReference.Array or DataTypeReference.BuiltIn { DataType: PgDataType.Array })
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "arrays of SERIAL", actualSource);
+            }
+            string? conflict = defaultValue != null ? "DEFAULT"
+                : generated != null ? "GENERATED"
+                : identity != null ? "IDENTITY"
+                : nullability is ColumnOption.Nullability.Null ? "NULL"
+                : nullabilityOptions.NoInherit ? "NOT NULL NO INHERIT"
+                : null;
+            if (conflict != null)
+            {
+                throw new SqlSyntaxException.MutuallyExclusive("SERIAL", conflict, "column", typedColumn.Name.Name, actualSource);
+            }
+            dataType = new DataTypeReference.BuiltIn(serialBaseType);
+            nullability ??= new ColumnOption.Nullability.NotNull();
+            defaultValue = new ColumnOption.ColumnDefault.PgSequenceDefault(new PgBackingSequence());
+        }
         if (identity != null)
         {
             if (nullability is ColumnOption.Nullability.Null)
@@ -189,7 +223,7 @@ public class PgTableBuilder(
             }
             nullability ??= new ColumnOption.Nullability.NotNull();
         }
-        _columns.Add(ApplyPrimaryKeyNullability(new PreColumn(columnName, NormalizeDataTypeReference(typedColumn.DataType), nullability,
+        _columns.Add(ApplyPrimaryKeyNullability(new PreColumn(columnName, dataType, nullability,
             defaultValue, nullability is ColumnOption.Nullability.NotNull)
         {
             Generated = generated,

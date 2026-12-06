@@ -1,7 +1,6 @@
-using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 
-namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 
 public record PgIdentityOptions(
     long? Start = null,
