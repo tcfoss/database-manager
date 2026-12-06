@@ -37,4 +37,13 @@ public static class ResolutionExtensions
             && handle.Schema == "pg_catalog"
             && PgBuiltInTypes.ByCatalogName.TryGetValue(handle.Name, out dataType);
     }
+
+    public static DataType GetBaseDataType(this DataType dataType)
+    {
+        while (dataType is PgDataType.Array array)
+        {
+            dataType = array.ElementType;
+        }
+        return dataType;
+    }
 }

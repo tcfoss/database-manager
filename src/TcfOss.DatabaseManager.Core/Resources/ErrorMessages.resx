@@ -171,6 +171,12 @@
     <data name="Err_Syntax_RoutineResultTypeRequiresInput" xml:space="preserve">
         <value>The result type '{0}' of routine '{1}' requires at least one input of type [{2}].</value>
     </data>
+    <data name="Err_Syntax_TypeOfRelationNotFound" xml:space="preserve">
+        <value>The relation referenced by '{0}%TYPE' was not found in the supplied definition.</value>
+    </data>
+    <data name="Err_Syntax_TypeOfColumnNotFound" xml:space="preserve">
+        <value>The column referenced by '{0}%TYPE' was not found on relation '{1}'.</value>
+    </data>
     <data name="Err_Syntax_CyclicTypeDependency" xml:space="preserve">
         <value>Cyclic type dependency: {0}.</value>
     </data>

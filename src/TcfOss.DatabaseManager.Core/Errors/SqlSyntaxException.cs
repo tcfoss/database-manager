@@ -118,6 +118,23 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeNotFound);
     }
 
+    public class TypeOfRelationNotFound(ObjectName reference, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql()), sourceRef)
+    {
+        public ObjectName Reference { get; } = reference;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfRelationNotFound);
+    }
+
+    public class TypeOfColumnNotFound(ObjectName reference, ObjectIdentifier relation, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql(), relation), sourceRef)
+    {
+        public ObjectName Reference { get; } = reference;
+        public ObjectIdentifier Relation { get; } = relation;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfColumnNotFound);
+    }
+
     public class RoutineResultTypeRequiresInput(ObjectIdentifier routine, PgPseudoType resultType,
         IReadOnlyList<PgPseudoType> requiredInputTypes, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(resultType, routine, string.Join(", ", requiredInputTypes)), sourceRef)

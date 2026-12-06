@@ -167,14 +167,4 @@ public abstract record PgDataType : DataType
         }
     }
 
-    public record PgTypeOf(ObjectName Name) : DataType
-    {
-        public override DataTypeClass Class => DataTypeClass.System;
-
-        public override void ToSql(SqlTextWriter writer)
-        {
-            Name.ToSql(writer);
-            writer.Write("%TYPE");
-        }
-    }
 }

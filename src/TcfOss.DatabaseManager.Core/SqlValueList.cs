@@ -79,4 +79,20 @@ public sealed class SqlValueList<T> : ValueList<T>, IEquatable<SqlValueList<T>>,
         }
         return mapped;
     }
+
+    public SqlValueList<TNew> MapFiltered<TNew>(Func<T, bool> predicate, Func<T, TNew> selector)
+        where TNew : IEquatable<TNew>?
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(selector);
+        var mapped = new SqlValueList<TNew>(Count);
+        foreach (T item in this)
+        {
+            if (predicate(item))
+            {
+                mapped.Add(selector(item));
+            }
+        }
+        return mapped;
+    }
 }

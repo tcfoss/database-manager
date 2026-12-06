@@ -425,7 +425,8 @@ public class DdlParser
         {
             return null;
         }
-        List<PgTriggerTransitionRelation> relations = [];
+
+        SqlValueList<PgTriggerTransitionRelation> relations = [];
         do
         {
             bool isNew = state.ParseKeywordsAny(Keyword.OLD, Keyword.NEW) switch
@@ -438,7 +439,8 @@ public class DdlParser
             bool useAs = state.ParseKeyword(Keyword.AS);
             relations.Add(new PgTriggerTransitionRelation(isNew, _parseIdentifier(state), useAs));
         } while (state.PeekKeyword(Keyword.OLD) || state.PeekKeyword(Keyword.NEW));
-        return [.. relations];
+
+        return relations;
     }
 
     protected virtual Expression? ParseOptionalTriggerWhen(ParserState state)

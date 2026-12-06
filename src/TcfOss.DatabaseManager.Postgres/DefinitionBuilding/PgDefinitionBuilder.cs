@@ -270,7 +270,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturn(StatementFunctionReturn? returnType, SqlValueList<RoutineParameter.Postgres> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgTypeResolutionManager manager)
+        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver manager)
     {
         RoutineParameter.Postgres[] outputParameters = [.. parameters.Where(parameter => parameter.Direction == RoutineParameterDirection.Out || parameter.Direction == RoutineParameterDirection.InOut)];
 
@@ -313,7 +313,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturnShape(StatementFunctionReturn returnType, ObjectIdentifier routine,
-        SourceRef sourceRef, PgTypeResolutionManager manager)
+        SourceRef sourceRef, PgRoutineTypeResolver manager)
     {
         switch (returnType)
         {
@@ -346,9 +346,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     {
         PgTypeResolutionManager manager = GetTypeResolutionManager();
         DatabaseObjectDict<PgCustomType> types = GetCustomTypes(manager);
-        DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(manager);
-        DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(manager);
         DatabaseObjectDict<PgTable> tables = GetTables(manager);
+        var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
+        DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(routineTypeResolver);
+        DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(routineTypeResolver);
 
         var definition = new PgDefinition
         {
@@ -371,14 +372,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return definition;
     }
 
-    private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgRoutineTypeResolver resolver)
     {
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
         foreach ((ObjectHandle handle, Declaration<CreateFunction> item) in _functions)
         {
-            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager,
+            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
                 Config.AttributeDefaults.FunctionParameterDirection);
-            FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, manager);
+            FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, resolver);
 
             PgRoutineTypeValidator.Validate(parameters, returnType, item.Name, item.SourceRef);
 
@@ -394,12 +395,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return functions;
     }
 
-    private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgRoutineTypeResolver resolver)
     {
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         foreach ((ObjectHandle handle, Declaration<CreateProcedure> item) in _procedures)
         {
-            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager,
+            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
                 Config.AttributeDefaults.ProcedureParameterDirection);
 
             PgRoutineTypeValidator.Validate(parameters, null, item.Name, item.SourceRef);
@@ -539,7 +540,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private SqlValueList<RoutineParameter.Postgres> ResolveParameters(SqlValueList<StatementRoutineParameter> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgTypeResolutionManager manager, RoutineParameterDirection? defaultDirection)
+        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection)
     {
         var names = new HashSet<string>();
         SqlValueList<RoutineParameter.Postgres> result = [];
@@ -554,7 +555,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 throw new SqlSyntaxException.SpecifiedMoreThanOnce(name.Name, "routine", routine, sourceRef);
             }
-            DataType dataType = manager.Resolve(parameter.DataType, routine.Schema, sourceRef);
+            DataType dataType = resolver.Resolve(parameter.DataType, routine.Schema, sourceRef);
             switch (parameter)
             {
                 case StatementRoutineParameter.General { Options: not null }:

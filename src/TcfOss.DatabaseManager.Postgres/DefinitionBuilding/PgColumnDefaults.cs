@@ -11,7 +11,7 @@ public static class PgColumnDefaults
     {
         return type switch
         {
-            PgDataType.Custom or PgDataType.PgTypeOf or PgDataType.PseudoType => null,
+            PgDataType.Custom or PgDataType.PseudoType => null,
             PgDataType.PgNumeric or PgDataType.PgInet or PgDataType.PgCidr => PgColumnStorageMode.Main,
             DataType.Text or PgDataType.PgLengthType or PgDataType.PgBytea or PgDataType.PgXml
                 or PgDataType.PgJson or PgDataType.PgJsonb or PgDataType.PgJsonPath

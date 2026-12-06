@@ -91,11 +91,7 @@ public class PgTypeResolutionManager
     {
         if (reference is DataTypeReference.Array array)
         {
-            DataTypeReference elementReference = array.ElementType;
-            while (elementReference is DataTypeReference.Array nested)
-            {
-                elementReference = nested.ElementType;
-            }
+            DataTypeReference elementReference = array.GetBaseDataType();
             DataType element = Resolve(elementReference, activeSchema, sourceRef);
             if (element is PgDataType.Array
                 || (element is PgDataType.PseudoType pseudo && !SupportsArrayType(pseudo.Type))
@@ -111,7 +107,7 @@ public class PgTypeResolutionManager
         }
         if (reference is DataTypeReference.BuiltIn builtIn)
         {
-            if (builtIn.DataType is PgDataType.Array && GetArrayElementType(builtIn.DataType) is PgDataType.PseudoType pseudo
+            if (builtIn.DataType is PgDataType.Array && builtIn.DataType.GetBaseDataType() is PgDataType.PseudoType pseudo
                 && !SupportsArrayType(pseudo.Type))
             {
                 throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
@@ -124,7 +120,7 @@ public class PgTypeResolutionManager
         }
         if (reference is DataTypeReference.PgTypeOf typeOf)
         {
-            return new PgDataType.PgTypeOf(typeOf.Name);
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", typeOf.ToSql(), sourceRef);
         }
 
         var named = (DataTypeReference.Named)reference;
@@ -147,20 +143,11 @@ public class PgTypeResolutionManager
     public DataType ResolveStoredType(DataTypeReference reference, ObjectIdentifier owner, SourceRef? sourceRef = null)
     {
         DataType dataType = Resolve(reference, owner.Schema, sourceRef);
-        if (GetArrayElementType(dataType) is PgDataType.PseudoType)
+        if (dataType.GetBaseDataType() is PgDataType.PseudoType)
         {
             throw new DefinitionException.PseudoTypeInStoredDefinition(dataType, owner, sourceRef);
         }
         return dataType;
-    }
-
-    private static DataType GetArrayElementType(DataType type)
-    {
-        while (type is PgDataType.Array array)
-        {
-            type = array.ElementType;
-        }
-        return type;
     }
 
     private static bool SupportsArrayType(PgPseudoType type)
@@ -238,7 +225,7 @@ public class PgTypeResolutionManager
         {
             foreach (DataType reference in references)
             {
-                DataType elementType = GetArrayElementType(reference);
+                DataType elementType = reference.GetBaseDataType();
                 if (elementType is PgDataType.Custom custom)
                 {
                     dependencies[owner].Add(ObjectHandle.Create(custom.Name, _config.NameHandling, PgNameScopes.Type));

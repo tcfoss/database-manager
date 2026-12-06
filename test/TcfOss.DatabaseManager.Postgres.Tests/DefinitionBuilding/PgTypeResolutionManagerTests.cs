@@ -385,6 +385,21 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(source, exception.ObjectSourceRef);
     }
 
+    [Fact]
+    public void Resolve_RejectsAnchoredTypesWithoutRoutineContext()
+    {
+        var config = CreateConfig();
+        var manager = CreateManager(config);
+        var source = new SourceRef(21, 0, 20);
+        DataTypeReference reference = new PgParser().DataTypeParser.ParseRoutineDataTypeReference(GetState("app.items.id%TYPE"));
+
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            manager.Resolve(reference, new SchemaIdentifier("public", config.Catalog), source));
+
+        Assert.Equal(source, exception.ObjectSourceRef);
+        Assert.Contains(reference.ToSql(), exception.Message);
+    }
+
     private static PgTypeResolutionManager CreateManager(PgConfig config, Dictionary<ObjectHandle, ObjectIdentifier>? names = null)
     {
         var normalizer = new PgComponentNormalizer(config);

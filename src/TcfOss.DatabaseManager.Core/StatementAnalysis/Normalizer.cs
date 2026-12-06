@@ -64,7 +64,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     {
         return clause switch
         {
-            FunctionArgumentClause.OrderBy ob => new FunctionArgumentClause.OrderBy([.. ob.OrderByExpressions.Select(x => x with { Expression = NormalizeExpression(x.Expression, inSelect: inSelect, flatten: flatten) })]),
+            FunctionArgumentClause.OrderBy ob => new FunctionArgumentClause.OrderBy(ob.OrderByExpressions.Map(x => x with { Expression = NormalizeExpression(x.Expression, inSelect: inSelect, flatten: flatten) })),
             FunctionArgumentClause.Limit li => new FunctionArgumentClause.Limit(NormalizeExpression(li.LimitExpression, inSelect: inSelect, flatten: flatten)),
             _ => clause
         };
@@ -75,16 +75,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         switch (args)
         {
             case FunctionArguments.List li:
-                SqlValueList<FunctionArgument>? newArgs = null;
-                if (li.Arguments != null)
-                {
-                    newArgs = [.. li.Arguments.Select(x => NormalizeFunctionArgument(x, inSelect: inSelect, flatten: flatten))];
-                }
-                SqlValueList<FunctionArgumentClause>? clauses = null;
-                if (li.Clauses != null)
-                {
-                    clauses = [.. li.Clauses.Select(x => NormalizeFunctionArgumentClause(x, inSelect: inSelect, flatten: flatten))];
-                }
+                SqlValueList<FunctionArgument>? newArgs = li.Arguments?.Map(x => NormalizeFunctionArgument(x, inSelect: inSelect, flatten: flatten));
+                SqlValueList<FunctionArgumentClause>? clauses = li.Clauses?.Map(x => NormalizeFunctionArgumentClause(x, inSelect: inSelect, flatten: flatten));
                 return new FunctionArguments.List(newArgs, li.DuplicateTreatment, clauses);
 
                 // TODO: Handle FunctionArguments.Subquery
@@ -119,7 +111,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return new WindowSpec.InlineSpecification
         {
             BaseWindow = inline.BaseWindow == null ? null : ComponentNormalizer.NormalizeSingleIdentifierNullable(inline.BaseWindow),
-            PartitionBy = inline.PartitionBy == null ? null : [.. inline.PartitionBy.Select(expression => NormalizeExpression(expression, inSelect, flatten))],
+            PartitionBy = inline.PartitionBy?.Map(expression => NormalizeExpression(expression, inSelect, flatten)),
             OrderBy = NormalizeSelectOrderBy(inline.OrderBy, inSelect, flatten),
             Frame = inline.Frame == null ? null : inline.Frame with
             {
@@ -243,8 +235,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                 Operator = op.Operator with { Schema = op.Operator.Schema == null ? null : ComponentNormalizer.NormalizeSingleIdentifier(op.Operator.Schema) }
             },
             Case ca => new Case(
-                [.. ca.Conditions.Select(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten))],
-                [.. ca.Results.Select(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten))]
+                ca.Conditions.Map(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten)),
+                ca.Results.Map(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten))
             )
             {
                 Operand = ca.Operand != null ? NormalizeExpression(ca.Operand, inSelect: inSelect, flatten: flatten) : null,
@@ -255,19 +247,19 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             Exists ex => NormalizeExists(ex, flatten: flatten),
             ArrayConstructor.Elements array => array with
             {
-                Values = [.. array.Values.Select(value => NormalizeExpression(value, inSelect, flatten))],
+                Values = array.Values.Map(value => NormalizeExpression(value, inSelect, flatten)),
                 UseArrayKeyword = flatten || array.UseArrayKeyword
             },
             ArrayConstructor.Subquery array => array with { Query = NormalizeSelectInternal(array.Query, false, flatten) },
             ArraySubscript subscript => subscript with
             {
                 Array = NormalizeExpression(subscript.Array, inSelect, flatten),
-                Dimensions = [.. subscript.Dimensions.Select(dimension => dimension switch
+                Dimensions = subscript.Dimensions.Map(dimension => dimension switch
                 {
                     ArraySubscriptDimension.Index index => new ArraySubscriptDimension.Index(NormalizeExpression(index.Expression, inSelect, flatten)),
                     ArraySubscriptDimension.Slice slice => new ArraySubscriptDimension.Slice(NormalizeNullableExpression(slice.LowerBound, inSelect, flatten), NormalizeNullableExpression(slice.UpperBound, inSelect, flatten)),
                     _ => dimension
-                })]
+                })
             },
             CompositeAccess.Field field => field with
             {
@@ -276,7 +268,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             },
             CompositeAccess.Wildcard fields => fields with { Expression = NormalizeExpression(fields.Expression, inSelect, flatten) },
             IsFalse isFalse => NormalizeIsFalse(isFalse, inSelect: inSelect, flatten: flatten),
-            InList il => new InList(NormalizeExpression(il.Expression, inSelect: inSelect, flatten: flatten), [.. il.Items.Select(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten))], il.Negated),
+            InList il => new InList(NormalizeExpression(il.Expression, inSelect: inSelect, flatten: flatten), il.Items.Map(x => NormalizeExpression(x, inSelect: inSelect, flatten: flatten)), il.Negated),
             InSubquery isub => NormalizeInSubquery(isub, inSelect, flatten),
             Subquery subquery => NormalizeSubquery(subquery, flatten),
             Nested nes when flatten => NormalizeExpression(nes.Expression, inSelect: inSelect, flatten: flatten),
@@ -333,8 +325,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                 Left = NormalizeExpression(quantified.Left, inSelect, flatten),
                 Right = NormalizeExpression(quantified.Right, inSelect, flatten)
             },
-            Expressions.Tuple tuple => tuple with { Expressions = [.. tuple.Expressions.Select(expression => NormalizeExpression(expression, inSelect, flatten))] },
-            RowConstructor row => row with { Fields = [.. row.Fields.Select(field => NormalizeExpression(field, inSelect, flatten))] },
+            Expressions.Tuple tuple => tuple with { Expressions = tuple.Expressions.Map(expression => NormalizeExpression(expression, inSelect, flatten)) },
+            RowConstructor row => row with { Fields = row.Fields.Map(field => NormalizeExpression(field, inSelect, flatten)) },
             Position position => position with
             {
                 Expression = NormalizeExpression(position.Expression, inSelect, flatten),
@@ -419,7 +411,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
     private SqlValueList<Identifier>? NormalizeAliasColumns(SqlValueList<Identifier>? columns)
     {
-        return columns == null ? null : [.. columns.Select(ComponentNormalizer.NormalizeSingleIdentifier)];
+        return columns?.Map(ComponentNormalizer.NormalizeSingleIdentifier);
     }
 
     private TableFunctionCall NormalizeTableFunctionCall(TableFunctionCall function, bool flatten)
@@ -427,11 +419,11 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return function with
         {
             Call = NormalizeFunctionCall(function.Call, inSelect: true, flatten: flatten),
-            Columns = function.Columns == null ? null : [.. function.Columns.Select(column => column with
+            Columns = function.Columns?.Map(column => column with
             {
                 Name = ComponentNormalizer.NormalizeSingleIdentifier(column.Name),
-                Collation = column.Collation == null ? null : ComponentNormalizer.NormalizeObjectName(column.Collation)
-            })]
+                Collation = ComponentNormalizer.NormalizeObjectNameNullable(column.Collation)
+            })
         };
     }
 
@@ -516,7 +508,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     {
         TableFactor.RowsFrom normalized = table with
         {
-            Functions = [.. table.Functions.Select(function => NormalizeTableFunctionCall(function, flatten))],
+            Functions = table.Functions.Map(function => NormalizeTableFunctionCall(function, flatten)),
             Alias = ComponentNormalizer.NormalizeSingleIdentifierNullable(table.Alias),
             AliasColumns = NormalizeAliasColumns(table.AliasColumns)
         };
@@ -569,7 +561,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     private static TableFactor FlattenNestedJoin(TableFactor.NestedJoin nestedJoin, List<Join> allJoins)
     {
         TableWithJoins inner = nestedJoin.TableWithJoins;
-        List<Join> innerJoins = inner.Joins != null ? [.. inner.Joins] : [];
+        SqlValueList<Join> innerJoins = inner.Joins != null ? [.. inner.Joins] : [];
         innerJoins.AddRange(allJoins);
         allJoins.Clear();
         allJoins.AddRange(innerJoins);
@@ -584,7 +576,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     private TableWithJoins NormalizeTableWithJoins(TableWithJoins tableWithJoins, bool flatten = false)
     {
         TableFactor relation = tableWithJoins.Relation;
-        List<Join> allJoins = tableWithJoins.Joins != null ? [.. tableWithJoins.Joins] : [];
+        SqlValueList<Join> allJoins = tableWithJoins.Joins != null ? [.. tableWithJoins.Joins] : [];
 
         if (flatten && relation is TableFactor.NestedJoin { Alias: null } nestedJoin)
         {
@@ -592,7 +584,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         }
 
         TableFactor normalizedRelation = NormalizeTableFactor(relation, flatten);
-        SqlValueList<Join>? normalizedJoins = allJoins.Count > 0 ? [.. allJoins.Select(join => NormalizeJoin(join, flatten: flatten))] : null;
+        SqlValueList<Join>? normalizedJoins = allJoins.Count > 0 ? allJoins.Map(join => NormalizeJoin(join, flatten: flatten)) : null;
 
         return new TableWithJoins(normalizedRelation)
         {
@@ -607,14 +599,14 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             return null;
         }
 
-        return [.. from.Select(tableWithJoins => NormalizeTableWithJoins(tableWithJoins, flatten: flatten))];
+        return from.Map(tableWithJoins => NormalizeTableWithJoins(tableWithJoins, flatten: flatten));
     }
 
     private SimpleSelect NormalizeSimpleSelect(SimpleSelect select, bool returnsValues, bool flatten = false)
     {
         SqlValueList<TableWithJoins>? from = NormalizeFrom(select.From, flatten: flatten);
         Expression? where = select.Where != null ? NormalizeExpression(select.Where, inSelect: true, flatten: flatten) : null;
-        SqlValueList<Expression>? groupBys = select.GroupBy?.Select(x => NormalizeExpression(x, inSelect: true, flatten: flatten)).ToSequence();
+        SqlValueList<Expression>? groupBys = select.GroupBy?.Map(x => NormalizeExpression(x, inSelect: true, flatten: flatten));
         Expression? having = select.Having != null ? NormalizeExpression(select.Having, inSelect: true, flatten: flatten) : null;
 
         SqlValueList<SimpleSelectItem> selections = select.Selections.Select(x => NormalizeSimpleSelectItem(x, returnsValues, flatten: flatten)).ToSequence();
@@ -626,13 +618,11 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             Where = where,
             GroupBy = groupBys,
             Having = having,
-            Windows = select.Windows == null
-                ? null
-                : [.. select.Windows.Select(window => window with
+            Windows = select.Windows?.Map(window => window with
             {
                 Name = ComponentNormalizer.NormalizeSingleIdentifier(window.Name),
                 Specification = NormalizeWindowSpec(window.Specification, inSelect: true, flatten: flatten)
-            })]
+            })
         };
         return select is PgPerform ? new PgPerform(normalized) : normalized;
     }
@@ -682,7 +672,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                 {
                     Values = values.Values with
                     {
-                        Rows = [.. values.Values.Rows.Select(row => new SqlValueList<Expression>(row.Select(expression => NormalizeExpression(expression, inSelect: true, flatten: flatten))))]
+                        Rows = values.Values.Rows.Map(row => row.Map(expression => NormalizeExpression(expression, inSelect: true, flatten: flatten)))
                     }
                 };
             default:
@@ -702,7 +692,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
     private SqlValueList<SimpleSelectItem>? NormalizeCteReturning(SqlValueList<SimpleSelectItem>? selections, bool flatten)
     {
-        return selections == null ? null : [.. selections.Select(selection => selection switch
+        return selections?.Map(selection => selection switch
         {
             SimpleSelectItem.UnnamedExpression expression => expression with { Expression = NormalizeExpression(expression.Expression, inSelect: false, flatten: flatten) },
             SimpleSelectItem.ExpressionWithAlias expression => expression with
@@ -712,21 +702,21 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             },
             SimpleSelectItem.QualifiedWildcard wildcard => wildcard with { Name = ComponentNormalizer.NormalizeObjectName(wildcard.Name) },
             _ => selection
-        })];
+        });
     }
 
     private SqlValueList<Assignment>? NormalizeCteAssignments(SqlValueList<Assignment>? assignments, bool flatten)
     {
-        return assignments == null ? null : [.. assignments.Select(assignment => assignment with
+        return assignments?.Map(assignment => assignment with
         {
             Target = assignment.Target switch
             {
                 AssignmentTarget.ObjectName target => target with { Name = ComponentNormalizer.NormalizeObjectName(target.Name) },
-                AssignmentTarget.Tuple target => target with { Names = [.. target.Names.Select(ComponentNormalizer.NormalizeObjectName)] },
+                AssignmentTarget.Tuple target => target with { Names = target.Names.Map(ComponentNormalizer.NormalizeObjectName) },
                 _ => assignment.Target
             },
             Value = NormalizeExpression(assignment.Value, inSelect: false, flatten: flatten)
-        })];
+        });
     }
 
     private PgConflictTarget? NormalizeCteConflictTarget(PgConflictTarget? target, bool flatten)
@@ -736,12 +726,12 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             PgConflictTarget.Constraint constraint => constraint with { Name = ComponentNormalizer.NormalizeSingleIdentifier(constraint.Name) },
             PgConflictTarget.IndexInference inference => inference with
             {
-                Elements = [.. inference.Elements.Select(element => element with
+                Elements = inference.Elements.Map(element => element with
                 {
                     Expression = NormalizeExpression(element.Expression, inSelect: false, flatten: flatten),
                     OperatorClass = element.OperatorClass == null ? null : ComponentNormalizer.NormalizeObjectName(element.OperatorClass),
                     OperatorClassParameters = NormalizeCteAssignments(element.OperatorClassParameters, flatten)
-                })],
+                }),
                 Where = NormalizeNullableExpression(inference.Where, inSelect: false, flatten: flatten)
             },
             _ => target
@@ -798,7 +788,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                 {
                     CommonTableExpression = delete.CommonTableExpression == null ? null : NormalizeCte(delete.CommonTableExpression, flatten),
                     From = NormalizeFrom(delete.From, flatten: flatten)!,
-                    DeleteTables = delete.DeleteTables == null ? null : [.. delete.DeleteTables.Select(ComponentNormalizer.NormalizeObjectName)],
+                    DeleteTables = delete.DeleteTables?.Map(ComponentNormalizer.NormalizeObjectName),
                     Using = NormalizeFrom(delete.Using, flatten: flatten),
                     Where = NormalizeNullableExpression(delete.Where, inSelect: false, flatten: flatten),
                     OrderBy = NormalizeSelectOrderBy(delete.OrderBy, inSelect: false, flatten: flatten),
@@ -831,7 +821,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         SqlValueList<Identifier>? newColumns = null;
         if (cteBody.Columns.SafeAny())
         {
-            newColumns = [.. cteBody.Columns!.Select(ComponentNormalizer.NormalizeSingleIdentifier)];
+            newColumns = cteBody.Columns.Map(ComponentNormalizer.NormalizeSingleIdentifier);
         }
 
         CommonTableExpressionBody newBody = cteBody with
