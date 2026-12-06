@@ -31,7 +31,7 @@ public class PgTableBuilder(
     SourceRef sourceRef)
     : TableBuilder<PgTable>(name, nameHandling, componentNormalizer, sourceRef)
 {
-    private readonly List<PreColumn> _columns = [];
+    private readonly SqlValueList<PreColumn> _columns = [];
     private readonly PgPartitionNormalizer _partitionNormalizer = new(componentNormalizer, sqlNormalizer);
     private readonly PgExclusionNormalizer _exclusionNormalizer = new(componentNormalizer, sqlNormalizer);
     private readonly Func<Identifier, SchemaIdentifier, SourceRef, ObjectNameAndHandle> _registerRelationName = registerRelationName;
@@ -661,33 +661,39 @@ public class PgTableBuilder(
         return new PgIdentityOptions(
             seenOptions.Contains("START") ? effectiveStart : null,
             seenOptions.Contains("INCREMENT") ? increment : null,
-            seenOptions.Contains("MINVALUE") ? new PgIdentityOptions.Bound(minimum) : null,
-            seenOptions.Contains("MAXVALUE") ? new PgIdentityOptions.Bound(maximum) : null,
+            seenOptions.Contains("MINVALUE") ? new PgIdentityOptions.Bound(effectiveMinimum) : null,
+            seenOptions.Contains("MAXVALUE") ? new PgIdentityOptions.Bound(effectiveMaximum) : null,
             seenOptions.Contains("CACHE") ? cache : null,
             seenOptions.Contains("CYCLE") ? cycle : null);
     }
 
-    public PgTable ToTable(PgTypeResolutionManager manager)
+    public PgTable ToTable(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
         if (PartitionOf != null)
         {
             throw new DefinitionException($"{nameof(CreateTable)} PostgreSQL partition parent resolution", PartitionOf.SourceRef);
         }
-        SqlValueList<PgColumn> columns = [.. _columns.Select(column =>
+        SqlValueList<PgColumn> columns = _columns.Map(column =>
         {
             DataType dataType = manager.ResolveStoredType(column.DataType, Name, column.SourceRef);
-            PgColumnStorageMode? typeStorage = PgColumnDefaults.GetStorage(dataType);
+            if (column.Generated?.Mode == GenerationMode.Virtual && dataType.GetBaseDataType() is PgDataType.Custom)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "virtual generated columns with user-defined types", column.SourceRef);
+            }
+            PgColumnStorageMode typeStorage = typeDefaultResolver.GetStorage(dataType);
             PgIdentityOptions? identityOptions = column.Identity is { } identity
                 ? ResolveIdentityOptions(identity, dataType, column.Name, column.SourceRef)
                 : null;
             ObjectName? sequenceName = column.Identity?.Options?.OfType<PgStatementSequenceOption.SequenceName>().SingleOrDefault()?.Name;
-            ObjectName? typeCollation = PgColumnDefaults.GetCollation(dataType, column.Collation);
+            ObjectName? typeCollation = typeDefaultResolver.GetCollation(dataType, column.Collation);
+            bool nullDefault = column.Default is ColumnOption.ColumnDefault.DefaultValue { NormalizedValue: Value.Null }
+                or ColumnOption.ColumnDefault.DefaultExpression { NormalizedExpression: LiteralValue { Value: Value.Null } };
             return new PgColumn(column.Name, dataType)
             {
                 Collation = ComponentNormalizer.NormalizeObjectNameNullable(typeCollation),
-                Nullability = column.Nullability ?? (typeStorage != null ? new ColumnOption.Nullability.Null() : null),
+                Nullability = column.Nullability ?? new ColumnOption.Nullability.Null(),
                 NullabilityOptions = column.NullabilityOptions,
-                Default = typeStorage != null && column.Default is ColumnOption.ColumnDefault.DefaultValue { Value: Value.Null }
+                Default = nullDefault && !typeDefaultResolver.IsDomain(dataType)
                     ? null : column.Default,
                 Storage = column.Storage == null || column.Storage == PgColumnStorageMode.Default ? typeStorage : column.Storage,
                 Compression = column.Compression,
@@ -698,7 +704,7 @@ public class PgTableBuilder(
                         : ComponentNormalizer.NormalizeObjectIdentifier(ObjectIdentifier.FromObjectName(sequenceName, Name.Schema, null)),
                         identityOptions))
             };
-        })];
+        });
 
         if (_primaryKey != null)
         {

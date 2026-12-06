@@ -145,7 +145,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ApplyCreateTable(statement);
 
-        var table = builder.ToTable(manager);
+        var table = builder.ToTable(manager, CreateTypeDefaultsResolver(manager, normalizer));
 
         Assert.Equal("id", table.Columns[0].Name.Name);
         var nullability = Assert.IsType<ColumnOption.Nullability.NotNull>(table.Columns[0].Nullability);
@@ -202,7 +202,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Same(expected, pendingDefault.Value);
         Assert.Equal("defaultname", pendingDefault.Name?.Name);
 
-        var table = builder.ToTable(manager);
+        var table = builder.ToTable(manager, CreateTypeDefaultsResolver(manager, normalizer));
 
         var result = Assert.IsType<ColumnOption.ColumnDefault.DefaultValue>(Assert.Single(table.Columns).Default);
         Assert.Same(pendingDefault, result);
@@ -273,7 +273,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.True(Assert.Single(builder.Columns).NotNull);
         Assert.IsType<ColumnOption.Nullability.NotNull>(Assert.Single(builder.Columns).Nullability);
-        var table = builder.ToTable(CreateManager());
+        var table = ToTable(builder);
         Assert.Same(builder.ToPseudoTable().Identifier, table.Name);
         Assert.Same(Assert.Single(builder.Columns).Name, Assert.Single(table.Columns).Name);
         Assert.IsType<ColumnOption.Nullability.NotNull>(Assert.Single(table.Columns).Nullability);
@@ -289,12 +289,12 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.AddIndexOrConstraint(unique, null);
         unique.Columns.Clear();
         unique.IncludedColumns!.Columns.Clear();
-        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => ToTable(builder));
         builder.AddColumn(new StatementColumn.Typed(new Identifier("Id"), new DataType.Int(), []), null);
-        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => ToTable(builder));
         builder.AddColumn(new StatementColumn.Typed(new Identifier("Payload"), new DataType.Text(), []), null);
 
-        var result = Assert.Single(builder.ToTable(CreateManager()).UniqueConstraints.Values);
+        var result = Assert.Single(ToTable(builder).UniqueConstraints.Values);
         Assert.Equal("uq", result.Name!.Name);
         Assert.Equal("id", Assert.Single(result.Columns).Name);
         Assert.Equal("payload", Assert.Single(result.IncludedColumns!.Columns).Name);
@@ -309,12 +309,12 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.AddIndex(index, null);
         index.Columns.Clear();
         index.IncludedColumns!.Columns.Clear();
-        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => ToTable(builder));
         builder.AddColumn(new StatementColumn.Typed(new Identifier("Id"), new DataType.Int(), []), null);
-        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => ToTable(builder));
         builder.AddColumn(new StatementColumn.Typed(new Identifier("Payload"), new DataType.Text(), []), null);
 
-        var result = Assert.Single(builder.ToTable(CreateManager()).Indexes.Values);
+        var result = Assert.Single(ToTable(builder).Indexes.Values);
         Assert.Equal("ix", result.Name.Name);
         var part = Assert.IsType<PgKeyPart.Column>(Assert.Single(result.Columns));
         Assert.Equal("id", part.Name.Name);
@@ -452,7 +452,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Null(pending.Generated);
         Assert.True(pending.NotNull);
 
-        var table = builder.ToTable(CreateManager());
+        var table = ToTable(builder);
         var column = Assert.Single(table.Columns);
         var identity = Assert.IsType<PgIdentity>(column.Identity);
         Assert.Equal(always, identity.Always);
@@ -464,7 +464,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var rebuilt = CreateBuilder();
         rebuilt.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items ({column.ToStatementColumn().ToSql()})")));
-        Assert.Equal(identity, Assert.Single(rebuilt.ToTable(CreateManager()).Columns).Identity);
+        Assert.Equal(identity, Assert.Single(ToTable(rebuilt).Columns).Identity);
     }
 
     [Theory]
@@ -479,7 +479,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id BIGINT GENERATED ALWAYS AS IDENTITY ({options}))")));
-        PgColumn column = Assert.Single(builder.ToTable(CreateManager()).Columns);
+        PgColumn column = Assert.Single(ToTable(builder).Columns);
         var identity = Assert.IsType<PgIdentity>(column.Identity);
         if (options.StartsWith("SEQUENCE NAME", StringComparison.Ordinal))
         {
@@ -494,7 +494,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         }
         var rebuilt = CreateBuilder();
         rebuilt.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items ({column.ToStatementColumn().ToSql()})")));
-        Assert.Equal(column, Assert.Single(rebuilt.ToTable(CreateManager()).Columns));
+        Assert.Equal(column, Assert.Single(ToTable(rebuilt).Columns));
     }
 
     [Fact]
@@ -503,19 +503,19 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement(
             "CREATE TABLE items (id INT GENERATED ALWAYS AS IDENTITY (INCREMENT -2 NO MINVALUE NO MAXVALUE NO CYCLE))")));
-        PgColumn column = Assert.Single(builder.ToTable(CreateManager()).Columns);
+        PgColumn column = Assert.Single(ToTable(builder).Columns);
         PgIdentityOptions options = column.Identity!.BackingSequence.Options!;
 
-        Assert.Equal(new PgIdentityOptions.Bound(null), options.MinValue);
-        Assert.Equal(new PgIdentityOptions.Bound(null), options.MaxValue);
+        Assert.Equal(new PgIdentityOptions.Bound(int.MinValue), options.MinValue);
+        Assert.Equal(new PgIdentityOptions.Bound(-1), options.MaxValue);
         Assert.Null(options.Start);
         Assert.Null(options.Cache);
         Assert.Equal(false, options.Cycle);
-        Assert.Contains("NO MINVALUE", column.ToStatementColumn().ToSql());
-        Assert.Contains("NO MAXVALUE", column.ToStatementColumn().ToSql());
+        Assert.Contains("MINVALUE -2147483648", column.ToStatementColumn().ToSql());
+        Assert.Contains("MAXVALUE -1", column.ToStatementColumn().ToSql());
         var rebuilt = CreateBuilder();
         rebuilt.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items ({column.ToStatementColumn().ToSql()})")));
-        Assert.Equal(column, Assert.Single(rebuilt.ToTable(CreateManager()).Columns));
+        Assert.Equal(column, Assert.Single(ToTable(rebuilt).Columns));
     }
 
     [Theory]
@@ -572,7 +572,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id {type} GENERATED ALWAYS AS IDENTITY ({options}))")));
 
-        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => ToTable(builder));
     }
 
     [Fact]
@@ -580,7 +580,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items (id TEXT GENERATED ALWAYS AS IDENTITY)")));
-        Assert.Throws<SqlSyntaxException.AutoIncrementIntegerOnly>(() => builder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.AutoIncrementIntegerOnly>(() => ToTable(builder));
 
         var duplicateBuilder = CreateBuilder();
         var statement = Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items (id INT GENERATED ALWAYS AS IDENTITY (CACHE 1))"));
@@ -588,7 +588,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.NotNull(identity.Options);
         identity.Options.Add(new PgStatementSequenceOption.Cache(2));
         duplicateBuilder.ApplyCreateTable(statement);
-        Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(() => duplicateBuilder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(() => ToTable(duplicateBuilder));
     }
 
     [Theory]
@@ -619,14 +619,14 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id INT, calculated INT GENERATED ALWAYS AS (id + 1) {storage})")));
-        var column = builder.ToTable(CreateManager()).Columns[1];
+        var column = ToTable(builder).Columns[1];
         var generated = Assert.IsType<ColumnOption.Generated.AsExpression>(column.Generated);
 
         Assert.Equal(stored ? GenerationMode.Stored : GenerationMode.Virtual, generated.Mode);
         Assert.Contains(stored ? "STORED" : "VIRTUAL", column.ToStatementColumn().ToSql());
         var rebuilt = CreateBuilder();
         rebuilt.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id INT, {column.ToStatementColumn().ToSql()})")));
-        Assert.Equal(generated, rebuilt.ToTable(CreateManager()).Columns[1].Generated);
+        Assert.Equal(generated, ToTable(rebuilt).Columns[1].Generated);
     }
 
     [Theory]
@@ -663,7 +663,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id INT, {constraint})")));
         builder.AddIndex(Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items (id)")), null);
 
-        var table = builder.ToTable(CreateManager());
+        var table = ToTable(builder);
 
         Assert.NotNull(table.PrimaryKey);
         Assert.Equal("ix", Assert.Single(table.Indexes.Values).Name.Name);
@@ -679,7 +679,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder(new SourceRef(7, 0, 10));
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id INT, CONSTRAINT ck CHECK ({reference} > 0))")));
 
-        Assert.Single(builder.ToTable(CreateManager()).Checks.Values);
+        Assert.Single(ToTable(builder).Checks.Values);
     }
 
     [Theory]
@@ -692,7 +692,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var index = Assert.IsType<CreateIndex.Standard>(ParseStatement($"CREATE INDEX ix ON items USING HASH ({columns})")) with { Options = [] };
         builder.AddIndex(index, null);
 
-        Assert.Equal((BuiltInIndexMethod)BuiltInIndexMethod.Hash, Assert.Single(builder.ToTable(CreateManager()).Indexes.Values).Method);
+        Assert.Equal(BuiltInIndexMethod.Hash, Assert.Single(ToTable(builder).Indexes.Values).Method);
     }
 
     [Fact]
@@ -831,7 +831,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.AddColumn(new StatementColumn.Typed(new Identifier("id"), new DataType.Int(),
             [new StatementColumnOption.Generated.PgIdentity(true, [new TestSequenceOption()])]), null);
 
-        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ToTable(CreateManager()));
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => ToTable(builder));
 
         Assert.Equal("identity sequence option TEST", error.Clause);
         Assert.Equal(source, error.ObjectSourceRef);
@@ -848,7 +848,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ApplyCreateTable(statement);
 
-        PgColumn column = Assert.Single(builder.ToTable(CreateManager()).Columns);
+        PgColumn column = Assert.Single(ToTable(builder).Columns);
 
         Assert.Equal(expected, column.Collation?.ToSql());
         StatementColumn.Typed canonical = column.ToStatementColumn();
@@ -856,7 +856,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var rebuilt = CreateBuilder();
         var reparsed = Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items ({canonical.ToSql()})"));
         rebuilt.ApplyCreateTable(reparsed);
-        Assert.Equal(column.Collation, Assert.Single(rebuilt.ToTable(CreateManager()).Columns).Collation);
+        Assert.Equal(column.Collation, Assert.Single(ToTable(rebuilt).Columns).Collation);
     }
 
     [Fact]
@@ -888,7 +888,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         PgTableBuilder.PreColumn pending = Assert.Single(builder.Columns);
         Assert.Equal(source, pending.SourceRef);
-        var error = Assert.ThrowsAny<SourcedException>(() => builder.ToTable(CreateManager()));
+        var error = Assert.ThrowsAny<SourcedException>(() => ToTable(builder));
         Assert.IsType(errorType, error);
         SourceRef expectedSource = pending.DataType is DataTypeReference.Named { Name.Source: { } location }
             ? location with { SourceId = source.SourceId }
@@ -907,7 +907,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         missingBuilder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement(
             "CREATE TABLE items (id INT, CONSTRAINT pk PRIMARY KEY (id) INCLUDE (missing))")));
 
-        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => missingBuilder.ToTable(CreateManager()));
+        Assert.Throws<SqlSyntaxException.IndexColumnNotFound>(() => ToTable(missingBuilder));
     }
 
     [Theory]
@@ -931,7 +931,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.IsType<StatementColumn.PgPartitionOverride>(Assert.Single(pending.Statement.Columns));
         Assert.Single(pending.Statement.Constraints);
         Assert.Equal(source, pending.SourceRef);
-        Assert.Equal(source, Assert.Throws<DefinitionException>(() => builder.ToTable(CreateManager())).ObjectSourceRef);
+        Assert.Equal(source, Assert.Throws<DefinitionException>(() => ToTable(builder)).ObjectSourceRef);
 
         var table = new PgTable(ObjectIdentifier.FromStrings("catalog", "app", "items"), [])
         {
@@ -990,7 +990,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ApplyCreateTable(Assert.IsType<CreateTable>(ParseStatement(
             "CREATE TABLE items (id TEXT STORAGE EXTENDED COMPRESSION lz4 COLLATE \"C\" DEFAULT 'x' NOT NULL)")));
-        PgTable table = builder.ToTable(CreateManager()) with
+        PgTable table = ToTable(builder) with
         {
             PartitionOf = new PgTablePartition(ObjectIdentifier.FromStrings("catalog", "public", "parent"), new PgPartitionBounds.DefaultPartition())
         };
@@ -1018,7 +1018,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var source = new SourceRef(96, 20, 80);
         builder.AddIndexOrConstraint(Assert.Single(declaration.Constraints), source);
 
-        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(() => builder.ToTable(CreateManager()));
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(() => ToTable(builder));
 
         Assert.Equal(source, error.ObjectSourceRef);
     }
@@ -1201,16 +1201,17 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     public void AddIndex_EmptyStorageOptionsMatchOmission()
     {
         var statement = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items (id)"));
-        var first = CreateBuilder();
-        var second = CreateBuilder();
         var table = Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items (id INT)"));
-        first.ApplyCreateTable(table);
-        second.ApplyCreateTable(table);
 
+        var first = CreateBuilder();
+        first.ApplyCreateTable(table);
         first.AddIndex(statement, null);
+
+        var second = CreateBuilder();
+        second.ApplyCreateTable(table);
         second.AddIndex(statement with { Options = [] }, null);
 
-        Assert.Equal(first.ToTable(CreateManager()), second.ToTable(CreateManager()));
+        Assert.Equal(ToTable(first), ToTable(second));
     }
 
     [Fact]
@@ -1246,10 +1247,19 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
             builder.ApplyCreateTable(statement with { TableOptions = [new TestTableOption()] }));
     }
 
-    private static PgTypeResolutionManager CreateManager()
+    private static PgTable ToTable(PgTableBuilder builder)
     {
         var config = PgTestConfig.GetTestConfig();
-        return new PgTypeResolutionManager(config, [], [], [], new PgComponentNormalizer(config), new SourceManager());
+        var normalizer = new PgComponentNormalizer(config);
+        var manager = new PgTypeResolutionManager(config, [], [], [], normalizer, new SourceManager());
+        return builder.ToTable(manager, CreateTypeDefaultsResolver(manager, normalizer));
+    }
+
+    private static PgTypeDefaultsResolver CreateTypeDefaultsResolver(PgTypeResolutionManager manager, ComponentNormalizer normalizer)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        return new PgTypeDefaultsResolver(config, manager, new DatabaseObjectDict<PgCustomType>(config.NameHandling),
+            normalizer, new SourceManager());
     }
 
     private static PgTableBuilder CreateBuilder(SourceRef? sourceRef = null, ComponentNormalizer? componentNormalizer = null)

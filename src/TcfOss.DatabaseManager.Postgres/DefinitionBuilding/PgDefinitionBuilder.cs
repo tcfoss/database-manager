@@ -345,8 +345,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     public override PgDefinition ToDefinition()
     {
         PgTypeResolutionManager manager = GetTypeResolutionManager();
-        DatabaseObjectDict<PgCustomType> types = GetCustomTypes(manager);
-        DatabaseObjectDict<PgTable> tables = GetTables(manager);
+
+        DatabaseObjectDict<PgCustomType> declaredTypes = GetCustomTypes(manager);
+
+        var typeDefaultResolver = new PgTypeDefaultsResolver(Config, manager, declaredTypes, ComponentNormalizer, SourceManager);
+        DatabaseObjectDict<PgTable> tables = GetTables(manager, typeDefaultResolver);
+        manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
+        DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
         DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(routineTypeResolver);
         DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(routineTypeResolver);
@@ -362,7 +367,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         };
 
         ApplyComments(definition, manager);
-        manager.ValidateDependencies(definition, SourceManager);
         List<SourcedException> errors = ValidateDefinition(definition);
         if (errors.Count != 0)
         {
@@ -416,13 +420,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return procedures;
     }
 
-    private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
         ApplyIndexes();
         var tables = new DatabaseObjectDict<PgTable>(Config.NameHandling);
-        foreach (KeyValuePair<ObjectHandle, PgTableBuilder> table in _tableBuilders)
+        foreach ((ObjectHandle handle, PgTableBuilder table) in _tableBuilders)
         {
-            tables.Add(table.Key, table.Value.ToTable(manager));
+            tables.Add(handle, table.ToTable(manager, typeDefaultResolver));
         }
         ValidateBackingSequenceNames(tables);
         return tables;

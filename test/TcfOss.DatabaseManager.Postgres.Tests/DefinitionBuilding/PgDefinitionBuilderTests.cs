@@ -3366,7 +3366,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.True(table.Unlogged);
         Assert.True(table.Columns[0].NullabilityOptions.NoInherit);
         Assert.IsType<PgDataType.Custom>(table.Columns[2].DataType);
-        Assert.Null(table.Columns[2].Nullability);
+        Assert.IsType<ColumnOption.Nullability.Null>(table.Columns[2].Nullability);
         Assert.NotNull(table.PrimaryKey);
         Assert.True(table.PrimaryKey.Options.Deferrable);
         Assert.False(table.PrimaryKey.Options.InitiallyDeferred);
@@ -4596,7 +4596,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [Theory]
     [InlineData("LIKE = template", null)]
     [InlineData("LIKE = \"template\", INTERNALLENGTH = 16", 16u)]
-    public void TypeConstruction_BaseTypeLikeRetainsPendingInheritedProperties(string options, uint? length)
+    public void TypeConstruction_BaseTypeLikeResolvesInheritedProperties(string options, uint? length)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements($"""
@@ -4606,18 +4606,18 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var type = Assert.IsType<PgCustomType.Base>(builder.ToDefinition().CustomTypes[new ObjectHandle("catalog", "public", "widget", PgNameScopes.Type)]);
 
-        Assert.Equal("template", Assert.IsType<PgDataType.Custom>(type.Options.Like).Name.Name);
+        Assert.Null(type.Options.Like);
         if (length == null)
         {
-            Assert.Null(type.Options.InternalLength);
+            Assert.IsType<PgInternalTypeLength.Variable>(type.Options.InternalLength);
         }
         else
         {
             Assert.Equal(length, Assert.IsType<PgInternalTypeLength.Fixed>(type.Options.InternalLength).Value);
         }
-        Assert.Null(type.Options.PassedByValue);
-        Assert.Null(type.Options.Alignment);
-        Assert.Null(type.Options.Storage);
+        Assert.False(type.Options.PassedByValue);
+        Assert.Equal(PgTypeAlignment.Int4, type.Options.Alignment);
+        Assert.Equal(PgColumnStorageMode.Plain, type.Options.Storage);
     }
 
     [Theory]
@@ -5598,6 +5598,332 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.Equal(163, exception.ObjectSourceRef?.SourceId);
         Assert.Contains("%TYPE", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("BOOLEAN", 1, true, "char", "PLAIN")]
+    [InlineData("SMALLINT", 2, true, "int2", "PLAIN")]
+    [InlineData("INT", 4, true, "int4", "PLAIN")]
+    [InlineData("BIGINT", 8, true, "double", "PLAIN")]
+    [InlineData("REAL", 4, true, "int4", "PLAIN")]
+    [InlineData("DOUBLE PRECISION", 8, true, "double", "PLAIN")]
+    [InlineData("TIME WITH TIME ZONE", 12, false, "double", "PLAIN")]
+    [InlineData("UUID", 16, false, "char", "PLAIN")]
+    [InlineData("INTERVAL", 16, false, "double", "PLAIN")]
+    [InlineData("MACADDR", 6, false, "int4", "PLAIN")]
+    [InlineData("NUMERIC(12,3)", null, false, "int4", "MAIN")]
+    [InlineData("VARCHAR(12)", null, false, "int4", "EXTENDED")]
+    [InlineData("POLYGON", null, false, "double", "EXTENDED")]
+    [InlineData("TSQUERY", null, false, "int4", "PLAIN")]
+    [InlineData("INT[]", null, false, "int4", "EXTENDED")]
+    [InlineData("TIMESTAMP[]", null, false, "double", "EXTENDED")]
+    public void TypeDefaults_LikeUsesStoredRepresentationRatherThanTypeModifiers(
+        string like, int? length, bool byValue, string alignment, string storage)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            $"CREATE TYPE t (INPUT = read_t, OUTPUT = write_t, LIKE = {like})"), GetSchema(), 170);
+
+        PgCustomType.Base type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
+
+        Assert.Null(type.Options.Like);
+        if (length is { } fixedLength)
+        {
+            Assert.Equal((uint)fixedLength, Assert.IsType<PgInternalTypeLength.Fixed>(type.Options.InternalLength).Value);
+        }
+        else
+        {
+            Assert.IsType<PgInternalTypeLength.Variable>(type.Options.InternalLength);
+        }
+        Assert.Equal(byValue, type.Options.PassedByValue);
+        Assert.Equal(PgTypeAlignment.Parse(alignment), type.Options.Alignment);
+        Assert.Equal(PgColumnStorageMode.Parse(storage), type.Options.Storage);
+        Assert.False(type.Options.Collatable);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 171);
+
+        Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeDefaults_LikeUsesConfiguredServerPassingConvention(bool byValue)
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        config = config with { ServerDefaults = config.ServerDefaults with { Float8PassByValue = byValue } };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements(
+            "CREATE TYPE t (INPUT = read_t, OUTPUT = write_t, LIKE = BIGINT)"), GetSchema(), 172);
+
+        PgCustomType.Base type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
+
+        Assert.Equal(byValue, type.Options.PassedByValue);
+        Assert.Equal(8u, Assert.IsType<PgInternalTypeLength.Fixed>(type.Options.InternalLength).Value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeDefaults_ResolveForwardLikeChainsAndExplicitOverrides(bool reverse)
+    {
+        string[] declarations =
+        [
+            "CREATE TYPE app.leaf (INPUT = read_leaf, OUTPUT = write_leaf, LIKE = app.middle, ALIGNMENT = double, STORAGE = external)",
+            "CREATE TYPE app.middle (INPUT = read_middle, OUTPUT = write_middle, LIKE = app.root)",
+            "CREATE TYPE app.root (INPUT = read_root, OUTPUT = write_root, LIKE = TEXT, COLLATABLE = true, DEFAULT = 'root')",
+            "CREATE TABLE items (value app.leaf)"
+        ];
+        var builder = CreateBuilder();
+        foreach (string statement in reverse ? declarations.Reverse() : declarations)
+        {
+            builder.ProcessStatements(ParseStatements(statement), GetSchema(), 173);
+        }
+
+        PgDefinition definition = builder.ToDefinition();
+        PgCustomType.Base leaf = Assert.IsType<PgCustomType.Base>(
+            definition.CustomTypes[new ObjectHandle("catalog", "app", "leaf", PgNameScopes.Type)]);
+        PgColumn column = Assert.Single(Assert.Single(definition.Tables.Values).Columns);
+
+        Assert.IsType<PgInternalTypeLength.Variable>(leaf.Options.InternalLength);
+        Assert.False(leaf.Options.PassedByValue);
+        Assert.Equal(PgTypeAlignment.Double, leaf.Options.Alignment);
+        Assert.Equal(PgColumnStorageMode.External, leaf.Options.Storage);
+        Assert.Null(leaf.Options.Default);
+        Assert.False(leaf.Options.Collatable);
+        Assert.Equal(PgColumnStorageMode.External, column.Storage);
+        Assert.Null(column.Collation);
+        Assert.Null(column.Default);
+        Assert.IsType<ColumnOption.Nullability.Null>(column.Nullability);
+    }
+
+    [Fact]
+    public void TypeDefaults_DomainInheritanceIsStoredOnDomainsNotColumnDefaultsOrNotNull()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (
+                inherited app.child,
+                overridden app.child DEFAULT NULL,
+                generated app.child GENERATED ALWAYS AS ('generated') STORED);
+
+            CREATE DOMAIN app.child
+                AS app.parent;
+
+            CREATE DOMAIN app.parent
+                AS TEXT COLLATE app.labels DEFAULT 'parent' NOT NULL;
+
+            CREATE TYPE app.pair AS (label app.child)
+            """), GetSchema(), 174);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgCustomType.Domain child = Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "app", "child", PgNameScopes.Type)]);
+        PgCustomType.Domain parent = Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "app", "parent", PgNameScopes.Type)]);
+        PgTable table = Assert.Single(definition.Tables.Values);
+
+        Assert.Equal(parent.Collation, child.Collation);
+        Assert.Equal(parent.Default, child.Default);
+        Assert.Empty(child.Constraints);
+
+        Assert.Equal(PgColumnStorageMode.Extended, table.Columns[0].Storage);
+        Assert.Equal(child.Collation, table.Columns[0].Collation);
+        Assert.IsType<ColumnOption.Nullability.Null>(table.Columns[0].Nullability);
+        Assert.Null(table.Columns[0].Default);
+
+        Assert.IsType<Value.Null>(Assert.IsType<ColumnOption.ColumnDefault.DefaultValue>(table.Columns[1].Default).Value);
+
+        Assert.Null(table.Columns[2].Default);
+        Assert.Equal(GenerationMode.Stored, table.Columns[2].Generated?.Mode);
+
+        PgCustomType.Composite pair = Assert.IsType<PgCustomType.Composite>(
+            definition.CustomTypes[new ObjectHandle("catalog", "app", "pair", PgNameScopes.Type)]);
+        Assert.Equal(child.Collation, Assert.Single(pair.Attributes).Collation);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
+            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql())
+                .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())))), GetSchema(), 175);
+        PgDefinition roundTrip = rebuilt.ToDefinition();
+
+        Assert.Equal(definition.CustomTypes, roundTrip.CustomTypes);
+        Assert.Equal(definition.Tables, roundTrip.Tables);
+    }
+
+    [Fact]
+    public void TypeDefaults_DomainsInheritBaseTypeLiteralDefaultsWithoutTreatingThemAsSql()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN wrapper AS scalar;
+            CREATE TYPE scalar (INPUT = read_scalar, OUTPUT = write_scalar, DEFAULT = 'it''s literal')
+            """), GetSchema(), 181);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgCustomType.Domain domain = Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "public", "wrapper", PgNameScopes.Type)]);
+        var cast = Assert.IsType<Cast>(domain.Default);
+        var literal = Assert.IsType<Value.SingleQuotedString>(Assert.IsType<LiteralValue>(cast.Expression).Value);
+
+        Assert.Equal("it's literal", literal.GetDecodedText());
+        Assert.IsType<DataTypeReference.Named>(cast.DataType);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
+            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql()))), GetSchema(), 182);
+
+        Assert.Equal(definition.CustomTypes, rebuilt.ToDefinition().CustomTypes);
+    }
+
+    [Fact]
+    public void TypeDefaults_DomainNullDefaultOverridesInheritedDefaultButPlainNullDefaultIsAbsent()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN parent AS INT DEFAULT 7;
+            CREATE DOMAIN child AS parent DEFAULT NULL;
+            CREATE DOMAIN plain AS INT DEFAULT (NULL);
+            CREATE TABLE items (
+                domain_value child DEFAULT NULL,
+                plain_value INT DEFAULT (NULL),
+                array_value child[] DEFAULT NULL
+            )
+            """), GetSchema(), 176);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgCustomType.Domain child = Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "public", "child", PgNameScopes.Type)]);
+        PgCustomType.Domain plain = Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "public", "plain", PgNameScopes.Type)]);
+        PgTable table = Assert.Single(definition.Tables.Values);
+
+        Assert.IsType<Value.Null>(Assert.IsType<LiteralValue>(child.Default).Value);
+
+        Assert.Null(plain.Default);
+
+        Assert.NotNull(table.Columns[0].Default);
+        Assert.Null(table.Columns[1].Default);
+        Assert.Null(table.Columns[2].Default);
+    }
+
+    [Fact]
+    public void TypeDefaults_CollationStorageAndDefaultsDistinguishDomainsArraysAndRanges()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (
+                domain_value label,
+                domain_array label[],
+                array_domain labels,
+                mood mood,
+                row_value pair,
+                range_value span,
+                multi_value spans,
+                overridden label COLLATE app.other STORAGE external
+            );
+            CREATE DOMAIN labels AS label[];
+            CREATE DOMAIN label AS TEXT COLLATE app.labels DEFAULT 'label';
+            CREATE TYPE pair AS (id INT);
+            CREATE TYPE mood AS ENUM ('one');
+            CREATE TYPE span AS RANGE (SUBTYPE = label, MULTIRANGE_TYPE_NAME = spans)
+            """), GetSchema(), 177);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable table = Assert.Single(definition.Tables.Values);
+        ObjectName collation = table.Columns[0].Collation!;
+
+        Assert.Equal(collation, table.Columns[1].Collation);
+        Assert.Equal(collation, table.Columns[2].Collation);
+        Assert.Null(Assert.IsType<PgCustomType.Domain>(
+            definition.CustomTypes[new ObjectHandle("catalog", "public", "labels", PgNameScopes.Type)]).Default);
+        Assert.All(table.Columns.Take(3), column => Assert.Equal(PgColumnStorageMode.Extended, column.Storage));
+        Assert.Equal(PgColumnStorageMode.Plain, table.Columns[3].Storage);
+        Assert.Equal(PgColumnStorageMode.Extended, table.Columns[4].Storage);
+        Assert.Null(table.Columns[5].Collation);
+        Assert.Equal(PgColumnStorageMode.Extended, table.Columns[5].Storage);
+        Assert.Null(table.Columns[6].Collation);
+        Assert.Equal(PgColumnStorageMode.Extended, table.Columns[6].Storage);
+        Assert.Equal("\"app\".\"other\"", table.Columns[7].Collation?.ToSql());
+        Assert.Equal(PgColumnStorageMode.External, table.Columns[7].Storage);
+        Assert.Equal(collation, Assert.IsType<PgCustomType.Range>(
+            definition.CustomTypes[new ObjectHandle("catalog", "public", "span", PgNameScopes.Type)]).Collation);
+        Assert.All(table.Columns, column => Assert.Null(column.Default));
+    }
+
+    [Theory]
+    [InlineData("SMALLINT", 1L, 1L, 32767L)]
+    [InlineData("INT", 1L, 1L, 2147483647L)]
+    [InlineData("BIGINT", 1L, 1L, long.MaxValue)]
+    [InlineData("pg_catalog.int2", -1L, -32768L, -1L)]
+    [InlineData("pg_catalog.int4", -1L, -2147483648L, -1L)]
+    [InlineData("pg_catalog.int8", -1L, long.MinValue, -1L)]
+    public void TypeDefaults_IdentityDefaultBoundsUseResolvedIntegerTypeAndDirection(
+        string type, long increment, long minimum, long maximum)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id {type} GENERATED ALWAYS AS IDENTITY
+                (INCREMENT {increment} NO MINVALUE NO MAXVALUE))
+            """), GetSchema(), 178);
+
+        PgColumn column = Assert.Single(Assert.Single(builder.ToDefinition().Tables.Values).Columns);
+        PgIdentityOptions options = column.Identity!.BackingSequence.Options!;
+
+        Assert.Equal(minimum, options.MinValue?.Value);
+        Assert.Equal(maximum, options.MaxValue?.Value);
+        Assert.Null(options.Start);
+        Assert.Null(options.Cache);
+        Assert.Null(options.Cycle);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeDefaults_GenerationUsesConfiguredModeAndResolvedType(bool stored)
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        config = config with
+        {
+            AttributeDefaults = config.AttributeDefaults with
+            {
+                GeneratedColumnMode = stored ? GenerationMode.Stored : GenerationMode.Virtual
+            }
+        };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (value label GENERATED ALWAYS AS ('value'));
+            CREATE DOMAIN label AS TEXT DEFAULT 'domain default' NOT NULL
+            """), GetSchema(), 183);
+
+        if (!stored)
+        {
+            Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+            return;
+        }
+        PgColumn column = Assert.Single(Assert.Single(builder.ToDefinition().Tables.Values).Columns);
+
+        Assert.Equal(GenerationMode.Stored, column.Generated?.Mode);
+        Assert.Equal(PgColumnStorageMode.Extended, column.Storage);
+        Assert.Null(column.Default);
+        Assert.IsType<ColumnOption.Nullability.Null>(column.Nullability);
+    }
+
+    [Theory]
+    [InlineData("label")]
+    [InlineData("label[]")]
+    public void TypeDefaults_RejectVirtualGeneratedUserDefinedTypesWithColumnSource(string type)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            $"CREATE TABLE items (value {type} GENERATED ALWAYS AS ('value') VIRTUAL)"), GetSchema(), 179);
+        builder.ProcessStatements(ParseStatements("CREATE DOMAIN label AS TEXT"), GetSchema(), 180);
+
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+
+        Assert.Equal(179, exception.ObjectSourceRef?.SourceId);
+        Assert.Contains("virtual generated", exception.Message);
     }
 
     private static PgTable BuildExpressionTable(string expression)
