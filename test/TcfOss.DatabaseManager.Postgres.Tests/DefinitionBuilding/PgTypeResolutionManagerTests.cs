@@ -400,6 +400,62 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Contains(reference.ToSql(), exception.Message);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void RoutineTypeOf_PreservesAvailableSourceWhenOneLocationIsAbsent(bool referenceSource, bool callerSource)
+    {
+        var config = CreateConfig();
+        var resolver = new PgRoutineTypeResolver(config, CreateManager(config), [], []);
+        SourceRef? location = referenceSource ? new SourceRef(3, 10, 20) : null;
+        SourceRef? caller = callerSource ? new SourceRef(4, 0, 100) : null;
+        var reference = new DataTypeReference.PgTypeOf(new ObjectName([
+            new Identifier("missing") { Source = location },
+            new Identifier("id") { Source = location }
+        ]));
+
+        var error = Assert.Throws<SqlSyntaxException.TypeOfRelationNotFound>(() =>
+            resolver.Resolve(reference, new SchemaIdentifier("public", config.Catalog), caller));
+        Assert.Equal(location ?? caller, error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    public void RoutineTypeOf_RejectsUnsupportedAnchorsAtTheRoutineResolverBoundary(int count)
+    {
+        var config = CreateConfig();
+        var resolver = new PgRoutineTypeResolver(config, CreateManager(config), [], []);
+        var reference = new DataTypeReference.PgTypeOf(new ObjectName(
+            [.. Enumerable.Range(0, count).Select(index => new Identifier("part" + index))]));
+        var source = new SourceRef(31, 0, 20);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            resolver.Resolve(reference, new SchemaIdentifier("public", config.Catalog), source));
+        Assert.Equal(source, error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NormalizeIdentityType_RemovesTemporalPrecisionAndDefaultsAnUnspecifiedTimeZone(bool timestamp)
+    {
+        DataType type = timestamp ? new PgDataType.PgTimestamp(3) : new PgDataType.PgTime(3);
+
+        DataType normalized = PgRoutineTypeResolver.NormalizeIdentityType(type);
+
+        if (timestamp)
+        {
+            Assert.Equal(new PgDataType.PgTimestamp(null, false), normalized);
+        }
+        else
+        {
+            Assert.Equal(new PgDataType.PgTime(null, false), normalized);
+        }
+        Assert.NotEqual(type, normalized);
+    }
+
     private static PgTypeResolutionManager CreateManager(PgConfig config, Dictionary<ObjectHandle, ObjectIdentifier>? names = null)
     {
         var normalizer = new PgComponentNormalizer(config);
