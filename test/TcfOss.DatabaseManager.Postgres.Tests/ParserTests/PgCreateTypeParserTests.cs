@@ -286,6 +286,7 @@ public class PgCreateTypeParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALIGNMENT = +4")]
     [InlineData("ALIGNMENT = \"int4\"")]
     [InlineData("STORAGE = DEFAULT")]
+    [InlineData("STORAGE = unknown")]
     [InlineData("STORAGE = 1")]
     [InlineData("STORAGE = -1")]
     [InlineData("STORAGE = \"plain\"")]

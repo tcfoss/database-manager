@@ -1115,4 +1115,22 @@ public class FormatComponentsTests
         Assert.Contains(expected, formatted);
         Assert.Equal(formatted, formatter.GetFormatted(formatted));
     }
+
+    [Theory]
+    [InlineData("LIKE")]
+    [InlineData("ELEMENT")]
+    public void BaseTypeReferences_FormattingPreservesSuppliedOriginalSql(string optionName)
+    {
+        var type = new DataTypeReference.Named(new ObjectName([new Identifier("app"), new Identifier("widget")]));
+        const string originalSql = "app /* original spelling */ . widget";
+        PgStatementBaseTypeOption.TypeReference option = optionName == "LIKE"
+            ? new PgStatementBaseTypeOption.Like(type)
+            : new PgStatementBaseTypeOption.Element(type);
+        option = option with { OriginalValueSql = originalSql };
+        using var writer = new SqlTextWriter(new StringBuilder());
+
+        option.FormatSql(writer, Helpers.CreateFormatManager());
+
+        Assert.Equal($"{optionName} = {originalSql}", writer.ToString());
+    }
 }
