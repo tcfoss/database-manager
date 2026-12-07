@@ -46,6 +46,7 @@ public class PgTableBuilder(
     private readonly DatabaseComponentDict<ExclusionDeclaration> _exclusions = new(nameHandling);
     private readonly DatabaseComponentDict<IndexDeclaration> _indexes = new(nameHandling);
     private readonly HashSet<string> _constraintNames = [];
+    private readonly DatabaseComponentDict<(ObjectIdentifier Id, ObjectHandle Key)> _partitionRelationNames = new(nameHandling);
 
     public IReadOnlyList<PreColumn> Columns => _columns;
     public PgPartitioning? PartitionBy { get; private set; }
@@ -701,6 +702,66 @@ public class PgTableBuilder(
             seenOptions.Contains("CYCLE") ? cycle : null);
     }
 
+    internal PgTableBuilder CreatePartitionBuilder(PgTable parent, INormalizeSql inheritedExpressionNormalizer)
+    {
+        PrePartition pending = PartitionOf
+            ?? throw new InvalidOperationException("Partition construction requires a parent declaration.");
+
+        return new PgTableBuilder(Name, NameHandling, ComponentNormalizer, attributeDefaults,
+            serverDefaults, inheritedExpressionNormalizer, RegisterPartitionRelationName, SourceRef)
+        {
+            PartitionBy = PartitionBy,
+            _unlogged = _unlogged,
+            _accessMethod = pending.Statement.PgOptions?.AccessMethod == null ? parent.AccessMethod ?? _accessMethod : _accessMethod,
+            _tablespace = pending.Statement.PgOptions?.Tablespace == null ? parent.Tablespace ?? _tablespace : _tablespace
+        };
+    }
+
+    internal void AddInheritedColumn(PgColumn column, SqlValueList<StatementColumnOption> options,
+        bool defaultOverride, SourceRef? source)
+    {
+        StatementColumn.Typed inherited = column.ToStatementColumn();
+        AddColumn(inherited with { DataType = column.DataType, Options = options }, source);
+        if (!defaultOverride && column.Default is ColumnOption.ColumnDefault.PgSequenceDefault)
+        {
+            _columns[^1] = _columns[^1] with { Default = column.Default };
+        }
+    }
+
+    internal void MergeInheritedCheck(PgTableConstraint.Check inherited, SourceRef? source)
+    {
+        if (_checks.TryGetValue(inherited.Name, out PgTableConstraint.Check? local))
+        {
+            if (local != inherited)
+            {
+                throw new SqlSyntaxException.InvalidPartitionDefinition(Name, "conflicting inherited CHECK " + inherited.Name.Name, source);
+            }
+        }
+        else
+        {
+            AddIndexOrConstraint(inherited.ToStatementConstraint(false), source);
+        }
+    }
+
+    internal void CopyIndexDeclarationsTo(PgTableBuilder builder)
+    {
+        foreach ((Handle name, IndexDeclaration index) in _indexes)
+        {
+            builder._indexes.Add(name, index);
+        }
+    }
+
+    private ObjectNameAndHandle RegisterPartitionRelationName(Identifier name, SchemaIdentifier schema, SourceRef source)
+    {
+        if (!_partitionRelationNames.TryGetValue(name, out (ObjectIdentifier Id, ObjectHandle Key) registered))
+        {
+            ObjectNameAndHandle registration = _registerRelationName(name, schema, source);
+            registered = (registration.Id, registration.Key);
+            _partitionRelationNames.Add(name, registered);
+        }
+        return new ObjectNameAndHandle(registered.Id, registered.Key);
+    }
+
     public PgTable ToTable(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
         if (PartitionOf != null)
@@ -947,7 +1008,7 @@ public class PgTableBuilder(
         return result;
     }
 
-    private static IEnumerable<SqlValueList<Identifier>> GetExpressionColumnReferences(Expression expression)
+    internal static IEnumerable<SqlValueList<Identifier>> GetExpressionColumnReferences(Expression expression)
     {
         var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
         foreach (ItemRef reference in expression.GetReferencedItems(context))

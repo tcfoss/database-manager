@@ -423,11 +423,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
         ApplyIndexes();
-        var tables = new DatabaseObjectDict<PgTable>(Config.NameHandling);
-        foreach ((ObjectHandle handle, PgTableBuilder table) in _tableBuilders)
-        {
-            tables.Add(handle, table.ToTable(manager, typeDefaultResolver));
-        }
+        DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
+            typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
         ValidateBackingSequenceNames(tables);
         return tables;
     }
@@ -447,6 +444,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
         foreach (PgTable table in tables.Values)
         {
+            if (table.PartitionOf != null)
+            {
+                continue;
+            }
             foreach (PgColumn column in table.Columns)
             {
                 if (column.Identity?.BackingSequence.Name is not { } name)

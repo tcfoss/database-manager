@@ -231,6 +231,15 @@
     <data name="Err_Syntax_EmptyIndexColumnList" xml:space="preserve">
         <value>{0} must specify at least one column.</value>
     </data>
+    <data name="Err_Syntax_PartitionParentNotFound" xml:space="preserve">
+        <value>Partition parent '{0}' for table '{1}' was not found in the supplied definition.</value>
+    </data>
+    <data name="Err_Syntax_CyclicPartitionDependency" xml:space="preserve">
+        <value>Partition parent references form a cycle: {0}.</value>
+    </data>
+    <data name="Err_Syntax_InvalidPartitionDefinition" xml:space="preserve">
+        <value>Partition definition for table '{0}' is invalid: {1}.</value>
+    </data>
     <data name="Err_Def" xml:space="preserve">
         <value>Unsupported in Definitions Error</value>
     </data>

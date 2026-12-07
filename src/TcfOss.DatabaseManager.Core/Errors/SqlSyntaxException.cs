@@ -162,6 +162,27 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_SelectIdentifierNotUnique);
     }
 
+    public class PartitionParentNotFound(ObjectName parent, ObjectIdentifier partition, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(parent.ToSql(), partition), sourceRef)
+    {
+        public ObjectName Parent { get; } = parent;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_PartitionParentNotFound);
+    }
+
+    public class CyclicPartitionDependency(IReadOnlyList<ObjectIdentifier> cycle, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(string.Join(" -> ", cycle)), sourceRef)
+    {
+        public IReadOnlyList<ObjectIdentifier> Cycle { get; } = cycle;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_CyclicPartitionDependency);
+    }
+
+    public class InvalidPartitionDefinition(ObjectIdentifier partition, string reason, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(partition, reason), sourceRef)
+    {
+        public string Reason { get; } = reason;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_InvalidPartitionDefinition);
+    }
+
     public class ViewNonUniqueReferenceName(string identifier, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(identifier), sourceRef)
     {

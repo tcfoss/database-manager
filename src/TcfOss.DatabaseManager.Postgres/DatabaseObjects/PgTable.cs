@@ -43,16 +43,34 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
 
         bool omitModifiersIfDefault = manager.Formatting.OmitModifiersIfDefault;
         constraints.AddRange(Checks.Values.Select(constraint => constraint.ToStatementConstraint(omitModifiersIfDefault)));
-        constraints.AddRange(ForeignKeys.Values.Select(foreignKey => foreignKey.ToStatementConstraint(omitModifiersIfDefault)));
+        constraints.AddRange(ForeignKeys.Values
+            .Where(foreignKey => PartitionOf?.InheritedForeignKeys.Any(name => name.Name == foreignKey.Name.Name) != true)
+            .Select(foreignKey => foreignKey.ToStatementConstraint(omitModifiersIfDefault)));
         constraints.AddRange(UniqueConstraints.Values.Select(unique => unique.ToStatementConstraint(omitModifiersIfDefault)));
         constraints.AddRange(Exclusions.Values.Select(exclusion => exclusion.ToStatementConstraint(omitModifiersIfDefault)));
 
         SqlValueList<StatementColumn> columns = Columns.Map<StatementColumn>(column =>
         {
-            StatementColumn.Typed typed = column.ToStatementColumn(manager);
-            return PartitionOf == null ? typed : new StatementColumn.PgPartitionOverride(typed.Name,
-                [.. typed.Options.Where(option => option is not (StatementColumnOption.PgStorage
-                    or StatementColumnOption.PgCompression or StatementColumnOption.PgCollation))]);
+            if (PartitionOf == null)
+            {
+                return column.ToStatementColumn(manager);
+            }
+
+            StatementColumn.Typed typedStatementColumn = (column with
+            {
+                Identity = null,
+                Default = column.Default is ColumnOption.ColumnDefault.PgSequenceDefault ? null : column.Default
+            }).ToStatementColumn(manager);
+
+            SqlValueList<StatementColumnOption> options = typedStatementColumn.Options
+                .Filter(opt => opt is not (StatementColumnOption.PgStorage or StatementColumnOption.PgCompression or StatementColumnOption.PgCollation));
+
+            if (PartitionOf.NullDefaultOverrides.Any(name => name.Name == column.Name.Name) && column.Default == null)
+            {
+                options.Add(new StatementColumnOption.Default.DefaultValue(new Value.Null()));
+            }
+
+            return new StatementColumn.PgPartitionOverride(typedStatementColumn.Name, options);
         });
         return new CreateTable(Name.ToObjectName(includeSchema ? 2 : 1), columns, constraints)
         {
