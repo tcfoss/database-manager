@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -10,7 +11,7 @@ public class PgPartitionNormalizer(INormalizeComponents componentNormalizer, INo
 {
     public PgPartitioning Normalize(PgPartitionBy partitionBy)
     {
-        return new PgPartitioning(partitionBy.Strategy, partitionBy.Keys.Map(key => new PgPartitioning.Key(
+        return new PgPartitioning(partitionBy.Strategy, partitionBy.Keys.Map(key => new PgPartitionKey(
             sqlNormalizer.NormalizeExpressionNoFlatten(key.Expression),
             componentNormalizer.NormalizeObjectNameNullable(key.OperatorClass))));
     }

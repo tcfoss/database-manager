@@ -1,8 +1,5 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
-using TcfOss.DatabaseManager.Core.Errors;
-using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -42,26 +39,6 @@ public abstract class TableBuilder<TTable>(ObjectIdentifier name, NameHandling n
         }
     }
 
-    protected ColumnOption.ColumnDefault NormalizeDefault(StatementColumnOption.Default givenDefault)
-    {
-        Identifier? name = ComponentNormalizer.NormalizeSingleIdentifierNullable(givenDefault.Name);
-        switch (givenDefault)
-        {
-            case StatementColumnOption.Default.DefaultExpression { Expression: LiteralValue literal }:
-                return new ColumnOption.ColumnDefault.DefaultValue(ComponentNormalizer.NormalizeValue(literal.Value), name);
-            case StatementColumnOption.Default.DefaultValue value:
-                return new ColumnOption.ColumnDefault.DefaultValue(ComponentNormalizer.NormalizeValue(value.Value), name);
-            case StatementColumnOption.Default.DefaultExpression expression:
-                (Expression normalized, Expression flattened) = GetNormalizedExpressions(expression.Expression);
-                return new ColumnOption.ColumnDefault.DefaultExpression(normalized, name)
-                {
-                    NormalizedExpression = flattened
-                };
-            default:
-                throw new DefensiveGuardException(true, "column default type", givenDefault.GetType());
-        }
-    }
-
     // ReSharper disable MemberCanBeProtected.Global
     // ReSharper disable UnusedMemberInSuper.Global
     public abstract void AddColumn(StatementColumn column, SourceRef? sourceRef);
@@ -73,8 +50,6 @@ public abstract class TableBuilder<TTable>(ObjectIdentifier name, NameHandling n
     public abstract TTable ToTable();
 
     protected abstract DataType GetNormalizedDataType(DataType dataType);
-    protected abstract Expression GetNormalizedExpression(Expression expression);
-    protected abstract (Expression Normalized, Expression Flattened) GetNormalizedExpressions(Expression expression);
     // ReSharper restore MemberCanBeProtected.Global
     // ReSharper restore UnusedMemberInSuper.Global
 }

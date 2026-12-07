@@ -4188,7 +4188,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         PgTable table = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "items")] with
         {
             PartitionBy = new PgPartitioning(PgPartitionStrategy.List,
-                [new PgPartitioning.Key(ParseExpression("util.partition_key(id)"))]),
+                [new PgPartitionKey(ParseExpression("util.partition_key(id)"))]),
             PartitionOf = new PgTablePartition(ObjectIdentifier.FromStrings("catalog", "public", "partition_parent"),
                 new PgPartitionBounds.Range(
                     [new PgPartitionBounds.RangeValue.MinValue(), new PgPartitionBounds.RangeValue.ExpressionValue(ParseExpression("util.lower_bound()"))],
@@ -6192,11 +6192,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE root (id INT, CONSTRAINT root_pk PRIMARY KEY (id)) PARTITION BY RANGE (id);
+            CREATE TABLE root (
+                id INT,
+                CONSTRAINT root_pk PRIMARY KEY (id)
+            ) PARTITION BY RANGE (id);
+
             CREATE INDEX root_idx ON root (id);
-            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+
+            CREATE TABLE child
+                PARTITION OF root FOR VALUES FROM (0) TO (10);
+
             CREATE INDEX child_local ON child (id)
             """), GetSchema(), 207);
+
         PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "child")];
 
         Assert.IsType<ColumnOption.Nullability.NotNull>(Assert.Single(child.Columns).Nullability);
@@ -6211,12 +6219,20 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements($"""
-            CREATE TABLE root (id INT, label TEXT DEFAULT 'parent') PARTITION BY LIST (id);
-            CREATE TABLE child PARTITION OF root ({local}) FOR VALUES IN (1)
+            CREATE TABLE root (
+                id INT,
+                label TEXT DEFAULT 'parent'
+            ) PARTITION BY LIST (id);
+
+            CREATE TABLE child
+                PARTITION OF root ({local})
+                FOR VALUES IN (1)
             """), GetSchema(), 208);
+
         PgDefinition definition = builder.ToDefinition();
         PgTable child = definition.Tables[new ObjectHandle("catalog", "public", "child")];
         Assert.Null(child.Columns[1].Default);
+
         string sql = child.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.Contains("DEFAULT NULL", sql);
         Assert.Equal(child.PartitionOf, child.PartitionOf! with { NullDefaultOverrides = [] });
@@ -6235,15 +6251,23 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements($"""
-            CREATE TABLE root (id INT, CONSTRAINT ck CHECK (root.id > 0)) PARTITION BY LIST (id);
-            CREATE TABLE child PARTITION OF root (CONSTRAINT ck {check}) FOR VALUES IN (1)
+            CREATE TABLE root (
+                id INT,
+                CONSTRAINT ck CHECK (root.id > 0)
+            ) PARTITION BY LIST (id);
+
+            CREATE TABLE child
+                PARTITION OF root (CONSTRAINT ck {check})
+                FOR VALUES IN (1)
             """), GetSchema(), 210);
+
         if (!matches)
         {
             var error = Assert.Throws<SqlSyntaxException.InvalidPartitionDefinition>(builder.ToDefinition);
             Assert.Equal(210, error.ObjectSourceRef?.SourceId);
             return;
         }
+
         PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "child")];
         Assert.Single(child.Checks);
     }
@@ -6325,8 +6349,12 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE root (id INT) PARTITION BY RANGE ((util.key_type(id)) util.custom_ops);
-            CREATE TABLE child PARTITION OF root FOR VALUES FROM ('001'::INT) TO (util.upper_bound())
+            CREATE TABLE root (id INT)
+                PARTITION BY RANGE ((util.key_type(id)) util.custom_ops);
+
+            CREATE TABLE child
+                PARTITION OF root
+                FOR VALUES FROM ('001'::INT) TO (util.upper_bound())
             """), GetSchema(), 216);
         PgDefinition definition = builder.ToDefinition();
         PgTable root = definition.Tables[new ObjectHandle("catalog", "public", "root")];
@@ -6344,8 +6372,12 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE root (id INT) PARTITION BY LIST (id);
-            CREATE TABLE child PARTITION OF root (CONSTRAINT child_pk PRIMARY KEY (id)) FOR VALUES IN (1)
+            CREATE TABLE root (id INT)
+                PARTITION BY LIST (id);
+
+            CREATE TABLE child
+                PARTITION OF root (CONSTRAINT child_pk PRIMARY KEY (id))
+                FOR VALUES IN (1)
             """), GetSchema(), 218);
         PgDefinition first = builder.ToDefinition();
         PgDefinition second = builder.ToDefinition();
@@ -6370,14 +6402,21 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
         string local = space == null ? "" : "TABLESPACE " + space;
+
         builder.ProcessStatements(ParseStatements($"""
-            CREATE TABLE root (id INT, label TEXT STORAGE MAIN COMPRESSION pglz COLLATE "C")
-                PARTITION BY RANGE (id) USING heap TABLESPACE parent_space;
-            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10) {local}
+            CREATE TABLE root (
+                id INT,
+                label TEXT STORAGE MAIN COMPRESSION pglz COLLATE "C"
+                ) PARTITION BY RANGE (id) USING heap TABLESPACE parent_space;
+
+            CREATE TABLE child
+                PARTITION OF root
+                FOR VALUES FROM (0) TO (10) {local}
             """), GetSchema(), 219);
+
         PgDefinition definition = builder.ToDefinition();
-        PgTable root = definition.Tables[new ObjectHandle("catalog", "public", "root")];
-        PgTable child = definition.Tables[new ObjectHandle("catalog", "public", "child")];
+        PgTable root = definition.Tables.GetEntry("root");
+        PgTable child = definition.Tables.GetEntry("child");
 
         Assert.Equal(expected, child.Tablespace?.Name);
         Assert.Equal("heap", child.AccessMethod?.Name);
@@ -6396,7 +6435,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE TABLE app.root (id BIGINT) PARTITION BY LIST (id);
             CREATE TABLE other.child PARTITION OF root FOR VALUES IN (1)
             """), GetSchema(), 220);
-        PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "other", "child")];
+        PgTable child = builder.ToDefinition().Tables.GetEntry("child", "other");
 
         Assert.Equal("app", child.PartitionOf?.Parent.Schema.Name);
         Assert.IsType<DataType.BigInt>(Assert.Single(child.Columns).DataType);
@@ -6407,12 +6446,21 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE "Other"."Leaf" PARTITION OF catalog."App"."Root" FOR VALUES FROM (0) TO (10);
-            CREATE FUNCTION f(value "Other"."Leaf"."Id"%TYPE) RETURNS "Other"."Leaf"."Id"%TYPE LANGUAGE SQL AS 'SELECT value';
-            CREATE TABLE "App"."Root" ("Id" INT) PARTITION BY RANGE ("Id")
+            CREATE TABLE "Other"."Leaf"
+                PARTITION OF catalog."App"."Root"
+                FOR VALUES FROM (0) TO (10);
+
+            CREATE FUNCTION f(value "Other"."Leaf"."Id"%TYPE)
+                RETURNS "Other"."Leaf"."Id"%TYPE
+                LANGUAGE SQL
+                AS 'SELECT value';
+
+            CREATE TABLE "App"."Root" ("Id" INT)
+                PARTITION BY RANGE ("Id")
             """), GetSchema(), 221);
+
         PgDefinition definition = builder.ToDefinition();
-        PgTable child = definition.Tables[new ObjectHandle("catalog", "Other", "Leaf")];
+        PgTable child = definition.Tables.GetEntry("Leaf", "Other");
 
         Assert.Equal("Root", child.PartitionOf?.Parent.Name);
         Assert.Equal("App", child.PartitionOf?.Parent.Schema.Name);
@@ -6473,7 +6521,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE TABLE root (id INT) PARTITION BY {keys}
             """), GetSchema(), 226);
         PgDefinition definition = builder.ToDefinition();
-        Assert.Equal("root", definition.Tables[new ObjectHandle("catalog", "public", "child")].PartitionOf?.Parent.Name);
+        Assert.Equal("root", definition.Tables.GetEntry("child").PartitionOf?.Parent.Name);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", definition.Tables.Values.Select(table =>
             table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()))), GetSchema(), 227);
@@ -6500,6 +6548,119 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.ProcessStatements([child], GetSchema(), 229);
         var error = Assert.Throws<SqlSyntaxException.InvalidPartitionDefinition>(builder.ToDefinition);
         Assert.Equal(229, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Partitions_ApplyLocalConstraintsToEffectiveColumnsWithoutMutatingParentsOrRepeatingRegistration()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE lookup (id INT, CONSTRAINT lookup_pk PRIMARY KEY (id));
+            CREATE TABLE root (id INT, other INT) PARTITION BY LIST (id);
+            CREATE TABLE child PARTITION OF root (
+                id CONSTRAINT child_pk PRIMARY KEY,
+                other CONSTRAINT child_unique UNIQUE CONSTRAINT child_check CHECK (child.other > 0),
+                CONSTRAINT child_fk FOREIGN KEY (other) REFERENCES lookup (id),
+                CONSTRAINT child_ex EXCLUDE USING gist ((child.other + 1) WITH =) WHERE (child.other > 0))
+                FOR VALUES IN (1)
+            """), GetSchema(), 230);
+
+        PgDefinition first = builder.ToDefinition();
+        PgDefinition second = builder.ToDefinition();
+        Assert.Equal(first.Tables, second.Tables);
+
+        builder.ProcessStatements(ParseStatements(
+            "CREATE INDEX child_idx ON child ((child.other + 1)) WHERE other > 0"), GetSchema(), 230);
+        first = builder.ToDefinition();
+        PgTable root = first.Tables.GetEntry("root");
+        PgTable child = first.Tables.GetEntry("child");
+
+        Assert.IsType<ColumnOption.Nullability.Null>(root.Columns[0].Nullability);
+        Assert.IsType<ColumnOption.Nullability.NotNull>(child.Columns[0].Nullability);
+        Assert.Equal("child_pk", child.PrimaryKey?.Name.Name);
+        Assert.Single(child.UniqueConstraints);
+        Assert.Single(child.Checks);
+        Assert.Single(child.ForeignKeys);
+        Assert.Single(child.Exclusions);
+        PgTableConstraint.Exclusion exclusion = Assert.Single(child.Exclusions.Values);
+        Assert.DoesNotContain("child.", Assert.IsType<PgKeyPart.IndexExpression>(Assert.Single(exclusion.Elements).Key).Expression.ToSql());
+        Assert.DoesNotContain("child.", exclusion.Predicate!.ToSql());
+        Assert.Single(child.Indexes);
+        Assert.Empty(root.UniqueConstraints);
+        Assert.Empty(root.Checks);
+        Assert.Empty(root.ForeignKeys);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", first.Tables.Values.Select(table =>
+            table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())
+            .Concat(child.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager()).Select(statement => statement.ToSql())))),
+            GetSchema(), 231);
+        Assert.Equal(first.Tables, rebuilt.ToDefinition().Tables);
+    }
+
+    [Fact]
+    public void Partitions_DropNoninheritableAttributesAndKeepDomainNullDefaults()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN number_with_default AS INT DEFAULT 7;
+            CREATE TABLE root (
+                id INT NOT NULL NO INHERIT,
+                value number_with_default,
+                CONSTRAINT local_check CHECK (id > 0) NO INHERIT)
+                PARTITION BY LIST (id);
+
+            CREATE TABLE child PARTITION OF root (value DEFAULT (NULL)) FOR VALUES IN (1)
+            """), GetSchema(), 232);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable root = definition.Tables.GetEntry("root");
+        PgTable child = definition.Tables.GetEntry("child");
+
+        Assert.IsType<ColumnOption.Nullability.NotNull>(root.Columns[0].Nullability);
+        Assert.True(root.Columns[0].NullabilityOptions.NoInherit);
+
+        Assert.IsType<ColumnOption.Nullability.Null>(child.Columns[0].Nullability);
+        Assert.False(child.Columns[0].NullabilityOptions.NoInherit);
+        Assert.IsType<Value.Null>(Assert.IsType<ColumnOption.ColumnDefault.DefaultValue>(child.Columns[1].Default).Value);
+
+        Assert.Single(root.Checks);
+        Assert.Empty(child.Checks);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Partitions_RejectUnsupportedAndDuplicateOptionsOnSuppliedAsts(bool duplicate)
+    {
+        var child = Assert.IsType<CreateTable>(ParseStatement(
+            "CREATE TABLE child PARTITION OF root (id DEFAULT 1) FOR VALUES IN (1)"));
+        var column = Assert.IsType<StatementColumn.PgPartitionOverride>(Assert.Single(child.Columns));
+
+        child = child with
+        {
+            Columns = [column with
+            {
+                Options = [.. column.Options, duplicate
+                    ? new StatementColumnOption.Default.DefaultValue(new Value.Number("2", false))
+                    : new StatementColumnOption.PgStorage(PgColumnStorageMode.Main)]
+            }]
+        };
+
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE root (id INT) PARTITION BY LIST (id)"), GetSchema(), 233);
+        builder.ProcessStatements([child], GetSchema(), 234);
+
+        if (duplicate)
+        {
+            var error = Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(builder.ToDefinition);
+            Assert.Equal(234, error.ObjectSourceRef?.SourceId);
+        }
+        else
+        {
+            var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+            Assert.Equal(234, error.ObjectSourceRef?.SourceId);
+        }
     }
 
     private static PgTable BuildExpressionTable(string expression)

@@ -1,6 +1,6 @@
 using TcfOss.StringEnumGenerator;
 
-namespace TcfOss.DatabaseManager.Core.Statements.Components;
+namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 
 [StringEnum("RANGE")]
 [StringEnum("LIST")]

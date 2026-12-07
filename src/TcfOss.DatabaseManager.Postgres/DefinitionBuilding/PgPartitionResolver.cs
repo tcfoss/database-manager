@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
@@ -100,7 +101,7 @@ public class PgPartitionResolver(
                     throw new SqlSyntaxException.InvalidPartitionDefinition(builder.Name, "the parent already has a DEFAULT partition", partition.SourceRef);
                 }
 
-                table = ToPartition(builder, parent, partition,
+                table = BuildPartitionOfTable(builder, parent, partition,
                     new InheritedExpressionNormalizer(_config, _componentNormalizer, parent.Name, builder.Name));
             }
             else
@@ -117,89 +118,119 @@ public class PgPartitionResolver(
         }
     }
 
-    private PgTable ToPartition(PgTableBuilder tableBuilder, PgTable parent, PgTableBuilder.PrePartition childPartitionInfo,
+    private PgTable BuildPartitionOfTable(PgTableBuilder tableBuilder, PgTable parent, PgTableBuilder.PrePartition partitionOf,
         INormalizeSql inheritedExpressionNormalizer)
     {
         ObjectIdentifier name = tableBuilder.Name;
+        var helper = new PgTableBuildingHelper(_componentNormalizer, inheritedExpressionNormalizer);
         var overrides = new Dictionary<string, StatementColumn.PgPartitionOverride>();
 
-        foreach (StatementColumn column in childPartitionInfo.Statement.Columns)
+        foreach (StatementColumn column in partitionOf.Statement.Columns)
         {
             if (column is not StatementColumn.PgPartitionOverride localPartitionOverride)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "typed partition columns", childPartitionInfo.SourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "typed partition columns", partitionOf.SourceRef);
             }
 
             string columnName = Handle.GetNamePart(_componentNormalizer.NormalizeSingleIdentifier(localPartitionOverride.Name), _config.NameHandling);
             if (!parent.Columns.Any(item => item.Name.Name == columnName))
             {
-                throw new SqlSyntaxException.SelectIdentifierNotFound(columnName, childPartitionInfo.SourceRef);
+                throw new SqlSyntaxException.SelectIdentifierNotFound(columnName, partitionOf.SourceRef);
             }
 
             if (!overrides.TryAdd(columnName, localPartitionOverride))
             {
-                throw new SqlSyntaxException.DuplicateColumn(columnName, name, childPartitionInfo.SourceRef);
+                throw new SqlSyntaxException.DuplicateColumn(columnName, name, partitionOf.SourceRef);
             }
         }
 
-        PgTableBuilder builder = tableBuilder.CreatePartitionBuilder(parent, inheritedExpressionNormalizer);
-        foreach (PgColumn parentColumn in parent.Columns)
+        var updatedColumns = new SqlValueList<PgColumn>(parent.Columns.Count);
+
+        foreach (PgColumn parentCol in parent.Columns)
         {
-            overrides.TryGetValue(parentColumn.Name.Name, out StatementColumn.PgPartitionOverride? local);
-            SqlValueList<StatementColumnOption> localOptions = local?.Options ?? [];
-            bool defaultOverride = localOptions.Any(option => option is StatementColumnOption.Default);
-            bool generatedOverride = localOptions.Any(option => option is StatementColumnOption.Generated.AsExpression);
-            bool nullabilityOverride = localOptions.Any(option => option is StatementColumnOption.Nullability);
+            ColumnIdentifier newName = parentCol.Name with { Table = name, Source = partitionOf.SourceRef };
+            overrides.TryGetValue(newName.Name, out StatementColumn.PgPartitionOverride? columnOverrides);
+            SqlValueList<StatementColumnOption> localOptions = columnOverrides?.Options ?? [];
+
+            PgColumn column = parentCol with
+            {
+                Name = newName,
+                Nullability = parentCol.NullabilityOptions.NoInherit ? new ColumnOption.Nullability.Null() : parentCol.Nullability,
+                NullabilityOptions = parentCol.NullabilityOptions.NoInherit ? new PgConstraintOptions() : parentCol.NullabilityOptions,
+                Generated = parentCol.Generated is { } generated ? generated with
+                {
+                    Expression = inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(generated.Expression),
+                    NormalizedExpression = inheritedExpressionNormalizer.NormalizeExpression(generated.Expression)
+                } : null,
+                Default = parentCol.Default is ColumnOption.ColumnDefault.DefaultExpression expression ? expression with
+                {
+                    Expression = inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(expression.Expression),
+                    NormalizedExpression = inheritedExpressionNormalizer.NormalizeExpression(expression.Expression)
+                } : parentCol.Default
+            };
+
+            var seenOptions = new BuilderDuplicateGuard("column", newName.ToSimpleIdentifier());
             foreach (StatementColumnOption option in localOptions)
             {
-                Expression? localExpression = option switch
+                seenOptions.AddGuarded(option, partitionOf.SourceRef);
+                switch (option)
                 {
-                    StatementColumnOption.Generated.AsExpression generatedOption => generatedOption.Expression,
-                    StatementColumnOption.CheckConstraint check => check.Expression,
-                    StatementColumnOption.Default.DefaultExpression expression => expression.Expression,
-                    _ => null
-                };
-                if (localExpression != null)
-                {
-                    ValidatePartitionLocalExpression(localExpression, name, childPartitionInfo.SourceRef);
-                }
-                if (option is StatementColumnOption.Generated.PgIdentity
-                    or StatementColumnOption.PgStorage or StatementColumnOption.PgCompression or StatementColumnOption.PgCollation)
-                {
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition column " + option.DuplicateCheckKey, childPartitionInfo.SourceRef);
-                }
-                if (option is StatementColumnOption.Nullability.Null && parentColumn.Nullability is ColumnOption.Nullability.NotNull
-                    && !parentColumn.NullabilityOptions.NoInherit)
-                {
-                    throw new SqlSyntaxException.InvalidPartitionDefinition(name, "a local NULL clause cannot weaken inherited NOT NULL", childPartitionInfo.SourceRef);
-                }
-                if (option is StatementColumnOption.Generated.AsExpression generation)
-                {
-                    GenerationMode mode = generation.ModeGiven ? generation.Mode : _config.AttributeDefaults.GeneratedColumnMode;
-                    if (parentColumn.Generated == null || mode != parentColumn.Generated.Mode)
-                    {
-                        throw new SqlSyntaxException.InvalidPartitionDefinition(name, "local generation must match the parent's generation kind", childPartitionInfo.SourceRef);
-                    }
+                    case StatementColumnOption.Default stmtDefault:
+                        if (stmtDefault.PgOptions != null)
+                        {
+                            throw new DefinitionException("CreateTable PostgreSQL column constraint options", partitionOf.SourceRef);
+                        }
+                        if (parentCol.Generated != null)
+                        {
+                            throw new SqlSyntaxException.InvalidPartitionDefinition(name, "a generated column cannot acquire an ordinary default", partitionOf.SourceRef);
+                        }
+                        if (parentCol.Identity != null)
+                        {
+                            throw new SqlSyntaxException.MutuallyExclusive("IDENTITY", "DEFAULT", "column", newName.Name, partitionOf.SourceRef);
+                        }
+                        if (stmtDefault is StatementColumnOption.Default.DefaultExpression defExpr)
+                        {
+                            ValidatePartitionLocalExpression(defExpr.Expression, name, partitionOf.SourceRef);
+                        }
+                        ColumnOption.ColumnDefault colDefault = helper.ConstructColumnDefault(stmtDefault);
+                        column = column with { Default = PgTableBuildingHelper.FinalizeColumnDefault(colDefault, column.DataType, _typeDefaultResolver) };
+                        break;
+                    case StatementColumnOption.Generated.AsExpression stmtGen:
+                        GenerationMode mode = stmtGen.ModeGiven ? stmtGen.Mode : _config.AttributeDefaults.GeneratedColumnMode;
+                        if (parentCol.Generated == null || mode != parentCol.Generated.Mode)
+                        {
+                            throw new SqlSyntaxException.InvalidPartitionDefinition(name, "local generation must match the parent's generation kind", partitionOf.SourceRef);
+                        }
+                        ValidatePartitionLocalExpression(stmtGen.Expression, name, partitionOf.SourceRef);
+                        (Expression genNorm, Expression genFlat) = helper.GetNormalizedExpressions(stmtGen.Expression);
+                        ColumnOption.Generated.AsExpression colGen = new(genNorm, mode)
+                        {
+                            NormalizedExpression = genFlat
+                        };
+                        column = column with { Generated = colGen };
+                        break;
+                    case StatementColumnOption.Nullability nullability:
+                        if (nullability is StatementColumnOption.Nullability.Null && parentCol.Nullability is ColumnOption.Nullability.NotNull && !parentCol.NullabilityOptions.NoInherit)
+                        {
+                            throw new SqlSyntaxException.InvalidPartitionDefinition(name, "a local NULL clause cannot weaken inherited NOT NULL", partitionOf.SourceRef);
+                        }
+                        (PgConstraintOptions nOpts, ColumnOption.Nullability realNullability) = helper.ConstructNullability(nullability, newName, partitionOf.SourceRef);
+                        column = column with { NullabilityOptions = nOpts, Nullability = realNullability };
+                        break;
+                    case StatementColumnOption.PrimaryKey or StatementColumnOption.Unique:
+                        break;
+                    case StatementColumnOption.CheckConstraint check:
+                        ValidatePartitionLocalExpression(check.Expression, name, partitionOf.SourceRef);
+                        break;
+                    default:
+                        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition column " + option.DuplicateCheckKey, partitionOf.SourceRef);
                 }
             }
-            if (parentColumn.Generated != null && defaultOverride)
-            {
-                throw new SqlSyntaxException.InvalidPartitionDefinition(name, "a generated column cannot acquire an ordinary default", childPartitionInfo.SourceRef);
-            }
-            StatementColumn.Typed inherited = parentColumn.ToStatementColumn();
-            SqlValueList<StatementColumnOption> options = [.. inherited.Options.Where(option =>
-                !(defaultOverride && option is StatementColumnOption.Default)
-                && !(generatedOverride && option is StatementColumnOption.Generated.AsExpression)
-                && !((nullabilityOverride || parentColumn.NullabilityOptions.NoInherit) && option is StatementColumnOption.Nullability))];
-            options.AddRange(localOptions);
-            builder.AddInheritedColumn(parentColumn, options, defaultOverride, childPartitionInfo.SourceRef);
+
+            updatedColumns.Add(column);
         }
 
-        foreach (PgTableConstraint.ForeignKey foreignKey in parent.ForeignKeys.Values)
-        {
-            builder.AddIndexOrConstraint(foreignKey.ToStatementConstraint(false), childPartitionInfo.SourceRef);
-        }
-        foreach (StatementTableConstraint constraint in childPartitionInfo.Statement.Constraints)
+        foreach (StatementTableConstraint constraint in partitionOf.Statement.Constraints)
         {
             IEnumerable<Expression> localExpressions = constraint switch
             {
@@ -211,10 +242,53 @@ public class PgPartitionResolver(
             };
             foreach (Expression expression in localExpressions)
             {
-                ValidatePartitionLocalExpression(expression, name, childPartitionInfo.SourceRef);
+                ValidatePartitionLocalExpression(expression, name, partitionOf.SourceRef);
             }
-            builder.AddIndexOrConstraint(constraint, childPartitionInfo.SourceRef);
         }
+
+        PgTable result = tableBuilder.ToTable(updatedColumns, _typeManager);
+
+        DatabaseComponentDict<PgTableConstraint.Check> checks = result.Checks.Map(c => c with
+        {
+            Expression = inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(c.Expression),
+            NormalizedExpression = inheritedExpressionNormalizer.NormalizeExpression(c.Expression)
+        });
+
+        DatabaseComponentDict<PgTableConstraint.Exclusion> exclusions = result.Exclusions.Map(e => e with
+        {
+            Elements = e.Elements.Map(element => element with
+            {
+                Key = element.Key is PgKeyPart.IndexExpression key ? key with
+                {
+                    Expression = inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(key.Expression),
+                    NormalizedExpression = inheritedExpressionNormalizer.NormalizeExpression(key.Expression)
+                } : element.Key
+            }),
+            Predicate = e.Predicate == null ? null : inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(e.Predicate),
+            NormalizedPredicate = e.Predicate == null ? null : inheritedExpressionNormalizer.NormalizeExpression(e.Predicate)
+        });
+
+        HashSet<string> constraintNames =
+        [
+            .. result.UniqueConstraints.Values.Select(unique => unique.Name.Name),
+            .. result.Exclusions.Values.Select(exclusion => exclusion.Name.Name),
+            .. result.PrimaryKey == null ? [] : new[] { result.PrimaryKey.Name.Name },
+            .. result.ForeignKeys.Values.Select(foreignKey => foreignKey.Name.Name),
+        ];
+
+        foreach (PgTableConstraint.ForeignKey foreignKey in parent.ForeignKeys.Values)
+        {
+            if (checks.ContainsKey(foreignKey.Name) || !constraintNames.Add(foreignKey.Name.Name))
+            {
+                throw new SqlSyntaxException.SpecifiedMoreThanOnce(foreignKey.Name.Name, "table", name, partitionOf.SourceRef);
+            }
+            result.ForeignKeys.Add(foreignKey.Name, foreignKey with
+            {
+                Columns = [.. foreignKey.Columns],
+                ReferencedColumns = [.. foreignKey.ReferencedColumns]
+            });
+        }
+
         foreach (PgTableConstraint.Check check in parent.Checks.Values.Where(check => !check.Options.NoInherit))
         {
             PgTableConstraint.Check inherited = check with
@@ -222,13 +296,30 @@ public class PgPartitionResolver(
                 Expression = inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(check.Expression),
                 NormalizedExpression = inheritedExpressionNormalizer.NormalizeExpression(check.Expression)
             };
-            builder.MergeInheritedCheck(inherited, childPartitionInfo.SourceRef);
+            if (constraintNames.Contains(check.Name.Name))
+            {
+                throw new SqlSyntaxException.SpecifiedMoreThanOnce(check.Name.Name, "table", name, partitionOf.SourceRef);
+            }
+            if (checks.TryGetValue(check.Name, out PgTableConstraint.Check? local))
+            {
+                if (local != inherited)
+                {
+                    throw new SqlSyntaxException.InvalidPartitionDefinition(name, "conflicting inherited CHECK " + check.Name.Name, partitionOf.SourceRef);
+                }
+            }
+            else
+            {
+                checks.Add(check.Name, inherited);
+            }
         }
-        tableBuilder.CopyIndexDeclarationsTo(builder);
-        PgTable result = builder.ToTable(_typeManager, _typeDefaultResolver);
+
         return result with
         {
-            PartitionOf = new PgTablePartition(parent.Name, childPartitionInfo.Bound)
+            AccessMethod = partitionOf.Statement.PgOptions?.AccessMethod == null ? parent.AccessMethod ?? result.AccessMethod : result.AccessMethod,
+            Tablespace = partitionOf.Statement.PgOptions?.Tablespace == null ? parent.Tablespace ?? result.Tablespace : result.Tablespace,
+            Checks = checks,
+            Exclusions = exclusions,
+            PartitionOf = new PgTablePartition(parent.Name, partitionOf.Bound)
             {
                 InheritedForeignKeys = [.. parent.ForeignKeys.Values.Select(foreignKey => foreignKey.Name)],
                 NullDefaultOverrides = [.. overrides.Values
@@ -241,7 +332,7 @@ public class PgPartitionResolver(
 
     private void ValidatePartitionLocalExpression(Expression expression, ObjectIdentifier name, SourceRef? source)
     {
-        foreach (SqlValueList<Identifier> identifiers in PgTableBuilder.GetExpressionColumnReferences(expression))
+        foreach (SqlValueList<Identifier> identifiers in TableBuildingHelper.GetExpressionColumnReferences(expression))
         {
             if (identifiers.Count > 1
                 && !IsOwnReference(identifiers.Map(_componentNormalizer.NormalizeSingleIdentifier), name, _config.NameHandling))
@@ -270,20 +361,20 @@ public class PgPartitionResolver(
         {
             throw new SqlSyntaxException.InvalidPartitionDefinition(table.Name, "invalid partition key count", source);
         }
-        foreach (PgPartitioning.Key key in partitioning.Keys)
+        foreach (PgPartitionKey key in partitioning.Keys)
         {
-            foreach (SqlValueList<Identifier> identifiers in PgTableBuilder.GetExpressionColumnReferences(key.Expression))
+            foreach (SqlValueList<Identifier> identifiers in TableBuildingHelper.GetExpressionColumnReferences(key.Expression))
             {
                 if (identifiers.Count > 1 && !IsOwnReference(identifiers, table.Name, _config.NameHandling))
                 {
                     throw new SqlSyntaxException.InvalidPartitionDefinition(table.Name, "partition keys must reference the partitioned row", source);
                 }
             }
-            PgTableBuilder.ValidateExpressionColumns(key.Expression, table, _config.NameHandling, source);
+            PgTableBuildingHelper.ValidateExpressionColumns(key.Expression, table, _config.NameHandling, source);
         }
     }
 
-    internal static bool IsOwnReference(SqlValueList<Identifier> parts, ObjectIdentifier table, NameHandling nameHandling)
+    private static bool IsOwnReference(SqlValueList<Identifier> parts, ObjectIdentifier table, NameHandling nameHandling)
     {
         return parts.Count is >= 2 and <= 4
             && Handle.GetNamePart(parts[^2], nameHandling) == table.Name
