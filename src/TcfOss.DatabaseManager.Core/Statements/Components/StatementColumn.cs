@@ -19,7 +19,7 @@ public abstract record StatementColumn(Identifier Name, SqlValueList<StatementCo
         public override void ToSql(SqlTextWriter writer)
         {
             writer.WriteSql($"{Name} {DataType}");
-            if (Options.Any())
+            if (Options.Count > 0)
             {
                 writer.WriteSql($" {Options.ToSqlDelimited(" ")}");
             }
@@ -30,7 +30,7 @@ public abstract record StatementColumn(Identifier Name, SqlValueList<StatementCo
             Name.FormatSql(writer, manager);
             writer.Write(" ");
             DataType.FormatSql(writer, manager);
-            if (Options.Any())
+            if (Options.Count > 0)
             {
                 foreach (StatementColumnOption option in Options)
                 {
@@ -59,7 +59,7 @@ public abstract record StatementColumn(Identifier Name, SqlValueList<StatementCo
             {
                 writer.Write(" WITH OPTIONS");
             }
-            if (Options.Any())
+            if (Options.Count > 0)
             {
                 writer.WriteSql($" {Options.ToSqlDelimited(" ")}");
             }
@@ -98,7 +98,7 @@ public abstract record StatementColumn(Identifier Name, SqlValueList<StatementCo
             {
                 writer.WriteSql($" {PersistenceMode}");
             }
-            if (Options.Any())
+            if (Options.Count > 0)
             {
                 writer.WriteSql($" {Options.ToSqlDelimited(" ")}");
             }
@@ -125,7 +125,7 @@ public abstract record StatementColumn(Identifier Name, SqlValueList<StatementCo
             {
                 writer.WriteSql($" {PersistenceMode}");
             }
-            if (Options.Any())
+            if (Options.Count > 0)
             {
                 foreach (StatementColumnOption option in Options)
                 {

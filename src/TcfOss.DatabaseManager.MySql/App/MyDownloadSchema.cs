@@ -69,7 +69,7 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
             foreach (StatementColumn col in stmt.Columns)
             {
                 fout.Write($"    {col.ToSql()}");
-                if (i < stmt.Columns.Count - 1 || stmt.Constraints.Any())
+                if (i < stmt.Columns.Count - 1 || stmt.Constraints.Count > 0)
                 {
                     fout.WriteLine(",");
                 }
@@ -81,7 +81,7 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
             }
             fout.WriteLine("    " + stmt.Constraints.ToSqlDelimited(",\n    "));
             fout.WriteLine(")");
-            if (stmt.TableOptions.Any())
+            if (stmt.TableOptions.Count > 0)
             {
                 fout.WriteLine($" {stmt.TableOptions.ToSqlDelimited(" ")}");
             }

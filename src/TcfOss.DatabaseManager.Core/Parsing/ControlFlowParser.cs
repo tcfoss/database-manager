@@ -1125,7 +1125,7 @@ public class ControlFlowParser
             GetEofException = s => s.ExpectedException(expected)
         };
         SqlValueList<Statement> statements = _p.Parse(state, ender);
-        if (end == Keyword.WHILE && !statements.NonInert().Any())
+        if (end == Keyword.WHILE && !(statements.NonInert().Count > 0))
         {
             throw state.ExpectedException("statement");
         }

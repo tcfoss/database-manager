@@ -36,8 +36,8 @@ public record CreateTable(ObjectName Name, SqlValueList<StatementColumn> Columns
             writer.WriteSql($" PARTITION OF {PgOptions.PartitionOf.Parent}");
         }
 
-        bool anyColumns = Columns.Any();
-        bool anyBody = anyColumns || Constraints.Any() || PrintEmptyBody;
+        bool anyColumns = Columns.Count > 0;
+        bool anyBody = anyColumns || Constraints.Count > 0 || PrintEmptyBody;
         if (anyBody)
         {
             writer.Write(" (");
@@ -46,7 +46,7 @@ public record CreateTable(ObjectName Name, SqlValueList<StatementColumn> Columns
         {
             writer.WriteSql($"{Columns}");
         }
-        if (Constraints.Any())
+        if (Constraints.Count > 0)
         {
             if (anyColumns)
             {
@@ -72,7 +72,7 @@ public record CreateTable(ObjectName Name, SqlValueList<StatementColumn> Columns
             writer.WriteSql($" USING {PgOptions.AccessMethod}");
         }
 
-        if (TableOptions.Any())
+        if (TableOptions.Count > 0)
         {
             writer.Write(" ");
             writer.WriteDelimited(TableOptions, " ");
@@ -114,7 +114,7 @@ public record CreateTable(ObjectName Name, SqlValueList<StatementColumn> Columns
             PgOptions.PartitionOf.Parent.FormatSql(writer, manager);
         }
 
-        if (Columns.Any() || Constraints.Any())
+        if (Columns.Count > 0 || Constraints.Count > 0)
         {
             CreateTableFormatter.FormatBody(writer, manager, Columns, Constraints);
         }
@@ -139,7 +139,7 @@ public record CreateTable(ObjectName Name, SqlValueList<StatementColumn> Columns
             PgOptions.AccessMethod.FormatSql(writer, manager);
         }
 
-        if (TableOptions.Any())
+        if (TableOptions.Count > 0)
         {
             CreateTableFormatter.FormatTableOptions(writer, manager, TableOptions);
         }

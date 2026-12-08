@@ -62,7 +62,7 @@ internal static class PgStringDecoders
                     }
                     scalar = CombineSurrogatePair(scalar, ReadUnicodeScalar(text, ref position));
                 }
-                decoded.Append(ToUnicodeScalar(scalar).ToString());
+                decoded.Append(ToUnicodeScalar(scalar));
             }
             else if (char.IsHighSurrogate(current))
             {
