@@ -7,7 +7,7 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record StatementKeyPart() : IWriteSql
+public closed record StatementKeyPart() : IWriteSql
 {
     public PgStatementOperatorClass? OperatorClass { get; init; }
     public NullsOrder? NullsOrder { get; init; }
@@ -15,7 +15,7 @@ public abstract record StatementKeyPart() : IWriteSql
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
 
-    public record Column(Identifier Name, Direction? Direction = null) : StatementKeyPart
+    public sealed record Column(Identifier Name, Direction? Direction = null) : StatementKeyPart
     {
         public uint? Length { get; init; }
 
@@ -42,7 +42,7 @@ public abstract record StatementKeyPart() : IWriteSql
         }
     }
 
-    public record IndexExpression(Expression Expression, Direction? Direction) : StatementKeyPart
+    public sealed record IndexExpression(Expression Expression, Direction? Direction) : StatementKeyPart
     {
         public override void ToSql(SqlTextWriter writer)
         {

@@ -4,7 +4,7 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 
-public abstract record TriggerEvent : IWriteSql
+public closed record TriggerEvent : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
 
@@ -26,7 +26,7 @@ public abstract record TriggerEvent : IWriteSql
         };
     }
 
-    public record Insert : TriggerEvent
+    public sealed record Insert : TriggerEvent
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -34,7 +34,7 @@ public abstract record TriggerEvent : IWriteSql
         }
     }
 
-    public record Update(SqlValueList<Identifier>? Columns = null) : TriggerEvent
+    public sealed record Update(SqlValueList<Identifier>? Columns = null) : TriggerEvent
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -46,7 +46,7 @@ public abstract record TriggerEvent : IWriteSql
         }
     }
 
-    public record Delete : TriggerEvent
+    public sealed record Delete : TriggerEvent
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -54,7 +54,7 @@ public abstract record TriggerEvent : IWriteSql
         }
     }
 
-    public record Truncate : TriggerEvent
+    public sealed record Truncate : TriggerEvent
     {
         public override void ToSql(SqlTextWriter writer)
         {

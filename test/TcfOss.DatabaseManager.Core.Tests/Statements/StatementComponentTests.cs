@@ -586,14 +586,48 @@ public class StatementComponentTests
         };
 
         string[] names = [.. limit.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })
-            .SelectMany(reference => reference.Identifiers).Select(identifier => identifier.Name).Order()];
+            .SelectMany(reference => reference.Identifiers).Select(identifier => identifier.Name)];
         string[] expected = kind switch
         {
             0 => ["count_value"],
+            3 => ["offset_value", "count_value"],
             5 => ["offset_value"],
             _ => ["count_value", "offset_value"]
         };
         Assert.Equal(expected, names);
+    }
+
+    [Theory]
+    [InlineData(0, "count_value")]
+    [InlineData(1, "count_value")]
+    [InlineData(2, "offset_value")]
+    [InlineData(3, "offset_value")]
+    [InlineData(4, "offset_value")]
+    [InlineData(5, null)]
+    [InlineData(6, null)]
+    [InlineData(7, "count_value")]
+    [InlineData(8, "count_value")]
+    public void Limit_OptionalExpressions_OmitMissingReferences(int kind, string? expected)
+    {
+        var count = new SingleIdentifier(new Identifier("count_value"));
+        var offset = new SingleIdentifier(new Identifier("offset_value"));
+        Limit limit = kind switch
+        {
+            0 => new Limit.MyCommaSeparated(count, null),
+            1 => new Limit.MyLimitOffset(count, null),
+            2 => new Limit.OffsetFetch(offset, null),
+            3 => new Limit.PgLimit(null, offset),
+            4 => new Limit.PgFetch(null, offset),
+            5 => new Limit.PgLimit(null),
+            6 => new Limit.PgFetch(null),
+            7 => new Limit.PgLimit(count),
+            _ => new Limit.PgFetch(count)
+        };
+
+        string[] names = [.. limit.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })
+            .SelectMany(reference => reference.Identifiers).Select(identifier => identifier.Name)];
+
+        Assert.Equal(expected == null ? [] : [expected], names);
     }
 
     [Fact]

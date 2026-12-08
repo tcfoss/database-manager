@@ -788,21 +788,6 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void HashIndexes_RejectUnknownPublicKeyPartVariants()
-    {
-        var source = new SourceRef(7, 0, 10);
-        var builder = CreateBuilder(source);
-        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items USING HASH (id)")) with
-        {
-            Columns = [new TestKeyPart()]
-        };
-
-        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddIndex(index, null));
-
-        Assert.Equal(source, error.ObjectSourceRef);
-    }
-
-    [Fact]
     public void PrimaryKeys_RejectDuplicateColumns()
     {
         var builder = CreateBuilder();
@@ -1290,19 +1275,6 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         public override Value NormalizeValue(Value value)
         {
             return normalizedValue;
-        }
-    }
-
-    private record TestKeyPart : StatementKeyPart
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            writer.Write("TEST");
-        }
-
-        public override void FormatSql(SqlTextWriter writer, Core.Formatting.FormatManager manager)
-        {
-            ToSql(writer);
         }
     }
 

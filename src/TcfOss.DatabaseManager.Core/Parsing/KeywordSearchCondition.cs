@@ -2,15 +2,15 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 
 namespace TcfOss.DatabaseManager.Core.Parsing;
 
-public abstract record KeywordSearchCondition()
+public closed record KeywordSearchCondition()
 {
-    public record RequiredKeyword(Keyword Keyword) : KeywordSearchCondition;
+    public sealed record RequiredKeyword(Keyword Keyword) : KeywordSearchCondition;
 
-    public record OneOfKeywords(params Keyword[] Keywords) : KeywordSearchCondition;
+    public sealed record OneOfKeywords(params Keyword[] Keywords) : KeywordSearchCondition;
 
-    public record OptionalKeywordSequence(params Keyword[] Keywords) : KeywordSearchCondition;
+    public sealed record OptionalKeywordSequence(params Keyword[] Keywords) : KeywordSearchCondition;
 
-    public record OptionalKeyword(Keyword Keyword) : KeywordSearchCondition;
+    public sealed record OptionalKeyword(Keyword Keyword) : KeywordSearchCondition;
 
     public static implicit operator KeywordSearchCondition(Keyword keyword)
     {

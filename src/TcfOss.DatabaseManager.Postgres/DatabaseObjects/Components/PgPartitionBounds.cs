@@ -4,11 +4,11 @@ using TcfOss.DatabaseManager.Core.Statements.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public abstract record PgPartitionBounds
+public closed record PgPartitionBounds
 {
     public abstract PgPartitionBound ToStatementBound();
 
-    public record DefaultPartition : PgPartitionBounds
+    public sealed record DefaultPartition : PgPartitionBounds
     {
         public override PgPartitionBound ToStatementBound()
         {
@@ -16,7 +16,7 @@ public abstract record PgPartitionBounds
         }
     }
 
-    public record List(SqlValueList<Expression> Values) : PgPartitionBounds
+    public sealed record List(SqlValueList<Expression> Values) : PgPartitionBounds
     {
         public override PgPartitionBound ToStatementBound()
         {
@@ -24,7 +24,7 @@ public abstract record PgPartitionBounds
         }
     }
 
-    public record Range(SqlValueList<RangeValue> From, SqlValueList<RangeValue> To) : PgPartitionBounds
+    public sealed record Range(SqlValueList<RangeValue> From, SqlValueList<RangeValue> To) : PgPartitionBounds
     {
         public override PgPartitionBound ToStatementBound()
         {
@@ -32,7 +32,7 @@ public abstract record PgPartitionBounds
         }
     }
 
-    public record Hash(int Modulus, int Remainder) : PgPartitionBounds
+    public sealed record Hash(int Modulus, int Remainder) : PgPartitionBounds
     {
         public override PgPartitionBound ToStatementBound()
         {
@@ -40,11 +40,11 @@ public abstract record PgPartitionBounds
         }
     }
 
-    public abstract record RangeValue
+    public closed record RangeValue
     {
         public abstract PgPartitionBound.RangeValue ToStatementValue();
 
-        public record MinValue : RangeValue
+        public sealed record MinValue : RangeValue
         {
             public override PgPartitionBound.RangeValue ToStatementValue()
             {
@@ -52,7 +52,7 @@ public abstract record PgPartitionBounds
             }
         }
 
-        public record MaxValue : RangeValue
+        public sealed record MaxValue : RangeValue
         {
             public override PgPartitionBound.RangeValue ToStatementValue()
             {
@@ -60,7 +60,7 @@ public abstract record PgPartitionBounds
             }
         }
 
-        public record ExpressionValue(Expression Expression) : RangeValue
+        public sealed record ExpressionValue(Expression Expression) : RangeValue
         {
             public override PgPartitionBound.RangeValue ToStatementValue()
             {

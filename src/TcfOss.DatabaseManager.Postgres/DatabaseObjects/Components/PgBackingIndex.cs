@@ -5,7 +5,7 @@ using TcfOss.DatabaseManager.Core.Statements.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public record PgBackingIndex(Identifier? Name = null)
+public sealed record PgBackingIndex(Identifier? Name = null)
 {
     public Identifier? Tablespace { get; init; }
     public uint? FillFactor { get; init; }

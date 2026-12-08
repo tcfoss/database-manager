@@ -12,8 +12,6 @@ namespace TcfOss.DatabaseManager.Core.Tests.ParserTests;
 
 public static class ParserStateTests
 {
-    private sealed record UnrecognizedKeywordSearchCondition : Ksc;
-
     private static Token[] TokenSet1 => [
         new Word("SELECT") { Location = new Lexing.Location() },
         new Word("a") { Location = new Lexing.Location() },
@@ -543,20 +541,6 @@ public static class ParserStateTests
             Assert.Empty(found);
         }
         Assert.Same(tokens[afterRequiredKeyword ? 1 : 0], state.Peek());
-    }
-
-    [Fact]
-    public static void ParseKeywordSequence_Unrecognized_Condition_Does_Not_Consume_Tokens()
-    {
-        Token[] tokens = TokenSet1;
-        var state = new ParserState(Grammar.All, tokens);
-
-        List<Keyword> found = state.ParseKeywordSequence(new UnrecognizedKeywordSearchCondition());
-
-        Assert.Empty(found);
-        Assert.Same(tokens[0], state.Peek());
-        Assert.Equal(Keyword.SELECT, Assert.Single(state.ParseKeywordSequence(Ksc.Required(Keyword.SELECT))));
-        Assert.Same(tokens[1], state.Peek());
     }
 
     [Fact]

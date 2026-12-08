@@ -254,12 +254,6 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_CreateIndexUnknownTable);
     }
 
-    public class CreateIndexUnexpectedType(string indexType, SourceRef? sourceRef = null)
-        : SqlSyntaxException(s_compositeFormat.Apply(indexType), sourceRef)
-    {
-        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_CreateIndexUnexpectedType);
-    }
-
     public class TriggerSupportsOnlyOneEvent(string dialect, string triggerName, int eventCount, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(dialect, triggerName, eventCount), sourceRef)
     {

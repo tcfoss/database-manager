@@ -5,7 +5,7 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record StatementFunctionReturn : IWriteSql
+public closed record StatementFunctionReturn : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
@@ -20,9 +20,9 @@ public abstract record StatementFunctionReturn : IWriteSql
         return new DataTypeReturn(dataType);
     }
 
-    public abstract record Element : StatementFunctionReturn;
+    public closed record Element : StatementFunctionReturn;
 
-    public record DataTypeReturn(DataTypeReference DataType) : Element
+    public sealed record DataTypeReturn(DataTypeReference DataType) : Element
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -35,7 +35,7 @@ public abstract record StatementFunctionReturn : IWriteSql
         }
     }
 
-    public record SetOf(Element ReturnType) : StatementFunctionReturn
+    public sealed record SetOf(Element ReturnType) : StatementFunctionReturn
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -49,7 +49,7 @@ public abstract record StatementFunctionReturn : IWriteSql
         }
     }
 
-    public record Table(SqlValueList<TableColumn> Columns) : StatementFunctionReturn
+    public sealed record Table(SqlValueList<TableColumn> Columns) : StatementFunctionReturn
     {
         public override void ToSql(SqlTextWriter writer)
         {

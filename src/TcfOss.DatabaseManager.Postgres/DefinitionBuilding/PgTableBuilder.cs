@@ -549,7 +549,6 @@ public class PgTableBuilder(
             {
                 StatementKeyPart.Column column => column.Direction != null,
                 StatementKeyPart.IndexExpression expression => expression.Direction != null,
-                _ => false
             }))
         {
             throw new SqlSyntaxException.IndexDirectionNotSupported(name.Name, method.ToSql(), Name.ToString(), sourceRef);
@@ -929,30 +928,38 @@ public class PgTableBuilder(
         SqlValueList<PgKeyPart> result = [];
         foreach (StatementKeyPart part in keyParts)
         {
-            if ((part.OperatorClass != null || part.NullsOrder != null))
+            if (part.OperatorClass != null || part.NullsOrder != null)
             {
                 throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "standalone index key options", sourceRef);
             }
-            switch (part)
+            result.Add(part switch
             {
-                case StatementKeyPart.Column { Length: null } column:
-                    result.Add(new PgKeyPart.Column(ComponentNormalizer.NormalizeSingleIdentifier(column.Name))
-                    {
-                        Direction = column.Direction == Direction.Descending ? Direction.Descending : null
-                    });
-                    break;
-                case StatementKeyPart.IndexExpression expression:
-                    result.Add(new PgKeyPart.IndexExpression(_helper.GetNormalizedExpression(expression.Expression))
-                    {
-                        NormalizedExpression = sqlNormalizer.NormalizeExpression(expression.Expression),
-                        Direction = expression.Direction == Direction.Descending ? Direction.Descending : null
-                    });
-                    break;
-                default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "index column prefix lengths", sourceRef);
-            }
+                StatementKeyPart.Column column => GetColumnKeyPart(column),
+                StatementKeyPart.IndexExpression expression => GetIndexExpressionKeyPart(expression)
+            });
         }
         return result;
+
+        PgKeyPart.Column GetColumnKeyPart(StatementKeyPart.Column column)
+        {
+            if (column.Length != null)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "index column prefix lengths", sourceRef);
+            }
+            return new PgKeyPart.Column(ComponentNormalizer.NormalizeSingleIdentifier(column.Name))
+            {
+                Direction = column.Direction == Direction.Descending ? Direction.Descending : null
+            };
+        }
+
+        PgKeyPart.IndexExpression GetIndexExpressionKeyPart(StatementKeyPart.IndexExpression expression)
+        {
+            return new PgKeyPart.IndexExpression(_helper.GetNormalizedExpression(expression.Expression))
+            {
+                NormalizedExpression = sqlNormalizer.NormalizeExpression(expression.Expression),
+                Direction = expression.Direction == Direction.Descending ? Direction.Descending : null
+            };
+        }
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter

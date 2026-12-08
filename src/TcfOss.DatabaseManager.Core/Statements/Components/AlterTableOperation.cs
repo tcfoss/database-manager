@@ -5,7 +5,7 @@ using TcfOss.DatabaseManager.Core.Statements.Attributes;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record AlterTableOperation() : IWriteSql
+public closed record AlterTableOperation() : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
 
@@ -15,7 +15,7 @@ public abstract record AlterTableOperation() : IWriteSql
         ToSql(writer);
     }
 
-    public record AddColumn(StatementColumn Column, bool PrintColumn) : AlterTableOperation
+    public sealed record AddColumn(StatementColumn Column, bool PrintColumn) : AlterTableOperation
     {
         public AlterTableColumnPosition? Position { get; init; }
         public bool IfNotExists { get; init; }
@@ -59,7 +59,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropColumn(Identifier Column) : AlterTableOperation
+    public sealed record DropColumn(Identifier Column) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
         public bool IfExists { get; init; }
@@ -95,7 +95,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record RenameColumn(Identifier OldName, Identifier NewName) : AlterTableOperation
+    public sealed record RenameColumn(Identifier OldName, Identifier NewName) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
 
@@ -115,7 +115,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record ChangeColumn(Identifier OldName, StatementColumn NewDefinition) : AlterTableOperation
+    public sealed record ChangeColumn(Identifier OldName, StatementColumn NewDefinition) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
         public AlterTableColumnPosition? Position { get; init; }
@@ -145,7 +145,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record ModifyColumn(StatementColumn NewDefinition) : AlterTableOperation
+    public sealed record ModifyColumn(StatementColumn NewDefinition) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
         public AlterTableColumnPosition? Position { get; init; }
@@ -173,7 +173,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgAttachPartition(ObjectName Partition, PgPartitionBound Bound) : AlterTableOperation
+    public sealed record PgAttachPartition(ObjectName Partition, PgPartitionBound Bound) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -189,7 +189,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgDetachPartition(ObjectName Partition, PgDetachPartitionMode? Mode = null) : AlterTableOperation
+    public sealed record PgDetachPartition(ObjectName Partition, PgDetachPartitionMode? Mode = null) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -211,7 +211,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgRelation(PgAlterRelationOperation Operation) : AlterTableOperation
+    public sealed record PgRelation(PgAlterRelationOperation Operation) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -225,7 +225,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgRowSecurity(PgRowSecurityMode Mode) : AlterTableOperation
+    public sealed record PgRowSecurity(PgRowSecurityMode Mode) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -233,7 +233,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgTriggerState(PgTriggerStateMode Mode, PgAlterTriggerTarget Target) : AlterTableOperation
+    public sealed record PgTriggerState(PgTriggerStateMode Mode, PgAlterTriggerTarget Target) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -248,7 +248,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgReplicaIdentity(PgReplicaIdentityMode Mode) : AlterTableOperation
+    public sealed record PgReplicaIdentity(PgReplicaIdentityMode Mode) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -256,7 +256,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgReplicaIdentityUsingIndex(Identifier Index) : AlterTableOperation
+    public sealed record PgReplicaIdentityUsingIndex(Identifier Index) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -271,7 +271,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgPersistence(bool Logged) : AlterTableOperation
+    public sealed record PgPersistence(bool Logged) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -279,7 +279,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgInherit(ObjectName Parent) : AlterTableOperation
+    public sealed record PgInherit(ObjectName Parent) : AlterTableOperation
     {
         public bool No { get; init; }
 
@@ -297,7 +297,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgOf(ObjectName Type) : AlterTableOperation
+    public sealed record PgOf(ObjectName Type) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -312,7 +312,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgNotOf : AlterTableOperation
+    public sealed record PgNotOf : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -320,7 +320,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgIdentity(Identifier Column, SqlValueList<PgAlterIdentityOperation> Operations) : AlterTableOperation
+    public sealed record PgIdentity(Identifier Column, SqlValueList<PgAlterIdentityOperation> Operations) : AlterTableOperation
     {
         public bool UseColumnKeyword { get; init; }
 
@@ -344,7 +344,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgColumn(Identifier Column, PgAlterColumnOperation Operation) : AlterTableOperation
+    public sealed record PgColumn(Identifier Column, PgAlterColumnOperation Operation) : AlterTableOperation
     {
         public bool PrintColumn { get; init; }
 
@@ -364,7 +364,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record SetDefault(Identifier Column, StatementColumnOption.Default NewDefault) : AlterTableOperation
+    public sealed record SetDefault(Identifier Column, StatementColumnOption.Default NewDefault) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
 
@@ -393,7 +393,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropDefault(Identifier Column) : AlterTableOperation
+    public sealed record DropDefault(Identifier Column) : AlterTableOperation
     {
         public bool PrintColumn { get; init; } = true;
 
@@ -412,7 +412,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record Rename(ObjectName NewName) : AlterTableOperation
+    public sealed record Rename(ObjectName NewName) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -427,7 +427,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record SetDefaultCharacterSet(string CharacterSet) : AlterTableOperation
+    public sealed record SetDefaultCharacterSet(string CharacterSet) : AlterTableOperation
     {
         public bool IncludeDefault { get; init; }
         public bool IncludeEquals { get; init; }
@@ -453,7 +453,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record SetDefaultCollation(string Collation) : AlterTableOperation
+    public sealed record SetDefaultCollation(string Collation) : AlterTableOperation
     {
         public bool IncludeDefault { get; init; }
         public bool IncludeEquals { get; init; }
@@ -479,7 +479,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddPrimaryKey(StatementTableConstraint.PrimaryKey PrimaryKey) : AlterTableOperation
+    public sealed record AddPrimaryKey(StatementTableConstraint.PrimaryKey PrimaryKey) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -494,7 +494,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropPrimaryKey(Identifier? Name = null) : AlterTableOperation
+    public sealed record DropPrimaryKey(Identifier? Name = null) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -517,7 +517,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddUniqueKey(StatementTableConstraint.UniqueConstraint UniqueKey) : AlterTableOperation
+    public sealed record AddUniqueKey(StatementTableConstraint.UniqueConstraint UniqueKey) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -532,7 +532,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropUniqueKey(Identifier Name) : AlterTableOperation
+    public sealed record DropUniqueKey(Identifier Name) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -547,7 +547,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddForeignKey(StatementTableConstraint.ForeignKey ForeignKey) : AlterTableOperation
+    public sealed record AddForeignKey(StatementTableConstraint.ForeignKey ForeignKey) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -562,7 +562,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropForeignKey(Identifier Name) : AlterTableOperation
+    public sealed record DropForeignKey(Identifier Name) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -577,7 +577,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddCheck(StatementTableConstraint.Check Check) : AlterTableOperation
+    public sealed record AddCheck(StatementTableConstraint.Check Check) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -592,7 +592,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropCheck(Identifier Name) : AlterTableOperation
+    public sealed record DropCheck(Identifier Name) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -607,7 +607,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropConstraint(Identifier Name) : AlterTableOperation
+    public sealed record DropConstraint(Identifier Name) : AlterTableOperation
     {
         public bool IfExists { get; init; }
         public PgDropBehavior? PgBehavior { get; init; }
@@ -633,7 +633,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record RenameConstraint(Identifier OldName, Identifier NewName) : AlterTableOperation
+    public sealed record RenameConstraint(Identifier OldName, Identifier NewName) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -650,7 +650,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgAlterConstraint(Identifier Name, SqlValueList<PgConstraintOption> Options) : AlterTableOperation
+    public sealed record PgAlterConstraint(Identifier Name, SqlValueList<PgConstraintOption> Options) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -666,7 +666,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgValidateConstraint(Identifier Name) : AlterTableOperation
+    public sealed record PgValidateConstraint(Identifier Name) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -681,7 +681,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record PgAddConstraint(StatementTableConstraint Constraint) : AlterTableOperation
+    public sealed record PgAddConstraint(StatementTableConstraint Constraint) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -707,7 +707,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddStandardKey(StatementTableConstraint.Standard Key) : AlterTableOperation
+    public sealed record AddStandardKey(StatementTableConstraint.Standard Key) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -722,7 +722,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddFullTextKey(StatementTableConstraint.FullText Key) : AlterTableOperation
+    public sealed record AddFullTextKey(StatementTableConstraint.FullText Key) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -737,7 +737,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AddSpatialKey(StatementTableConstraint.Spatial Key) : AlterTableOperation
+    public sealed record AddSpatialKey(StatementTableConstraint.Spatial Key) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -752,7 +752,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record DropKey(Identifier Name) : AlterTableOperation
+    public sealed record DropKey(Identifier Name) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -767,7 +767,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record AutoIncrement(ulong NewValue) : AlterTableOperation
+    public sealed record AutoIncrement(ulong NewValue) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -775,7 +775,7 @@ public abstract record AlterTableOperation() : IWriteSql
         }
     }
 
-    public record TableComment(string? NewComment) : AlterTableOperation
+    public sealed record TableComment(string? NewComment) : AlterTableOperation
     {
         public override void ToSql(SqlTextWriter writer)
         {

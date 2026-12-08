@@ -12,7 +12,7 @@ using CreateOrLabel = TcfOss.DatabaseManager.Core.Statements.LabelAttributes.Cre
 
 namespace TcfOss.DatabaseManager.Core.Statements;
 
-public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementKeyPart> Columns, Identifier? Name) : Statement
+public closed record CreateIndex(ObjectName TableName, SqlValueList<StatementKeyPart> Columns, Identifier? Name) : Statement
 {
     public bool IfNotExists { get; init; }
     public CreateOrLabel? CreateOrLabel { get; init; }
@@ -65,7 +65,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
             {
                 Standard standard => standard.Filter,
                 Unique unique => unique.Filter,
-                _ => null
+                FullText or Spatial => null
             };
             if (filter != null)
             {
@@ -95,7 +95,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
 
         Meta.FormatPreNonSql(writer, manager);
         writer.Write(manager.Indent);
-        WritePrefix(writer, this switch { Unique => "UNIQUE", FullText => "FULLTEXT", Spatial => "SPATIAL", _ => null }, organization);
+        WritePrefix(writer, this switch { Unique => "UNIQUE", FullText => "FULLTEXT", Spatial => "SPATIAL", Standard => null }, organization);
         if (Name != null)
         {
             writer.Write(" ");
@@ -154,7 +154,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
         Meta.FormatPostNonSql(writer, manager);
     }
 
-    public record Standard(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
+    public sealed record Standard(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
     {
         public IndexMethod? IndexMethod { get; init; }
         public IndexOrganization? IndexOrganization { get; init; }
@@ -231,7 +231,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
         }
     }
 
-    public record Unique(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
+    public sealed record Unique(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
     {
         public IndexMethod? IndexMethod { get; init; }
         public IndexOrganization? IndexOrganization { get; init; }
@@ -341,7 +341,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
         }
     }
 
-    public record FullText(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
+    public sealed record FullText(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
     {
         public Comment? Comment { get; init; }
 
@@ -365,7 +365,7 @@ public abstract record CreateIndex(ObjectName TableName, SqlValueList<StatementK
         }
     }
 
-    public record Spatial(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
+    public sealed record Spatial(SqlValueList<StatementKeyPart> Columns, Identifier? Name, ObjectName TableName) : CreateIndex(TableName, Columns, Name)
     {
         public Comment? Comment { get; init; }
 

@@ -6,13 +6,13 @@ using FunctionArgumentOperator = TcfOss.DatabaseManager.Core.Expressions.Attribu
 
 namespace TcfOss.DatabaseManager.Core.Expressions.Components;
 
-public abstract record FunctionArgument() : IWriteSql
+public closed record FunctionArgument() : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
     public abstract IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context);
 
-    public record Named(Identifier Name, FunctionArgumentExpression Argument, FunctionArgumentOperator Operator) : FunctionArgument
+    public sealed record Named(Identifier Name, FunctionArgumentExpression Argument, FunctionArgumentOperator Operator) : FunctionArgument
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -35,7 +35,7 @@ public abstract record FunctionArgument() : IWriteSql
         }
     }
 
-    public record Variadic(FunctionArgument Argument) : FunctionArgument
+    public sealed record Variadic(FunctionArgument Argument) : FunctionArgument
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -54,7 +54,7 @@ public abstract record FunctionArgument() : IWriteSql
         }
     }
 
-    public record Unnamed(FunctionArgumentExpression Argument) : FunctionArgument
+    public sealed record Unnamed(FunctionArgumentExpression Argument) : FunctionArgument
     {
         public override void ToSql(SqlTextWriter writer)
         {

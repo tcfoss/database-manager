@@ -315,30 +315,30 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private FunctionReturn ResolveFunctionReturnShape(StatementFunctionReturn returnType, ObjectIdentifier routine,
         SourceRef sourceRef, PgRoutineTypeResolver manager)
     {
-        switch (returnType)
+        return returnType switch
         {
-            case StatementFunctionReturn.DataTypeReturn scalar:
-                return ToFunctionReturnElement(manager.Resolve(scalar.DataType, routine.Schema, sourceRef));
-            case StatementFunctionReturn.SetOf set:
-                return new FunctionReturn.SetOf((FunctionReturn.Element)ResolveFunctionReturnShape(set.ReturnType, routine, sourceRef, manager));
-            case StatementFunctionReturn.Table table:
-                var names = new HashSet<Handle>();
-                var columns = new SqlValueList<FunctionReturn.TableColumn>();
-                foreach (StatementFunctionReturn.TableColumn column in table.Columns)
+            StatementFunctionReturn.DataTypeReturn scalar => ToFunctionReturnElement(manager.Resolve(scalar.DataType, routine.Schema, sourceRef)),
+            StatementFunctionReturn.SetOf set => new FunctionReturn.SetOf((FunctionReturn.Element)ResolveFunctionReturnShape(set.ReturnType, routine, sourceRef, manager)),
+            StatementFunctionReturn.Table table => ResolveTableReturn(table)
+        };
+
+        FunctionReturn.Table ResolveTableReturn(StatementFunctionReturn.Table table)
+        {
+            var names = new HashSet<Handle>();
+            var columns = new SqlValueList<FunctionReturn.TableColumn>();
+            foreach (StatementFunctionReturn.TableColumn column in table.Columns)
+            {
+                if (!names.Add(Handle.Create(column.Name, Config.NameHandling)))
                 {
-                    if (!names.Add(Handle.Create(column.Name, Config.NameHandling)))
-                    {
-                        SourceRef location = column.Name.Source is { } columnSource
-                            ? columnSource with { SourceId = sourceRef.SourceId }
-                            : sourceRef;
-                        throw new SqlSyntaxException.SpecifiedMoreThanOnce("return column " + column.Name.Name, "function", routine, location);
-                    }
-                    columns.Add(new FunctionReturn.TableColumn(ComponentNormalizer.NormalizeSingleIdentifier(column.Name),
-                        manager.Resolve(column.DataType, routine.Schema, sourceRef)));
+                    SourceRef location = column.Name.Source is { } columnSource
+                        ? columnSource with { SourceId = sourceRef.SourceId }
+                        : sourceRef;
+                    throw new SqlSyntaxException.SpecifiedMoreThanOnce("return column " + column.Name.Name, "function", routine, location);
                 }
-                return new FunctionReturn.Table(columns);
-            default:
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"function return shape {returnType.GetType().Name}", sourceRef);
+                columns.Add(new FunctionReturn.TableColumn(ComponentNormalizer.NormalizeSingleIdentifier(column.Name),
+                    manager.Resolve(column.DataType, routine.Schema, sourceRef)));
+            }
+            return new FunctionReturn.Table(columns);
         }
     }
 
