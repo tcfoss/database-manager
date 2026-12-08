@@ -40,11 +40,11 @@ public class PgTableBuilder(
     private Identifier? _accessMethod;
     private Identifier? _tablespace;
     private PgPrimaryKey? _primaryKey;
-    private readonly DatabaseComponentDict<PgTableConstraint.Unique> _uniqueConstraints = new(nameHandling);
-    private readonly DatabaseComponentDict<PreForeignKey> _foreignKeys = new(nameHandling);
-    private readonly DatabaseComponentDict<PgTableConstraint.Check> _checks = new(nameHandling);
-    private readonly DatabaseComponentDict<ExclusionDeclaration> _exclusions = new(nameHandling);
-    private readonly DatabaseComponentDict<IndexDeclaration> _indexes = new(nameHandling);
+    private readonly DatabaseComponentDict<PgTableConstraint.Unique> _uniqueConstraints = [with(nameHandling)];
+    private readonly DatabaseComponentDict<PreForeignKey> _foreignKeys = [with(nameHandling)];
+    private readonly DatabaseComponentDict<PgTableConstraint.Check> _checks = [with(nameHandling)];
+    private readonly DatabaseComponentDict<ExclusionDeclaration> _exclusions = [with(nameHandling)];
+    private readonly DatabaseComponentDict<IndexDeclaration> _indexes = [with(nameHandling)];
     private readonly HashSet<string> _constraintNames = [];
 
     public IReadOnlyList<PreColumn> Columns => _columns;
@@ -792,9 +792,9 @@ public class PgTableBuilder(
             Tablespace = _tablespace,
             PartitionBy = PartitionBy,
             PrimaryKey = _primaryKey,
-            Checks = new DatabaseComponentDict<PgTableConstraint.Check>(_checks),
+            Checks = [with(_checks)],
             ForeignKeys = foreignKeys,
-            UniqueConstraints = new DatabaseComponentDict<PgTableConstraint.Unique>(_uniqueConstraints),
+            UniqueConstraints = [with(_uniqueConstraints)],
             Exclusions = exclusions,
             Indexes = indexes
         };

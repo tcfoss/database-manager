@@ -30,7 +30,7 @@ public class PgPartitionResolver(
     private readonly ComponentNormalizer _componentNormalizer = componentNormalizer;
     private readonly SourceManager _sources = sources;
 
-    private readonly DatabaseObjectDict<PgTable> _tables = new(config.NameHandling);
+    private readonly DatabaseObjectDict<PgTable> _tables = [with(config.NameHandling)];
     private readonly List<ObjectHandle> _resolving = [];
     private readonly HashSet<ObjectHandle> _defaultParents = [];
 

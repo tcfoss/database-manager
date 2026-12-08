@@ -353,12 +353,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
 
     private static SqlValueList<Identifier> NormalizeIdentifierQuotations(SqlValueList<Identifier> identifiers, QuoteStyle quoteStyle)
     {
-        SqlValueList<Identifier> normalized = new(identifiers.Count);
-        foreach (Identifier id in identifiers)
-        {
-            normalized.Add(id.ToSimpleIdentifier(quoteStyle));
-        }
-        return normalized;
+        return identifiers.Map(id => id.ToSimpleIdentifier(quoteStyle));
     }
 
     private Direction? GetIndexDirection(Direction? direction, string indexMethod, string? keyName)

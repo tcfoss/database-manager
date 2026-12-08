@@ -1046,7 +1046,7 @@ public class ExpressionParser
 
         if (state.PeekNth(offset) is Asterisk)
         {
-            SqlValueList<Identifier> idParts = new(offset / 2);
+            SqlValueList<Identifier> idParts = [with(offset / 2)];
             for (int i = 0; i < offset / 2; i++)
             {
                 idParts.Add(((Word)state.Next()).ToIdentifier(state.SourceId));

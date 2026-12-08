@@ -483,7 +483,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             PgTrigger trigger = triggerResolver.Resolve(pending.Statement, pending.Schema, pending.Source);
             if (!triggers.TryGetValue(trigger.OnTable, out DatabaseComponentDict<PgTrigger>? tableTriggers))
             {
-                tableTriggers = new DatabaseComponentDict<PgTrigger>(Config.NameHandling);
+                tableTriggers = [with(Config.NameHandling)];
                 triggers.Add(trigger.OnTable, tableTriggers);
             }
             Handle triggerName = Handle.Create(trigger.Name, Config.NameHandling);

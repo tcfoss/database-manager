@@ -20,7 +20,7 @@ public class DatabaseComponentDict<TVal>
 
     public DatabaseComponentDict(DatabaseComponentDict<TVal> previous) : this(previous._nameHandling)
     {
-        _dict = new ValueDict<Handle, TVal>(previous._dict);
+        _dict = [with(previous._dict)];
     }
 
     public DatabaseComponentDict(ValueDict<Handle, TVal> source, NameHandling nameHandling = NameHandling.None)
@@ -32,7 +32,7 @@ public class DatabaseComponentDict<TVal>
     public DatabaseComponentDict(IEnumerable<KeyValuePair<Handle, TVal>> source, NameHandling nameHandling = NameHandling.None)
     {
         _nameHandling = nameHandling;
-        _dict = new ValueDict<Handle, TVal>(source);
+        _dict = [with(source)];
     }
 
     public TVal this[Handle key]

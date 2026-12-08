@@ -46,10 +46,10 @@ public partial class MyDefinitionBuilder
         _expressionNormalizer = new MyNormalizer(config, ComponentNormalizer);
         _validationHelper = new ValidationHelper(logger);
 
-        _procedures = new DatabaseObjectDict<MyStoredProcedure>(config.NameHandling);
-        _functions = new DatabaseObjectDict<MyStoredFunction>(config.NameHandling);
-        _preViews = new DatabaseObjectDict<MyPreView>(config.NameHandling);
-        _events = new DatabaseObjectDict<MyEvent>(config.NameHandling);
+        _procedures = [with(config.NameHandling)];
+        _functions = [with(config.NameHandling)];
+        _preViews = [with(config.NameHandling)];
+        _events = [with(config.NameHandling)];
 
         foreach (MySchemaMapping schemaMapping in config.Schemas.Values)
         {

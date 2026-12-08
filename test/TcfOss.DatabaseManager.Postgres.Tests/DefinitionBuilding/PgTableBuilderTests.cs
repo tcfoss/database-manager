@@ -1258,7 +1258,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     private static PgTypeDefaultsResolver CreateTypeDefaultsResolver(PgTypeResolutionManager manager, ComponentNormalizer normalizer)
     {
         var config = PgTestConfig.GetTestConfig();
-        return new PgTypeDefaultsResolver(config, manager, new DatabaseObjectDict<PgCustomType>(config.NameHandling),
+        return new PgTypeDefaultsResolver(config, manager, [with(config.NameHandling)],
             normalizer, new SourceManager());
     }
 
