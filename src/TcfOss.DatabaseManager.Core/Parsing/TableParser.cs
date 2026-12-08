@@ -1261,14 +1261,7 @@ public class TableParser
         {
             return null;
         }
-        Token token = state.Peek();
-        string value = ValueParser.ParseLiteralStringOptionalQuotes(state);
-        return value.ToUpperInvariant() switch
-        {
-            "ON" or "TRUE" or "YES" or "1" => true,
-            "OFF" or "FALSE" or "NO" or "0" => false,
-            _ => throw ParserState.ExpectedException("boolean", token)
-        };
+        return ValueParser.ParseLiteralBooleanExtended(state, out _);
     }
 
     private static bool ParseIsOn(ParserState state)

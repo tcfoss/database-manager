@@ -122,10 +122,7 @@ public record AlterTable(ObjectName Table, SqlValueList<AlterTableOperation> Ope
                 AlterTableOperation.PgColumn { Operation: PgAlterColumnOperation.ChangeType change } => change.DataType,
                 _ => null
             };
-            while (dataType is DataTypeReference.Array array)
-            {
-                dataType = array.ElementType;
-            }
+            dataType = dataType?.GetBaseDataType();
             IEnumerable<ObjectName> collations = operation switch
             {
                 AlterTableOperation.PgColumn { Operation: PgAlterColumnOperation.ChangeType { Collation: { } collation } } => [collation],

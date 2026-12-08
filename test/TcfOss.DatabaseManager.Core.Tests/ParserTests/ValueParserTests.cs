@@ -31,6 +31,10 @@ public class ValueParserTests : ParserTestsBase<GenericLexer, Parser>
     [InlineData("$$a dollar quoted string$$", "a dollar quoted string")]
     [InlineData("$tag$a tagged dollar quoted string$tag$", "a tagged dollar quoted string")]
     [InlineData("'a quoted string'", "a quoted string")]
+    [InlineData("'it''s'", "it''s")]
+    [InlineData("E'it\\x27s'", "it''s")]
+    [InlineData("U&'it\\0027s'", "it''s")]
+    [InlineData("$$it's$$", "it''s")]
     public static void ParseLiteralString_Match(string sql, string expected)
     {
         var state = GetState(sql);
@@ -62,6 +66,10 @@ public class ValueParserTests : ParserTestsBase<GenericLexer, Parser>
     [InlineData("'a quoted string'", "a quoted string")]
     [InlineData("rawstring", "rawstring")]
     [InlineData("SELECT", "SELECT")]
+    [InlineData("'a''''b'", "a''''b")]
+    [InlineData("E'a\\x27\\x27b'", "a''''b")]
+    [InlineData("U&'a\\0027\\0027b'", "a''''b")]
+    [InlineData("$$a''b$$", "a''''b")]
     public static void ParseLiteralStringOptionalQuotes_Match(string sql, string expected)
     {
         var state = GetState(sql);
@@ -376,6 +384,240 @@ public class ValueParserTests : ParserTestsBase<GenericLexer, Parser>
         Assert.Equal(text, number.DecimalText);
         Assert.Null(number.AsInt());
         Assert.Equal(text, number.ToSql());
+    }
+
+    [Theory]
+    [InlineData("1", 1, 10, 1)]
+    [InlineData("10", 1, 10, 10)]
+    [InlineData("-10", -10, 10, -10)]
+    [InlineData("+10", -10, 10, 10)]
+    [InlineData("0", 0, uint.MaxValue, 0)]
+    [InlineData("4294967295", 0, uint.MaxValue, uint.MaxValue)]
+    [InlineData("-9223372036854775808", long.MinValue, long.MaxValue, long.MinValue)]
+    [InlineData("9223372036854775807", long.MinValue, long.MaxValue, long.MaxValue)]
+    public void BoundedModifiers_AcceptInclusiveBounds(string sql, long minimum, long maximum, long expected)
+    {
+        Assert.Equal(expected, ValueParser.ParseBoundedLong(GetState(sql), minimum, maximum));
+    }
+
+    [Theory]
+    [InlineData("0", 1, 10)]
+    [InlineData("11", 1, 10)]
+    [InlineData("-11", -10, 10)]
+    [InlineData("4294967296", 0, uint.MaxValue)]
+    [InlineData("999999999999999999999999", 0, uint.MaxValue)]
+    public void BoundedModifiers_RejectOutOfRangeValues(string sql, long minimum, long maximum)
+    {
+        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ValueParser.ParseBoundedLong(GetState(sql), minimum, maximum, "length"));
+
+        Assert.Equal(sql, exception.Value);
+        Assert.Equal("length", exception.Label);
+        Assert.Equal(minimum, exception.Minimum);
+        Assert.Equal(maximum, exception.Maximum);
+        Assert.Contains("^", new ParseException.WithText(exception, null, sql).Message);
+    }
+
+    [Theory]
+    [InlineData("1.5")]
+    [InlineData("MAX")]
+    [InlineData("-")]
+    public void BoundedModifiers_RejectInvalidSyntax(string sql)
+    {
+        Assert.Throws<ParseException.ExpectedButFound>(() => ValueParser.ParseBoundedLong(GetState(sql), 0, 10));
+    }
+
+    [Fact]
+    public void TypedBoundedModifiers_ReturnRequestedTypes()
+    {
+        int signed = ValueParser.ParseBoundedInt(GetState("-2147483648"), int.MinValue, int.MaxValue);
+        uint unsigned = ValueParser.ParseBoundedUInt(GetState("4294967295"), uint.MinValue, uint.MaxValue);
+
+        Assert.Equal(int.MinValue, signed);
+        Assert.Equal(uint.MaxValue, unsigned);
+    }
+
+    [Theory]
+    [InlineData("2147483648")]
+    [InlineData("-2147483649")]
+    public void BoundedInt_OverflowPreservesModifierContext(string sql)
+    {
+        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ValueParser.ParseBoundedInt(GetState(sql), -1000, 1000, "scale"));
+
+        Assert.Equal("scale", exception.Label);
+        Assert.Equal(sql, exception.Value);
+        Assert.Equal(-1000, exception.Minimum);
+        Assert.Equal(1000, exception.Maximum);
+    }
+
+    [Theory]
+    [InlineData("4294967296")]
+    public void BoundedUInt_OverflowPreservesModifierContext(string sql)
+    {
+        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ValueParser.ParseBoundedUInt(GetState(sql), 1, 1000, false, "length"));
+
+        Assert.Equal("length", exception.Label);
+        Assert.Equal(sql, exception.Value);
+        Assert.Equal(1, exception.Minimum);
+        Assert.Equal(1000, exception.Maximum);
+    }
+
+    [Theory]
+    [InlineData("TRUE", true)]
+    [InlineData("yes", true)]
+    [InlineData("ON", true)]
+    [InlineData("1", true)]
+    [InlineData("'true'", true)]
+    [InlineData("'1'", true)]
+    [InlineData("E'Y\\x45S'", true)]
+    [InlineData("FALSE", false)]
+    [InlineData("no", false)]
+    [InlineData("OFF", false)]
+    [InlineData("0", false)]
+    [InlineData("'false'", false)]
+    [InlineData("'0'", false)]
+    public void ParseLiteralBooleanExtended_Match(string sql, bool expected)
+    {
+        var state = GetState(sql);
+
+        bool value = ValueParser.ParseLiteralBooleanExtended(state, out Token textToken);
+
+        Assert.Equal(expected, value);
+        Assert.Equal(sql, textToken.ToString());
+        Assert.IsType<Eof>(state.Peek());
+    }
+
+    [Theory]
+    [InlineData("2")]
+    [InlineData("1.0")]
+    [InlineData("perhaps")]
+    [InlineData("NULL")]
+    [InlineData("''")]
+    [InlineData("")]
+    public void ParseLiteralBooleanExtended_RejectsInvalidValues(string sql)
+    {
+        Assert.ThrowsAny<ParseException>(() => ValueParser.ParseLiteralBooleanExtended(GetState(sql), out _));
+    }
+
+    [Theory]
+    [InlineData("++1")]
+    [InlineData("+-1")]
+    [InlineData("-+1")]
+    [InlineData("--1")]
+    public void BoundedIntegers_RejectMultipleSigns(string sql)
+    {
+        Assert.ThrowsAny<ParseException>(() => ValueParser.ParseBoundedInt(GetState(sql), -10, 10));
+        Assert.ThrowsAny<ParseException>(() => ValueParser.ParseBoundedLong(GetState(sql), -10, 10));
+        Assert.ThrowsAny<ParseException>(() => ValueParser.ParseBoundedUInt(GetState(sql), 0, 10, true));
+    }
+
+    [Fact]
+    public void BoundedUInt_UnaryPlusIsOptionalAndRetainsOverflowLocation()
+    {
+        Assert.Equal(10u, ValueParser.ParseBoundedUInt(GetState("+10"), 1, 10, true));
+        Assert.Throws<ParseException.ExpectedButFound>(() => ValueParser.ParseBoundedUInt(GetState("+10"), 1, 10));
+        const string sql = "+4294967296";
+        var error = Assert.Throws<ParseException.ValueOutOfRange>(() =>
+            ValueParser.ParseBoundedUInt(GetState(sql), 1, 10, true, "length"));
+        Assert.Equal("length", error.Label);
+        Assert.Contains("\n^", new ParseException.WithText(error, null, sql).Message);
+    }
+
+    [Theory]
+    [InlineData("+8", "8")]
+    [InlineData("-16", "-16")]
+    [InlineData("-3.50", "-3.50")]
+    public void ParseValue_AcceptsSignedNumbers(string sql, string expected)
+    {
+        var state = GetState(sql);
+
+        var value = Assert.IsType<Value.Number>(ValueParser.ParseValue(state));
+
+        Assert.Equal(expected, value.GetDecodedText());
+        Assert.IsType<Eof>(state.Peek());
+    }
+
+    [Theory]
+    [InlineData("+TRUE")]
+    [InlineData("-'text'")]
+    [InlineData("++1")]
+    [InlineData("+-1")]
+    public void ParseValue_RejectsSignedNonNumbersAndMultipleSigns(string sql)
+    {
+        Assert.ThrowsAny<ParseException>(() => ValueParser.ParseValue(GetState(sql)));
+    }
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData("'it''s'", "it's")]
+    [InlineData("E'\\x55'", "U")]
+    [InlineData("U&'\\0055'", "U")]
+    [InlineData("$$it's$$", "it's")]
+    public void ParseStringValueOptionalQuotes_RetainsLiteralAndDecodesText(string sql, string expected)
+    {
+        var state = GetState(sql);
+
+        Value.StringBasedValue value = ValueParser.ParseStringValueOptionalQuotes(state);
+
+        Assert.Equal(expected, value.GetDecodedText());
+        Assert.IsType<Eof>(state.Peek());
+        if (sql.StartsWith("E'", StringComparison.Ordinal))
+        {
+            Assert.IsType<Value.EscapeString>(value);
+        }
+        if (sql.StartsWith("U&'", StringComparison.Ordinal))
+        {
+            Assert.IsType<Value.UnicodeString>(value);
+        }
+    }
+
+    [Theory]
+    [InlineData("'it''s'", "it's")]
+    [InlineData("N'it''s'", "it's")]
+    [InlineData("'a''''b'", "a''b")]
+    [InlineData("N'a''''b'", "a''b")]
+    [InlineData("12", "12")]
+    [InlineData("E'\\x55'", "U")]
+    [InlineData("U&'\\0055'", "U")]
+    [InlineData("$$a''b$$", "a''b")]
+    public void ParsedStringBasedValues_DecodeThroughBaseContract(string sql, string expected)
+    {
+        var value = Assert.IsType<Value.StringBasedValue>(ValueParser.ParseValue(GetState(sql)), exactMatch: false);
+
+        Assert.Equal(expected, value.GetDecodedText());
+    }
+
+    [Theory]
+    [InlineData("'it''s'", "it''s")]
+    [InlineData("N'a''''b'", "a''''b")]
+    [InlineData(@"'a\\b'", @"a\\b")]
+    [InlineData(@"N'a\\b'", @"a\\b")]
+    [InlineData(@"'it\'s'", @"it\'s")]
+    public void ParseValue_RetainsEncodedContentsAndEmitsThemVerbatim(string sql, string encoded)
+    {
+        var value = Assert.IsType<Value.StringBasedValue>(ValueParser.ParseValue(GetState(sql)), exactMatch: false);
+
+        Assert.Equal(encoded, value.Value);
+        Assert.Equal(sql, value.ToSql());
+        Assert.Equal($"'{encoded}'", new Value.SingleQuotedString(encoded).ToSql());
+        Assert.Equal($"N'{encoded}'", new Value.NationalStringLiteral(encoded).ToSql());
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("it's", "it''s")]
+    [InlineData("a''b", "a''''b")]
+    [InlineData(@"a\'b", @"a\''b")]
+    public void StringFactories_EncodeDecodedTextExplicitly(string decoded, string encoded)
+    {
+        Value.SingleQuotedString ordinary = Value.SingleQuotedString.FromDecoded(decoded);
+        Value.NationalStringLiteral national = Value.NationalStringLiteral.FromDecoded(decoded);
+
+        Assert.Equal(encoded, ordinary.Value);
+        Assert.Equal(encoded, national.Value);
+        Assert.Equal($"'{encoded}'", ordinary.ToSql());
+        Assert.Equal($"N'{encoded}'", national.ToSql());
+        Assert.Equal(decoded, ordinary.GetDecodedText());
+        Assert.Equal(decoded, national.GetDecodedText());
     }
 
     private record DerivedNumber(string Value, bool IsLong) : Value.Number(Value, IsLong);

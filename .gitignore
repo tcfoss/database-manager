@@ -32,3 +32,4 @@ traces/
 unreachable-coverage-filter.*.log
 
 planning/
+local-refs/

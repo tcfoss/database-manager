@@ -11,12 +11,13 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
         s_logUsingFallbackDatabaseDefaults(logger);
         return new PgServerDefaults
         {
+            Float8PassByValue = true,
             TableAccessMethod = new Identifier("heap"),
             CatalogTablespace = new Identifier("pg_default"),
             Tablespace = null
         };
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (heap table access method, pg_default catalog tablespace, no default_tablespace override). These may not match the actual server defaults.")]
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (64-bit values passed by value, heap table access method, pg_default catalog tablespace, no default_tablespace override). These may not match the actual server defaults.")]
     private static partial void s_logUsingFallbackDatabaseDefaults(ILogger logger);
 }

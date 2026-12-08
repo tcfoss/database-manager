@@ -127,8 +127,8 @@ public partial class MyDiffer
             IEnumerable<SqlValueList<Expression>> valueSets = refactors.Select(refactor =>
                 new SqlValueList<Expression>(
                     [
-                        new LiteralValue(new Value.SingleQuotedString(refactor)),
-                        new LiteralValue(new Value.SingleQuotedString(StoredMetadataConstants.Refactor)),
+                        new LiteralValue(StringLiteralEncodingHelpers.FromDecoded(refactor)),
+                        new LiteralValue(StringLiteralEncodingHelpers.FromDecoded(StoredMetadataConstants.Refactor)),
                     ]
                 )
             );
@@ -182,8 +182,8 @@ public partial class MyDiffer
                 IEnumerable<SqlValueList<Expression>> valueSets = deployScripts.Select(ds =>
                     new SqlValueList<Expression>(
                         [
-                            new LiteralValue(new Value.SingleQuotedString(ds.UniqueId!)),
-                            new LiteralValue(new Value.SingleQuotedString(StoredMetadataConstants.DeployScript)),
+                            new LiteralValue(StringLiteralEncodingHelpers.FromDecoded(ds.UniqueId!)),
+                            new LiteralValue(StringLiteralEncodingHelpers.FromDecoded(StoredMetadataConstants.DeployScript)),
                         ]
                     )
                 );

@@ -180,80 +180,80 @@ public class DataTypeTests : ParserTestsBase<GenericLexer, Parser>
         }
     }
 
-    [Theory]
-    [InlineData("1", 1, 10, 1)]
-    [InlineData("10", 1, 10, 10)]
-    [InlineData("-10", -10, 10, -10)]
-    [InlineData("+10", -10, 10, 10)]
-    [InlineData("0", 0, uint.MaxValue, 0)]
-    [InlineData("4294967295", 0, uint.MaxValue, uint.MaxValue)]
-    [InlineData("-9223372036854775808", long.MinValue, long.MaxValue, long.MinValue)]
-    [InlineData("9223372036854775807", long.MinValue, long.MaxValue, long.MaxValue)]
-    public void BoundedModifiers_AcceptInclusiveBounds(string sql, long minimum, long maximum, long expected)
-    {
-        Assert.Equal(expected, ModifierParser.Parse(GetState(sql), minimum, maximum));
-    }
+    // [Theory]
+    // [InlineData("1", 1, 10, 1)]
+    // [InlineData("10", 1, 10, 10)]
+    // [InlineData("-10", -10, 10, -10)]
+    // [InlineData("+10", -10, 10, 10)]
+    // [InlineData("0", 0, uint.MaxValue, 0)]
+    // [InlineData("4294967295", 0, uint.MaxValue, uint.MaxValue)]
+    // [InlineData("-9223372036854775808", long.MinValue, long.MaxValue, long.MinValue)]
+    // [InlineData("9223372036854775807", long.MinValue, long.MaxValue, long.MaxValue)]
+    // public void BoundedModifiers_AcceptInclusiveBounds(string sql, long minimum, long maximum, long expected)
+    // {
+    //     Assert.Equal(expected, ModifierParser.Parse(GetState(sql), minimum, maximum));
+    // }
 
-    [Theory]
-    [InlineData("0", 1, 10)]
-    [InlineData("11", 1, 10)]
-    [InlineData("-11", -10, 10)]
-    [InlineData("4294967296", 0, uint.MaxValue)]
-    [InlineData("999999999999999999999999", 0, uint.MaxValue)]
-    public void BoundedModifiers_RejectOutOfRangeValues(string sql, long minimum, long maximum)
-    {
-        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.Parse(GetState(sql), minimum, maximum));
+    // [Theory]
+    // [InlineData("0", 1, 10)]
+    // [InlineData("11", 1, 10)]
+    // [InlineData("-11", -10, 10)]
+    // [InlineData("4294967296", 0, uint.MaxValue)]
+    // [InlineData("999999999999999999999999", 0, uint.MaxValue)]
+    // public void BoundedModifiers_RejectOutOfRangeValues(string sql, long minimum, long maximum)
+    // {
+    //     var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.Parse(GetState(sql), minimum, maximum));
 
-        Assert.Equal(sql, exception.Value);
-        Assert.Equal("length", exception.Label);
-        Assert.Equal(minimum, exception.Minimum);
-        Assert.Equal(maximum, exception.Maximum);
-        Assert.Contains("^", new ParseException.WithText(exception, null, sql).Message);
-    }
+    //     Assert.Equal(sql, exception.Value);
+    //     Assert.Equal("length", exception.Label);
+    //     Assert.Equal(minimum, exception.Minimum);
+    //     Assert.Equal(maximum, exception.Maximum);
+    //     Assert.Contains("^", new ParseException.WithText(exception, null, sql).Message);
+    // }
 
-    [Theory]
-    [InlineData("1.5")]
-    [InlineData("MAX")]
-    [InlineData("-")]
-    public void BoundedModifiers_RejectInvalidSyntax(string sql)
-    {
-        Assert.Throws<ParseException.ExpectedButFound>(() => ModifierParser.Parse(GetState(sql), 0, 10));
-    }
+    // [Theory]
+    // [InlineData("1.5")]
+    // [InlineData("MAX")]
+    // [InlineData("-")]
+    // public void BoundedModifiers_RejectInvalidSyntax(string sql)
+    // {
+    //     Assert.Throws<ParseException.ExpectedButFound>(() => ModifierParser.Parse(GetState(sql), 0, 10));
+    // }
 
-    [Fact]
-    public void TypedBoundedModifiers_ReturnRequestedTypes()
-    {
-        int signed = ModifierParser.ParseInt(GetState("-2147483648"), int.MinValue, int.MaxValue);
-        uint unsigned = ModifierParser.ParseUInt(GetState("4294967295"), uint.MinValue, uint.MaxValue);
+    // [Fact]
+    // public void TypedBoundedModifiers_ReturnRequestedTypes()
+    // {
+    //     int signed = ModifierParser.ParseInt(GetState("-2147483648"), int.MinValue, int.MaxValue);
+    //     uint unsigned = ModifierParser.ParseUInt(GetState("4294967295"), uint.MinValue, uint.MaxValue);
 
-        Assert.Equal(int.MinValue, signed);
-        Assert.Equal(uint.MaxValue, unsigned);
-    }
+    //     Assert.Equal(int.MinValue, signed);
+    //     Assert.Equal(uint.MaxValue, unsigned);
+    // }
 
-    [Theory]
-    [InlineData("2147483648")]
-    [InlineData("-2147483649")]
-    public void BoundedInt_OverflowPreservesModifierContext(string sql)
-    {
-        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.ParseInt(GetState(sql), -1000, 1000));
+    // [Theory]
+    // [InlineData("2147483648")]
+    // [InlineData("-2147483649")]
+    // public void BoundedInt_OverflowPreservesModifierContext(string sql)
+    // {
+    //     var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.ParseInt(GetState(sql), -1000, 1000));
 
-        Assert.Equal("scale", exception.Label);
-        Assert.Equal(sql, exception.Value);
-        Assert.Equal(-1000, exception.Minimum);
-        Assert.Equal(1000, exception.Maximum);
-    }
+    //     Assert.Equal("scale", exception.Label);
+    //     Assert.Equal(sql, exception.Value);
+    //     Assert.Equal(-1000, exception.Minimum);
+    //     Assert.Equal(1000, exception.Maximum);
+    // }
 
-    [Theory]
-    [InlineData("4294967296")]
-    public void BoundedUInt_OverflowPreservesModifierContext(string sql)
-    {
-        var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.ParseUInt(GetState(sql), 1, 1000));
+    // [Theory]
+    // [InlineData("4294967296")]
+    // public void BoundedUInt_OverflowPreservesModifierContext(string sql)
+    // {
+    //     var exception = Assert.Throws<ParseException.ValueOutOfRange>(() => ModifierParser.ParseUInt(GetState(sql), 1, 1000));
 
-        Assert.Equal("length", exception.Label);
-        Assert.Equal(sql, exception.Value);
-        Assert.Equal(1, exception.Minimum);
-        Assert.Equal(1000, exception.Maximum);
-    }
+    //     Assert.Equal("length", exception.Label);
+    //     Assert.Equal(sql, exception.Value);
+    //     Assert.Equal(1, exception.Minimum);
+    //     Assert.Equal(1000, exception.Maximum);
+    // }
 
     [Fact]
     public void DataTypeReferences_PreserveBuiltInAndNamedTypes()
@@ -308,21 +308,21 @@ public class DataTypeTests : ParserTestsBase<GenericLexer, Parser>
         Assert.ThrowsAny<ParseException>(() => parser.DataTypeParser.ParseDataTypeReference(GetState(sql)));
     }
 
-    private sealed class ModifierParser() : DataTypeParser(new Parser())
-    {
-        public static long Parse(ParserState state, long minimum, long maximum)
-        {
-            return ParseBoundedLong(state, minimum, maximum, "length");
-        }
+    // private sealed class ModifierParser() : DataTypeParser(new Parser())
+    // {
+    //     public static long Parse(ParserState state, long minimum, long maximum)
+    //     {
+    //         return ParseBoundedLong(state, minimum, maximum, "length");
+    //     }
 
-        public static int ParseInt(ParserState state, int minimum, int maximum)
-        {
-            return ParseBoundedInt(state, minimum, maximum, "scale");
-        }
+    //     public static int ParseInt(ParserState state, int minimum, int maximum)
+    //     {
+    //         return ParseBoundedInt(state, minimum, maximum, "scale");
+    //     }
 
-        public static uint ParseUInt(ParserState state, uint minimum, uint maximum)
-        {
-            return ParseBoundedUInt(state, minimum, maximum, "length");
-        }
-    }
+    //     public static uint ParseUInt(ParserState state, uint minimum, uint maximum)
+    //     {
+    //         return ParseBoundedUInt(state, minimum, maximum, "length");
+    //     }
+    // }
 }

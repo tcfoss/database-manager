@@ -104,11 +104,11 @@ public class PgDataTypeParser(Parser parser) : DataTypeParser(parser)
         {
             return new PgNumeric();
         }
-        uint precision = ParseBoundedUInt(state, min: 1, max: 1000);
+        uint precision = ValueParser.ParseBoundedUInt(state, min: 1, max: 1000);
         int? scale = null;
         if (state.ConsumeTokenIs<Comma>())
         {
-            scale = ParseBoundedInt(state, min: -1000, max: 1000, label: "scale");
+            scale = ValueParser.ParseBoundedInt(state, min: -1000, max: 1000, label: "scale");
         }
         state.ExpectRightParen();
         return new PgNumeric(precision, scale);

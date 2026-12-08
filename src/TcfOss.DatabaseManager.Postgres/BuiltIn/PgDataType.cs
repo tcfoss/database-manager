@@ -167,14 +167,14 @@ public abstract record PgDataType : DataType
         }
     }
 
-    public record PgTypeOf(ObjectName Name) : DataType
+    public static DataType? GetSerialBaseType(DataType type)
     {
-        public override DataTypeClass Class => DataTypeClass.System;
-
-        public override void ToSql(SqlTextWriter writer)
+        return type switch
         {
-            Name.ToSql(writer);
-            writer.Write("%TYPE");
-        }
+            PgSmallSerial => new PgSmallInt(),
+            PgSerial => new DataType.Int(),
+            PgBigSerial => new DataType.BigInt(),
+            _ => null
+        };
     }
 }

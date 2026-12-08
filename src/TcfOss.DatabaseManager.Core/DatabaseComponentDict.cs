@@ -113,6 +113,17 @@ public class DatabaseComponentDict<TVal>
 
     public int Count => _dict.Count;
 
+    public DatabaseComponentDict<TNew> Map<TNew>(Func<TVal, TNew> mapper)
+        where TNew : IEquatable<TNew>
+    {
+        var mapped = new DatabaseComponentDict<TNew>(_nameHandling);
+        foreach ((Handle handle, TVal value) in _dict)
+        {
+            mapped.Add(handle, mapper(value));
+        }
+        return mapped;
+    }
+
     public IEnumerator<KeyValuePair<Handle, TVal>> GetEnumerator()
     {
         return _dict.GetEnumerator();

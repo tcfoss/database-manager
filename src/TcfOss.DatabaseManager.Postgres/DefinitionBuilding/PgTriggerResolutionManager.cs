@@ -199,7 +199,7 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
         return argument switch
         {
             PgStatementTriggerArgument.Named named => _normalizer.NormalizeSingleIdentifier(named.Name).Name,
-            PgStatementTriggerArgument.Literal { Value: Value.SingleQuotedString text } => text.Value.Replace("''", "'", StringComparison.Ordinal),
+            PgStatementTriggerArgument.Literal { Value: Value.SingleQuotedString text } => text.GetDecodedText(),
             PgStatementTriggerArgument.Literal { Value: Value.EscapeString text } => text.DecodedValue,
             PgStatementTriggerArgument.Literal { Value: Value.UnicodeString text } => text.DecodedValue,
             PgStatementTriggerArgument.Literal { Value: Value.DollarQuotedString text } => text.Value,

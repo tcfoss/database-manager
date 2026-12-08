@@ -23,8 +23,8 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, ILogger<PgDefinitionBuilder> logger)
     : DefinitionBuilder<PgDefinition, PgConfig, PgSchemaMapping>(config, sourceManager, logger, new PgComponentNormalizer(config))
 {
-    private readonly Dictionary<ObjectHandle, Declaration<CreateType.Enumerated>> _enumeratedTypes = [];
-    private readonly Dictionary<ObjectHandle, Declaration<CreateType.Composite>> _compositeTypes = [];
+    private readonly Dictionary<ObjectHandle, Declaration<CreateType>> _types = [];
+    private readonly HashSet<ObjectHandle> _declaredShellTypes = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateDomain>> _domains = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateFunction>> _functions = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateProcedure>> _procedures = [];
@@ -50,20 +50,19 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 case CreateTable table:
                     ObjectNameAndHandle nameAndHandle = GetAndValidateName(table, activeSchemaId, sourceRef);
+                    ObjectNameAndHandle rowType = GetAndValidateName(table, activeSchemaId, sourceRef, PgNameScopes.Type);
+                    SourceManager.RegisterObject(rowType.Key, sourceRef);
                     var tableBuilder = new PgTableBuilder(nameAndHandle.Id, Config.NameHandling, ComponentNormalizer,
                         Config.AttributeDefaults, Config.ServerDefaults, new PgExpressionNormalizer(Config, ComponentNormalizer), RegisterRelationName, sourceRef);
                     tableBuilder.ApplyCreateTable(table);
                     _tableBuilders.Add(nameAndHandle.Key, tableBuilder);
                     SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
                     break;
-                case CreateType.Enumerated enumerated:
-                    AddDeclaration(enumerated, activeSchemaId, sourceRef, _enumeratedTypes);
-                    break;
-                case CreateType.Composite composite:
-                    AddDeclaration(composite, activeSchemaId, sourceRef, _compositeTypes);
+                case CreateType type:
+                    AddTypeDeclaration(type, activeSchemaId, sourceRef);
                     break;
                 case CreateDomain domain:
-                    AddDeclaration(domain, activeSchemaId, sourceRef, _domains);
+                    AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
                     break;
                 case CreateFunction function:
                     AddFunctionDeclaration(function, activeSchemaId, sourceRef);
@@ -96,11 +95,34 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
     }
 
+    private void AddTypeDeclaration(CreateType statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef)
+    {
+        ObjectHandle handle = ObjectHandle.Create(statement.Name, activeSchemaId, Config.NameHandling, PgNameScopes.Type);
+        if (statement is CreateType.PgShell && !_declaredShellTypes.Add(handle))
+        {
+            throw new SqlSyntaxException.DuplicateObject(GetName(statement, activeSchemaId, PgNameScopes.Type).Id, sourceRef);
+        }
+        if (_types.TryGetValue(handle, out Declaration<CreateType>? existing))
+        {
+            if (statement is CreateType.PgShell && existing.Statement is CreateType.PgBase or CreateType.PgRange)
+            {
+                return;
+            }
+            if (statement is CreateType.PgBase or CreateType.PgRange && existing.Statement is CreateType.PgShell)
+            {
+                _types[handle] = new Declaration<CreateType>(existing.Name, statement, sourceRef);
+                SourceManager.RegisterObject(handle, sourceRef);
+                return;
+            }
+        }
+        AddDeclaration(statement, activeSchemaId, sourceRef, _types, PgNameScopes.Type);
+    }
+
     private void AddDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef,
-        Dictionary<ObjectHandle, Declaration<TStatement>> declarations)
+        Dictionary<ObjectHandle, Declaration<TStatement>> declarations, string? nameScope = null)
         where TStatement : Statement, ICreateStatement
     {
-        ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef);
+        ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
         declarations.Add(nameAndHandle.Key, new Declaration<TStatement>(nameAndHandle.Id, statement, sourceRef));
         SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
     }
@@ -121,70 +143,29 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private PgTypeResolutionManager GetTypeResolutionManager()
     {
-        var names = _tableBuilders.ToDictionary(entry => entry.Key, entry => entry.Value.ToPseudoTable().Identifier!);
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType.Enumerated>> declaration in _enumeratedTypes)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateType.Composite>> declaration in _compositeTypes)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateDomain>> declaration in _domains)
-        {
-            names.Add(declaration.Key, declaration.Value.Name);
-        }
-        return new PgTypeResolutionManager(Config, names, ComponentNormalizer);
+        return new PgTypeResolutionManager(
+            Config,
+            _tableBuilders.ToDictionary(
+                tb => tb.Key with { NameScope = PgNameScopes.Type },
+                tb => tb.Value.Name),
+            _types,
+            _domains,
+            ComponentNormalizer,
+            SourceManager
+        );
     }
 
     private DatabaseObjectDict<PgCustomType> GetCustomTypes(PgTypeResolutionManager manager)
     {
         var types = new DatabaseObjectDict<PgCustomType>(Config.NameHandling);
-
-        foreach ((ObjectHandle handle, Declaration<CreateType.Enumerated> declaration) in _enumeratedTypes)
+        var builder = new PgTypeBuilder(Config, ComponentNormalizer, manager);
+        foreach ((ObjectHandle handle, Declaration<CreateType> declaration) in _types)
         {
-            if (declaration.Statement.Labels.Distinct(StringComparer.Ordinal).Count() != declaration.Statement.Labels.Count)
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce("enum label", "type", declaration.Name, declaration.SourceRef);
-            }
-            types.Add(handle, new PgCustomType.Enumerated(manager.GetName(handle), [.. declaration.Statement.Labels]));
+            types.Add(handle, builder.Build(declaration.Statement, manager.GetName(handle), declaration.SourceRef));
         }
-
-        foreach ((ObjectHandle handle, Declaration<CreateType.Composite> declaration) in _compositeTypes)
-        {
-            SqlValueList<PgCompositeTypeField> fields = declaration.Statement.Attributes.Map(field => new PgCompositeTypeField(
-                ComponentNormalizer.NormalizeSingleIdentifier(field.Name),
-                manager.Resolve(field.DataType, declaration.Name.Schema, declaration.SourceRef),
-                ComponentNormalizer.NormalizeObjectNameNullable(field.Collation)));
-
-            var fieldNames = new HashSet<string>();
-            foreach (PgCompositeTypeField field in fields)
-            {
-                if (!fieldNames.Add(field.Name.Name))
-                {
-                    throw new SqlSyntaxException.DuplicateColumn(field.Name.Name, declaration.Name, declaration.SourceRef);
-                }
-            }
-            types.Add(handle, new PgCustomType.Composite(manager.GetName(handle), fields));
-        }
-
         foreach ((ObjectHandle handle, Declaration<CreateDomain> declaration) in _domains)
         {
-            SqlValueList<PgDomainConstraint> constraints = declaration.Statement.Constraints.Map<PgDomainConstraint>(constraint => constraint switch
-            {
-                StatementDomainConstraint.Nullability nullability => new PgDomainConstraint.Nullability(nullability.NotNull,
-                    ComponentNormalizer.NormalizeSingleIdentifierNullable(nullability.Name)),
-                StatementDomainConstraint.Check check => new PgDomainConstraint.Check(check.Expression,
-                    ComponentNormalizer.NormalizeSingleIdentifier(check.Name
-                        ?? throw new DefinitionException.DomainConstraintNameRequired("CHECK constraint", declaration.Name, declaration.SourceRef))),
-                _ => throw new NotImplementedException()
-            });
-            types.Add(handle, new PgCustomType.Domain(manager.GetName(handle), manager.Resolve(declaration.Statement.DataType, declaration.Name.Schema, declaration.SourceRef))
-            {
-                Collation = ComponentNormalizer.NormalizeObjectNameNullable(declaration.Statement.Collation),
-                Default = declaration.Statement.Default,
-                Constraints = constraints
-            });
+            types.Add(handle, builder.BuildDomain(declaration.Statement, manager.GetName(handle), declaration.SourceRef));
         }
 
         return types;
@@ -289,7 +270,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturn(StatementFunctionReturn? returnType, SqlValueList<RoutineParameter.Postgres> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgTypeResolutionManager manager)
+        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver manager)
     {
         RoutineParameter.Postgres[] outputParameters = [.. parameters.Where(parameter => parameter.Direction == RoutineParameterDirection.Out || parameter.Direction == RoutineParameterDirection.InOut)];
 
@@ -332,7 +313,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturnShape(StatementFunctionReturn returnType, ObjectIdentifier routine,
-        SourceRef sourceRef, PgTypeResolutionManager manager)
+        SourceRef sourceRef, PgRoutineTypeResolver manager)
     {
         switch (returnType)
         {
@@ -364,22 +345,28 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     public override PgDefinition ToDefinition()
     {
         PgTypeResolutionManager manager = GetTypeResolutionManager();
-        DatabaseObjectDict<PgCustomType> types = GetCustomTypes(manager);
-        DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(manager);
-        DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(manager);
-        DatabaseObjectDict<PgTable> tables = GetTables(manager);
+
+        DatabaseObjectDict<PgCustomType> declaredTypes = GetCustomTypes(manager);
+
+        var typeDefaultResolver = new PgTypeDefaultsResolver(Config, manager, declaredTypes, ComponentNormalizer, SourceManager);
+        DatabaseObjectDict<PgTable> tables = GetTables(manager, typeDefaultResolver);
+        manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
+        DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
+        var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
+        DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(routineTypeResolver);
+        DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(routineTypeResolver);
 
         var definition = new PgDefinition
         {
             Tables = tables,
             CustomTypes = types,
+            TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
             Procedures = procedures,
             Triggers = GetTriggers(tables, functions)
         };
 
         ApplyComments(definition, manager);
-        manager.ValidateDependencies(definition, SourceManager);
         List<SourcedException> errors = ValidateDefinition(definition);
         if (errors.Count != 0)
         {
@@ -389,16 +376,18 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return definition;
     }
 
-    private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgRoutineTypeResolver resolver)
     {
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
-        foreach (KeyValuePair<ObjectHandle, Declaration<CreateFunction>> declaration in _functions)
+        foreach ((ObjectHandle handle, Declaration<CreateFunction> item) in _functions)
         {
-            Declaration<CreateFunction> item = declaration.Value;
-            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager,
+            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
                 Config.AttributeDefaults.FunctionParameterDirection);
-            FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, manager);
-            functions.Add(declaration.Key, new PgStoredFunction(item.Name,
+            FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, resolver);
+
+            PgRoutineTypeValidator.Validate(parameters, returnType, item.Name, item.SourceRef);
+
+            functions.Add(handle, new PgStoredFunction(item.Name,
                 parameters, returnType, item.Statement.Body)
             {
                 Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
@@ -410,13 +399,17 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return functions;
     }
 
-    private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgRoutineTypeResolver resolver)
     {
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
-        foreach ((ObjectHandle key, Declaration<CreateProcedure> item) in _procedures)
+        foreach ((ObjectHandle handle, Declaration<CreateProcedure> item) in _procedures)
         {
-            procedures.Add(key, new PgStoredProcedure(item.Name,
-                ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, manager, Config.AttributeDefaults.ProcedureParameterDirection), item.Statement.Body)
+            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
+                Config.AttributeDefaults.ProcedureParameterDirection);
+
+            PgRoutineTypeValidator.Validate(parameters, null, item.Name, item.SourceRef);
+
+            procedures.Add(handle, new PgStoredProcedure(item.Name, parameters, item.Statement.Body)
             {
                 Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
                     item.Statement.PgOptionsAfterBody, item.Statement.Body, item.Name, item.SourceRef, null),
@@ -427,14 +420,11 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return procedures;
     }
 
-    private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager)
+    private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
-        ApplyIndexes(manager);
-        var tables = new DatabaseObjectDict<PgTable>(Config.NameHandling);
-        foreach (KeyValuePair<ObjectHandle, PgTableBuilder> table in _tableBuilders)
-        {
-            tables.Add(table.Key, table.Value.ToTable(manager));
-        }
+        ApplyIndexes();
+        DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
+            typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
         ValidateBackingSequenceNames(tables);
         return tables;
     }
@@ -454,6 +444,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
         foreach (PgTable table in tables.Values)
         {
+            if (table.PartitionOf != null)
+            {
+                continue;
+            }
             foreach (PgColumn column in table.Columns)
             {
                 if (column.Identity?.BackingSequence.Name is not { } name)
@@ -515,7 +509,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             }
             string? comment = pending.Statement.Comment switch
             {
-                Value.SingleQuotedString literal => literal.Value.Replace("''", "'", StringComparison.Ordinal),
+                Value.SingleQuotedString literal => literal.GetDecodedText(),
                 Value.EscapeString literal => literal.DecodedValue,
                 Value.UnicodeString literal => literal.DecodedValue,
                 Value.DollarQuotedString literal => literal.Value,
@@ -529,31 +523,29 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
     }
 
-    private void ApplyIndexes(PgTypeResolutionManager manager)
+    private void ApplyIndexes()
     {
         foreach ((CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingIndexes)
         {
             CreateIndex statement = pending.Statement;
-            ObjectIdentifier tableName;
-            try
+            PgTableBuilder? tableBuilder = null;
+            foreach (ObjectHandle handle in Config.GetCandidateHandles(statement.TableName, pending.Schema))
             {
-                tableName = ((PgDataType.Custom)manager.Resolve(new DataTypeReference.Named(statement.TableName), pending.Schema, pending.Source)).Name;
+                if (_tableBuilders.TryGetValue(handle, out tableBuilder))
+                {
+                    break;
+                }
             }
-            catch (SqlSyntaxException.TypeNotFound)
+            if (tableBuilder == null)
             {
                 throw new SqlSyntaxException.CreateIndexUnknownTable(ObjectIdentifier.FromObjectName(statement.TableName, pending.Schema, null), pending.Source);
-            }
-            ObjectHandle tableHandle = ObjectHandle.Create(tableName, Config.NameHandling);
-            if (!_tableBuilders.TryGetValue(tableHandle, out PgTableBuilder? tableBuilder))
-            {
-                throw new SqlSyntaxException.CreateIndexUnknownTable(tableName, pending.Source);
             }
             tableBuilder.AddIndex(statement, pending.Source);
         }
     }
 
     private SqlValueList<RoutineParameter.Postgres> ResolveParameters(SqlValueList<StatementRoutineParameter> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgTypeResolutionManager manager, RoutineParameterDirection? defaultDirection)
+        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection)
     {
         var names = new HashSet<string>();
         SqlValueList<RoutineParameter.Postgres> result = [];
@@ -568,7 +560,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 throw new SqlSyntaxException.SpecifiedMoreThanOnce(name.Name, "routine", routine, sourceRef);
             }
-            DataType dataType = manager.Resolve(parameter.DataType, routine.Schema, sourceRef);
+            DataType dataType = resolver.Resolve(parameter.DataType, routine.Schema, sourceRef);
             switch (parameter)
             {
                 case StatementRoutineParameter.General { Options: not null }:
@@ -717,7 +709,4 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     {
         return [.. _tableBuilders.Values.Select(table => table.ToPseudoTable())];
     }
-
-    private sealed record Declaration<TStatement>(ObjectIdentifier Name, TStatement Statement, SourceRef SourceRef)
-        where TStatement : Statement, ICreateStatement;
 }

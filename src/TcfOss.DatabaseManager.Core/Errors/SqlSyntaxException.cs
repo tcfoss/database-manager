@@ -1,6 +1,7 @@
 using System.Text;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Resources;
@@ -117,6 +118,33 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeNotFound);
     }
 
+    public class TypeOfRelationNotFound(ObjectName reference, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql()), sourceRef)
+    {
+        public ObjectName Reference { get; } = reference;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfRelationNotFound);
+    }
+
+    public class TypeOfColumnNotFound(ObjectName reference, ObjectIdentifier relation, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql(), relation), sourceRef)
+    {
+        public ObjectName Reference { get; } = reference;
+        public ObjectIdentifier Relation { get; } = relation;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfColumnNotFound);
+    }
+
+    public class RoutineResultTypeRequiresInput(ObjectIdentifier routine, PgPseudoType resultType,
+        IReadOnlyList<PgPseudoType> requiredInputTypes, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(resultType, routine, string.Join(", ", requiredInputTypes)), sourceRef)
+    {
+        public ObjectIdentifier Routine { get; } = routine;
+        public PgPseudoType ResultType { get; } = resultType;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_RoutineResultTypeRequiresInput);
+    }
+
     public class CyclicTypeDependency(IReadOnlyList<ObjectIdentifier> cycle, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(string.Join(" -> ", cycle)), sourceRef)
     {
@@ -132,6 +160,27 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
             : this(parts.ToIdentifier(), sourceRef) { }
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_SelectIdentifierNotUnique);
+    }
+
+    public class PartitionParentNotFound(ObjectName parent, ObjectIdentifier partition, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(parent.ToSql(), partition), sourceRef)
+    {
+        public ObjectName Parent { get; } = parent;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_PartitionParentNotFound);
+    }
+
+    public class CyclicPartitionDependency(IReadOnlyList<ObjectIdentifier> cycle, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(string.Join(" -> ", cycle)), sourceRef)
+    {
+        public IReadOnlyList<ObjectIdentifier> Cycle { get; } = cycle;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_CyclicPartitionDependency);
+    }
+
+    public class InvalidPartitionDefinition(ObjectIdentifier partition, string reason, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(partition, reason), sourceRef)
+    {
+        public string Reason { get; } = reason;
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_InvalidPartitionDefinition);
     }
 
     public class ViewNonUniqueReferenceName(string identifier, SourceRef? sourceRef = null)

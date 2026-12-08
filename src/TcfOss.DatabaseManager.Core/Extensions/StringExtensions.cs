@@ -1,55 +1,17 @@
+using System.Diagnostics.CodeAnalysis;
 using TcfOss.DatabaseManager.Core.BuiltIn;
-using TcfOss.DatabaseManager.Core.Lexing;
 
 namespace TcfOss.DatabaseManager.Core.Extensions;
 
 public static class StringExtensions
 {
+    [return: NotNullIfNotNull(nameof(value))]
     public static string? EscapeQuotedString(this string? value, char quote)
     {
-        if (string.IsNullOrEmpty(value))
-        {
-            return null;
-        }
-
-        char prev = char.MinValue;
-        char curr;
-
-        var state = new LexerState(value);
-        List<char> word = [];
-
-
-        while ((curr = state.Peek()) != CharSymbols.EndOfFile)
-        {
-            if (curr == quote)
-            {
-                if (prev == CharSymbols.Backslash)
-                {
-                    word.Add(curr);
-                    state.Next();
-                    continue;
-                }
-
-                state.Next();
-                word.Add(curr);
-                word.Add(curr);
-
-                if (state.Peek() == quote)
-                {
-                    state.Next();
-                }
-            }
-            else
-            {
-                word.Add(curr);
-                state.Next();
-            }
-            prev = curr;
-        }
-
-        return new string([.. word]);
+        return value?.Replace(quote.ToString(), new string(quote, 2), StringComparison.Ordinal);
     }
 
+    [return: NotNullIfNotNull(nameof(value))]
     public static string? EscapeSingleQuotedString(this string? value)
     {
         return EscapeQuotedString(value, CharSymbols.SingleQuote);

@@ -34,9 +34,11 @@ public record PgTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
         {
             relations.Add(new PgTriggerTransitionRelation(true, NewTransitionTable, true));
         }
+
         var body = new PgTriggerExecute(FunctionName.ToObjectName(includeSchema ? 2 : 1),
             [.. Arguments.Select(argument => (PgStatementTriggerArgument)new PgStatementTriggerArgument.Literal(
-                new Value.SingleQuotedString(argument.Replace("'", "''", StringComparison.Ordinal))))], false);
+                Value.SingleQuotedString.FromDecoded(argument)))], false);
+
         return new CreateTrigger(Name.ToObjectName(1), TriggerTime, Events, OnTable.ToObjectName(includeSchema ? 2 : 1), body)
         {
             ExecutionQuantifier = new TriggerExecutionQuantifier.ForEach(ForEachType),

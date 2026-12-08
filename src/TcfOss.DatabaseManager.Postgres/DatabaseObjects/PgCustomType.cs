@@ -39,11 +39,56 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         }
     }
 
+    public record Shell(ObjectIdentifier Name) : PgCustomType(Name)
+    {
+        public override CreateType.PgShell ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        {
+            return new CreateType.PgShell(Name.ToObjectName(includeSchema ? 2 : 1));
+        }
+    }
+
+    public record Base(ObjectIdentifier Name, PgBaseTypeOptions Options) : PgCustomType(Name)
+    {
+        public override CreateType.PgBase ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        {
+            return new CreateType.PgBase(Name.ToObjectName(includeSchema ? 2 : 1), Options.ToStatementOptions());
+        }
+    }
+
+    public record Range(ObjectIdentifier Name, DataType Subtype) : PgCustomType(Name)
+    {
+        public ObjectName? SubtypeOpClass { get; init; }
+        public ObjectName? Collation { get; init; }
+        public ObjectName? Canonical { get; init; }
+        public ObjectName? SubtypeDiff { get; init; }
+        public ObjectName? MultirangeTypeName { get; init; }
+
+        public override CreateType.PgRange ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        {
+            return new CreateType.PgRange(Name.ToObjectName(includeSchema ? 2 : 1), Subtype,
+                SubtypeOpClass, Collation, Canonical, SubtypeDiff, MultirangeTypeName);
+        }
+    }
+
     public record Domain(ObjectIdentifier Name, DataType BaseType) : PgCustomType(Name)
     {
         public ObjectName? Collation { get; init; }
         public Expression? Default { get; init; }
+        public Expression? NormalizedDefault { get; init; }
         public SqlValueList<PgDomainConstraint> Constraints { get; init; } = [];
+
+        public virtual bool Equals(Domain? other)
+        {
+            return other is not null && base.Equals(other)
+                && BaseType == other.BaseType && Collation == other.Collation
+                && (NormalizedDefault ?? Default) == (other.NormalizedDefault ?? other.Default)
+                && Constraints.Equals(other.Constraints);
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(base.GetHashCode(), BaseType, Collation, NormalizedDefault ?? Default, Constraints);
+        }
 
         public override CreateDomain ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
         {

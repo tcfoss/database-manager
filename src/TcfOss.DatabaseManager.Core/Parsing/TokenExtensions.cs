@@ -1,3 +1,4 @@
+using System.Text;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Lexing.Tokens;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -59,5 +60,15 @@ public static class TokenExtensions
                 End = nonSql.End
             }
         };
+    }
+
+    public static string ToStringRange(this ReadOnlySpan<Token> tokens)
+    {
+        var sb = new StringBuilder();
+        foreach (Token token in tokens)
+        {
+            sb.Append(token.ToString());
+        }
+        return sb.ToString();
     }
 }

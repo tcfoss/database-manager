@@ -41,6 +41,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
     private readonly AttributeDefaults _attributeDefaults = config.AttributeDefaults;
     private readonly ValidationSettings _validationSettings = config.ValidationSettings;
 
+    private readonly TableBuildingHelper _helper = new(componentNormalizer, expressionNormalizer);
     private readonly MyDataTypeNormalizer _dataTypeNormalizer = new(config, schemaDefaults.CharacterSet, schemaDefaults.Collation);
     private readonly INormalizeSql _expressionNormalizer = expressionNormalizer;
 
@@ -280,7 +281,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
             throw new DefinitionException.TableConstraintNameRequired("CHECK constraint", Name, sourceRef);
         }
 
-        (Expression normalized, Expression flattened) = GetNormalizedExpressions(checkStatement.Expression);
+        (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(checkStatement.Expression);
 
         var check = new MyCheck(
             normalized,
@@ -350,19 +351,6 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         return dataType;
     }
 
-    protected override Expression GetNormalizedExpression(Expression expression)
-    {
-        expression = _expressionNormalizer.NormalizeExpression(expression);
-        return expression;
-    }
-
-    protected override (Expression Normalized, Expression Flattened) GetNormalizedExpressions(Expression expression)
-    {
-        Expression flattened = _expressionNormalizer.NormalizeExpression(expression);
-        Expression normalized = _expressionNormalizer.NormalizeExpressionNoFlatten(expression);
-        return (normalized, flattened);
-    }
-
     private static SqlValueList<Identifier> NormalizeIdentifierQuotations(SqlValueList<Identifier> identifiers, QuoteStyle quoteStyle)
     {
         SqlValueList<Identifier> normalized = new(identifiers.Count);
@@ -407,8 +395,8 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
                     // it marks the column as an expression rather than a plain column name, so it must be
                     // preserved. Only normalize the inner expression.
                     Expression normalizedExpr = expr.Expression is Nested outerNested
-                        ? new Nested(GetNormalizedExpression(outerNested.Expression))
-                        : GetNormalizedExpression(expr.Expression);
+                        ? new Nested(_expressionNormalizer.NormalizeExpression(outerNested.Expression))
+                        : _expressionNormalizer.NormalizeExpression(expr.Expression);
                     Direction? direction = GetIndexDirection(expr.Direction, indexMethod, keyName);
                     normalized.Add(new MyKeyPart.IndexExpression(normalizedExpr, direction));
                     break;
@@ -424,7 +412,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
     {
         if (givenGenerated is StatementColumnOption.Generated.AsExpression gen)
         {
-            (Expression normalized, Expression flattened) = GetNormalizedExpressions(gen.Expression);
+            (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(gen.Expression);
             return new ColumnOption.Generated.AsExpression(normalized, gen.Mode)
             {
                 NormalizedExpression = flattened
@@ -510,10 +498,10 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
             Value newValue = ComponentNormalizer.NormalizeValue(literal.Value);
             return new ColumnOption.ColumnDefault.DefaultExpression(new LiteralValue(newValue));
         }
-        ColumnOption.ColumnDefault normalized = NormalizeDefault(defaultOption);
+        ColumnOption.ColumnDefault normalized = _helper.NormalizeDefault(defaultOption);
         if (normalized is ColumnOption.ColumnDefault.DefaultValue { Value: Value.SingleQuotedString text } value)
         {
-            return value with { NormalizedValue = new Value.SingleQuotedString(StringLiteralEncodingHelpers.Decode(text.Value)) };
+            return value with { NormalizedValue = new Value.SingleQuotedString(StringLiteralEncodingHelpers.Normalize(text.Value)) };
         }
         return normalized;
     }
@@ -539,7 +527,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
             throw new SqlSyntaxException.ConstraintNameNotAllowedException(checkOption.Name, "CHECK", "column", columnName, "MySQL", sourceRef);
         }
 
-        (Expression normalized, Expression flattened) = GetNormalizedExpressions(checkOption.Expression);
+        (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(checkOption.Expression);
         return new ColumnOption.CheckConstraint(normalized)
         {
             NormalizedExpression = flattened
@@ -553,7 +541,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         {
             throw new SqlSyntaxException.SpecifiedMoreThanOnce("ON UPDATE", "column", columnName, sourceRef);
         }
-        Expression normalizedExpression = GetNormalizedExpression(onUpdateOption.Expression);
+        Expression normalizedExpression = _expressionNormalizer.NormalizeExpression(onUpdateOption.Expression);
         if (normalizedExpression is Nested nested)
         {
             normalizedExpression = nested.Expression;

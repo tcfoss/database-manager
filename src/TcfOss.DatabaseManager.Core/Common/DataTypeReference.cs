@@ -10,6 +10,10 @@ public abstract record DataTypeReference : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
+    public virtual DataTypeReference GetBaseDataType()
+    {
+        return this;
+    }
 
     public static implicit operator DataTypeReference(DataType dataType)
     {
@@ -127,6 +131,16 @@ public abstract record DataTypeReference : IWriteSql
             {
                 writer.WriteSql($"[{dimension.Length}]");
             }
+        }
+
+        public override DataTypeReference GetBaseDataType()
+        {
+            DataTypeReference baseType = ElementType;
+            while (baseType is Array array)
+            {
+                baseType = array.ElementType;
+            }
+            return baseType;
         }
     }
 }

@@ -10,7 +10,14 @@ public abstract record Value() : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
 
-    public abstract record StringBasedValue(string Value) : Value;
+    /// <param name="Value">Printable SQL contents, excluding the literal's delimiters and prefix.</param>
+    public abstract record StringBasedValue(string Value) : Value
+    {
+        public virtual string GetDecodedText()
+        {
+            return Value;
+        }
+    }
 
     public record Boolean(bool Value) : Value
     {
@@ -30,6 +37,11 @@ public abstract record Value() : IWriteSql
 
     public record Number(string Value, bool IsLong) : StringBasedValue(Value)
     {
+        public override string GetDecodedText()
+        {
+            return DecimalText;
+        }
+
         protected Number(Number original) : base(original)
         {
             IsLong = original.IsLong;
@@ -68,16 +80,76 @@ public abstract record Value() : IWriteSql
         }
     }
 
+    /// <param name="Value">Encoded SQL contents, excluding the surrounding quotation marks.</param>
     public record SingleQuotedString(string Value) : StringBasedValue(Value)
     {
+        /// <summary>Decodes doubled apostrophes.</summary>
+        public override string GetDecodedText()
+        {
+            return Value.Replace("''", "'", StringComparison.Ordinal);
+        }
+
         public override void ToSql(SqlTextWriter writer)
         {
-            writer.WriteSql($"'{Value.EscapeSingleQuotedString()}'");
+            writer.Write($"'{Value}'");
+        }
+
+        /// <summary>Encodes standard SQL apostrophes; leaves backslashes unchanged.</summary>
+        public static SingleQuotedString FromDecoded(string value)
+        {
+            return new SingleQuotedString(value.EscapeSingleQuotedString());
+        }
+    }
+
+    /// <param name="Value">Encoded SQL contents, excluding the N prefix and surrounding quotation marks.</param>
+    public record NationalStringLiteral(string Value) : StringBasedValue(Value)
+    {
+        public override string GetDecodedText()
+        {
+            return Value.Replace("''", "'", StringComparison.Ordinal);
+        }
+
+        public override void ToSql(SqlTextWriter writer)
+        {
+            writer.Write($"N'{Value}'");
+        }
+
+        /// <summary>Encodes standard SQL apostrophes; leaves backslashes unchanged.</summary>
+        public static NationalStringLiteral FromDecoded(string value)
+        {
+            return new NationalStringLiteral(value.EscapeSingleQuotedString());
+        }
+    }
+
+    /// <param name="Value">Encoded SQL contents, excluding the surrounding dollar quotes.</param>
+    public record DollarQuotedString(string Value) : StringBasedValue(Value)
+    {
+        public string Tag { get; init; } = "";
+
+        public virtual bool Equals(DollarQuotedString? other)
+        {
+            // Tag is excluded from equality contract
+            return other != null && base.Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            return base.GetHashCode();
+        }
+
+        public override void ToSql(SqlTextWriter writer)
+        {
+            writer.Write($"${Tag}${Value}${Tag}$");
         }
     }
 
     public record EscapeString(string Value) : StringBasedValue(Value)
     {
+        public override string GetDecodedText()
+        {
+            return DecodedValue;
+        }
+
         protected EscapeString(EscapeString original) : base(original)
         {
         }
@@ -107,6 +179,11 @@ public abstract record Value() : IWriteSql
 
     public record UnicodeString(string Value) : StringBasedValue(Value)
     {
+        public override string GetDecodedText()
+        {
+            return DecodedValue;
+        }
+
         public char? EscapeCharacter { get; init; }
 
         protected UnicodeString(UnicodeString original) : base(original)
@@ -135,35 +212,6 @@ public abstract record Value() : IWriteSql
             {
                 writer.Write($" UESCAPE '{escape}'");
             }
-        }
-    }
-
-    public record DollarQuotedString(string Value) : StringBasedValue(Value)
-    {
-        public string Tag { get; init; } = "";
-
-        public virtual bool Equals(DollarQuotedString? other)
-        {
-            // Tag is excluded from equality contract
-            return other != null && base.Equals(other);
-        }
-
-        public override int GetHashCode()
-        {
-            return base.GetHashCode();
-        }
-
-        public override void ToSql(SqlTextWriter writer)
-        {
-            writer.Write($"${Tag}${Value}${Tag}$");
-        }
-    }
-
-    public record NationalStringLiteral(string Value) : StringBasedValue(Value)
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            writer.WriteSql($"N'{Value}'");
         }
     }
 

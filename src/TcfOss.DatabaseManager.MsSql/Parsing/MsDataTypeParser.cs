@@ -21,7 +21,7 @@ public class MsDataTypeParser(Parser parser) : DataTypeParser(parser)
             return charLength;
         }
 
-        uint length = ParseBoundedUInt(state, min, max, "length");
+        uint length = ValueParser.ParseBoundedUInt(state, min, max, false, "length");
         state.ExpectRightParen();
         return new MsCharLength.Specified(length);
     }
@@ -40,7 +40,7 @@ public class MsDataTypeParser(Parser parser) : DataTypeParser(parser)
             return charLength;
         }
 
-        uint length = ParseBoundedUInt(state, 1, uint.MaxValue, "length");
+        uint length = ValueParser.ParseBoundedUInt(state, 1, uint.MaxValue, false, "length");
         state.ExpectRightParen();
         return new MsCharLength.Specified(length);
     }

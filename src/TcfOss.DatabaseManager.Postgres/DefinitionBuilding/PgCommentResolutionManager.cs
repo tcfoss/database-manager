@@ -7,7 +7,6 @@ using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
-using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
@@ -66,7 +65,7 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table, table.Name);
             }
             if ((target.ObjectType == PgCommentObjectType.Type || target.ObjectType == PgCommentObjectType.Domain)
-                && _definition.CustomTypes.TryGetValue(candidate, out PgCustomType? customType)
+                && _definition.CustomTypes.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgCustomType? customType)
                 && (target.ObjectType != PgCommentObjectType.Domain || customType is PgCustomType.Domain))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, customType.Name);
@@ -74,6 +73,11 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
             if (target.ObjectType == PgCommentObjectType.Type && _definition.Tables.TryGetValue(candidate, out PgTable? rowTable))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, rowTable.Name);
+            }
+            if (target.ObjectType == PgCommentObjectType.Type
+                && _definition.TypeIdentities.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgTypeIdentity? identity))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, identity.Name);
             }
             if (target.ObjectType == PgCommentObjectType.Index)
             {
@@ -95,13 +99,15 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)
     {
-        SqlValueList<DataType>? requestedTypes = target.Parameters == null ? null :
-            [.. target.Parameters.Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
-                .Select(parameter => NormalizeIdentityType(_types.Resolve(parameter.DataType, schema, source)))];
+        SqlValueList<DataType>? requestedTypes = target.Parameters?.MapFiltered(
+            p => p.Direction != RoutineParameterDirection.Out,
+            p => PgRoutineTypeResolver.NormalizeIdentityType(_types.Resolve(p.DataType, schema, source)));
+
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
         {
             ObjectIdentifier name;
             SqlValueList<RoutineParameter.Postgres> parameters;
+
             if (target.ObjectType == PgCommentObjectType.Function && _definition.Functions.TryGetValue(candidate, out PgStoredFunction? function))
             {
                 name = function.Name;
@@ -116,41 +122,17 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
             {
                 continue;
             }
-            SqlValueList<DataType> argumentTypes = [.. parameters.Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
-                .Select(parameter => NormalizeIdentityType(parameter.DataType))];
+
+            SqlValueList<DataType> argumentTypes = parameters.MapFiltered(
+                p => p.Direction != RoutineParameterDirection.Out,
+                p => PgRoutineTypeResolver.NormalizeIdentityType(p.DataType));
+
             if (requestedTypes == null || requestedTypes.SequenceEqual(argumentTypes))
             {
                 return new PgCommentTarget.Routine(target.ObjectType, name, argumentTypes);
             }
         }
         throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
-    }
-
-    private static DataType NormalizeIdentityType(DataType dataType)
-    {
-        return dataType switch
-        {
-            PgDataType.PgNumeric => new PgDataType.PgNumeric(),
-            PgDataType.PgChar or PgDataType.PgBpchar => new PgDataType.PgBpchar(),
-            PgDataType.PgVarchar => new PgDataType.PgVarchar(),
-            PgDataType.PgBit => new PgDataType.PgBit(),
-            PgDataType.PgVarbit => new PgDataType.PgVarbit(),
-            PgDataType.PgTime time => new PgDataType.PgTime(null, time.WithTimeZone ?? false),
-            PgDataType.PgTimestamp timestamp => new PgDataType.PgTimestamp(null, timestamp.WithTimeZone ?? false),
-            PgDataType.PgInterval => new PgDataType.PgInterval(),
-            PgDataType.Array array => new PgDataType.Array(NormalizeIdentityType(GetArrayElement(array))),
-            _ => dataType
-        };
-    }
-
-    private static DataType GetArrayElement(PgDataType.Array array)
-    {
-        DataType element = array.ElementType;
-        while (element is PgDataType.Array nested)
-        {
-            element = nested.ElementType;
-        }
-        return element;
     }
 
     private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)

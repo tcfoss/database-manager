@@ -540,7 +540,7 @@ public class StatementComponentTests
 
     [Theory]
     [InlineData("!", " ESCAPE '!'")]
-    [InlineData("'", " ESCAPE ''''")]
+    [InlineData("''", " ESCAPE ''''")]
     [InlineData("", " ESCAPE ''")]
     public void PatternEscapeCharacter_WritesQuotedValueAndHasNoReferences(string value, string expected)
     {

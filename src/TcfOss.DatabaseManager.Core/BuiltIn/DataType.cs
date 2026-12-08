@@ -1,4 +1,3 @@
-using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.BuiltIn;
@@ -179,7 +178,7 @@ public abstract record DataType() : IWriteSql
                 {
                     writer.Write(", ");
                 }
-                writer.Write($"'{Values[i].EscapeSingleQuotedString()}'");
+                writer.Write($"'{Values[i]}'");
             }
             writer.Write(")");
         }
@@ -198,7 +197,7 @@ public abstract record DataType() : IWriteSql
                 {
                     writer.Write(", ");
                 }
-                writer.Write($"'{Values[i].EscapeSingleQuotedString()}'");
+                writer.Write($"'{Values[i]}'");
             }
             writer.Write(")");
         }

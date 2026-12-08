@@ -63,11 +63,7 @@ public record AlterRoutine(PgRoutineKind Kind, PgRoutineReference Routine, SqlVa
             }
             foreach (StatementRoutineParameter parameter in Routine.Parameters)
             {
-                DataTypeReference dataType = parameter.DataType;
-                while (dataType is DataTypeReference.Array array)
-                {
-                    dataType = array.ElementType;
-                }
+                DataTypeReference dataType = parameter.DataType.GetBaseDataType();
                 if (dataType is DataTypeReference.Named named)
                 {
                     ItemRef? type = context.CreateObjectRef(named.Name);

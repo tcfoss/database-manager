@@ -26,4 +26,5 @@ namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 [StringEnum("TSM_HANDLER", "TsmHandler")]
 [StringEnum("EVENT_TRIGGER", "EventTrigger")]
 [StringEnum("PG_DDL_COMMAND", "PgDdlCommand")]
+[StringEnum("UNKNOWN")]
 public sealed partial class PgPseudoType;

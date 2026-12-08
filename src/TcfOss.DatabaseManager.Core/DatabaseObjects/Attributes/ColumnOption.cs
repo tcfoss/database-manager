@@ -1,4 +1,5 @@
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
 
 namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
@@ -49,6 +50,8 @@ public abstract record ColumnOption()
                 return HashCode.Combine(Name, NormalizedExpression);
             }
         }
+
+        public record PgSequenceDefault(PgBackingSequence BackingSequence) : ColumnDefault(Name: null);
     }
 
     public record CheckConstraint(Expression Expression, Identifier? Name = null) : WithConstraint(Name)

@@ -8,7 +8,6 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
-using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -31,9 +30,10 @@ public class PgTableBuilder(
     SourceRef sourceRef)
     : TableBuilder<PgTable>(name, nameHandling, componentNormalizer, sourceRef)
 {
-    private readonly List<PreColumn> _columns = [];
+    private readonly SqlValueList<PreColumn> _columns = [];
     private readonly PgPartitionNormalizer _partitionNormalizer = new(componentNormalizer, sqlNormalizer);
     private readonly PgExclusionNormalizer _exclusionNormalizer = new(componentNormalizer, sqlNormalizer);
+    private readonly PgTableBuildingHelper _helper = new(componentNormalizer, sqlNormalizer);
     private readonly Func<Identifier, SchemaIdentifier, SourceRef, ObjectNameAndHandle> _registerRelationName = registerRelationName;
 
     private bool _unlogged;
@@ -66,7 +66,9 @@ public class PgTableBuilder(
             throw new SqlSyntaxException.OnCommitNonTemporary(createTable.Name.ToString(), SourceRef);
         }
         _unlogged = createTable.PgOptions?.Unlogged == true;
-        PartitionBy = createTable.PgOptions?.PartitionBy is { } partitionBy ? _partitionNormalizer.Normalize(partitionBy) : null;
+        PartitionBy = createTable.PgOptions?.PartitionBy is { } partitionBy
+            ? _partitionNormalizer.Normalize(partitionBy)
+            : null;
         _accessMethod = ComponentNormalizer.NormalizeSingleIdentifierNullable(createTable.PgOptions?.AccessMethod
             ?? (PartitionBy == null ? serverDefaults.TableAccessMethod : null));
         _tablespace = ComponentNormalizer.NormalizeSingleIdentifierNullable(createTable.PgOptions?.Tablespace
@@ -79,6 +81,28 @@ public class PgTableBuilder(
             }
             PartitionOf = new PrePartition(ComponentNormalizer.NormalizeObjectName(partitionOf.Parent),
                 _partitionNormalizer.Normalize(partitionOf.Bound, SourceRef), createTable, SourceRef);
+            foreach (StatementColumn column in createTable.Columns)
+            {
+                foreach (StatementColumnOption option in column.Options)
+                {
+                    switch (option)
+                    {
+                        case StatementColumnOption.PrimaryKey primaryKey:
+                            AddColumnPrimaryKey(column.Name, primaryKey, SourceRef);
+                            break;
+                        case StatementColumnOption.Unique unique:
+                            AddColumnUnique(column.Name, unique, SourceRef);
+                            break;
+                        case StatementColumnOption.CheckConstraint check:
+                            AddColumnCheck(check, SourceRef);
+                            break;
+                    }
+                }
+            }
+            foreach (StatementTableConstraint constraint in createTable.Constraints)
+            {
+                AddIndexOrConstraint(constraint, SourceRef);
+            }
             return;
         }
         base.ApplyCreateTable(createTable);
@@ -111,7 +135,7 @@ public class PgTableBuilder(
         PgColumnStorageMode? storage = null;
         PgCompressionMethod compression = PgCompressionMethod.Default;
 
-        var seenOptions = new DuplicateGuard();
+        var seenOptions = new BuilderDuplicateGuard("column", typedColumn.Name);
 
         foreach (StatementColumnOption option in typedColumn.Options)
         {
@@ -121,10 +145,7 @@ public class PgTableBuilder(
                 throw new DefinitionException($"{nameof(CreateTable)} PostgreSQL column constraint options", actualSource);
             }
 
-            if (!seenOptions.Add(option.DuplicateCheckKey))
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce(option.DuplicateCheckKey, "column", typedColumn.Name, actualSource);
-            }
+            seenOptions.AddGuarded(option, actualSource);
 
             switch (option)
             {
@@ -138,18 +159,13 @@ public class PgTableBuilder(
                     AddColumnCheck(check, actualSource);
                     break;
                 case StatementColumnOption.Nullability nullabilityOption:
-                    nullabilityOptions = PgConstraintNormalizer.Normalize(nullabilityOption.PgOptions, "NOT NULL",
-                        columnName, actualSource, allowNoInherit: nullabilityOption is StatementColumnOption.Nullability.NotNull);
-                    Identifier? nullabilityName = ComponentNormalizer.NormalizeSingleIdentifierNullable(nullabilityOption.Name);
-                    nullability = nullabilityOption is StatementColumnOption.Nullability.NotNull
-                        ? new ColumnOption.Nullability.NotNull(nullabilityName)
-                        : new ColumnOption.Nullability.Null(nullabilityName);
+                    (nullabilityOptions, nullability) = _helper.ConstructNullability(nullabilityOption, columnName, actualSource);
                     break;
                 case StatementColumnOption.Default defaultOption:
-                    defaultValue = NormalizeColumnDefault(defaultOption);
+                    defaultValue = _helper.ConstructColumnDefault(defaultOption);
                     break;
                 case StatementColumnOption.Generated.AsExpression expression:
-                    (Expression normalized, Expression flattened) = GetNormalizedExpressions(expression.Expression);
+                    (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(expression.Expression);
                     ValidateExpressionScope(normalized, actualSource);
                     generated = new ColumnOption.Generated.AsExpression(normalized,
                         expression.ModeGiven ? expression.Mode : attributeDefaults.GeneratedColumnMode)
@@ -181,6 +197,40 @@ public class PgTableBuilder(
         {
             throw new SqlSyntaxException.MutuallyExclusive("IDENTITY", "DEFAULT", "column", typedColumn.Name.Name, actualSource);
         }
+        DataTypeReference dataType = NormalizeDataTypeReference(typedColumn.DataType);
+        DataTypeReference elementType = dataType.GetBaseDataType();
+        DataType? serialBaseType = elementType switch
+        {
+            DataTypeReference.BuiltIn builtIn => PgDataType.GetSerialBaseType(builtIn.DataType.GetBaseDataType()),
+            DataTypeReference.Named named when named.Name.Values.Count == 1 => named.Name.Values[0].Name switch
+            {
+                "smallserial" or "serial2" => new PgDataType.PgSmallInt(),
+                "serial" or "serial4" => new DataType.Int(),
+                "bigserial" or "serial8" => new DataType.BigInt(),
+                _ => null
+            },
+            _ => null
+        };
+        if (serialBaseType != null)
+        {
+            if (dataType is DataTypeReference.Array or DataTypeReference.BuiltIn { DataType: PgDataType.Array })
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "arrays of SERIAL", actualSource);
+            }
+            string? conflict = defaultValue != null ? "DEFAULT"
+                : generated != null ? "GENERATED"
+                : identity != null ? "IDENTITY"
+                : nullability is ColumnOption.Nullability.Null ? "NULL"
+                : nullabilityOptions.NoInherit ? "NOT NULL NO INHERIT"
+                : null;
+            if (conflict != null)
+            {
+                throw new SqlSyntaxException.MutuallyExclusive("SERIAL", conflict, "column", typedColumn.Name.Name, actualSource);
+            }
+            dataType = new DataTypeReference.BuiltIn(serialBaseType);
+            nullability ??= new ColumnOption.Nullability.NotNull();
+            defaultValue = new ColumnOption.ColumnDefault.PgSequenceDefault(new PgBackingSequence());
+        }
         if (identity != null)
         {
             if (nullability is ColumnOption.Nullability.Null)
@@ -189,7 +239,7 @@ public class PgTableBuilder(
             }
             nullability ??= new ColumnOption.Nullability.NotNull();
         }
-        _columns.Add(ApplyPrimaryKeyNullability(new PreColumn(columnName, NormalizeDataTypeReference(typedColumn.DataType), nullability,
+        _columns.Add(ApplyPrimaryKeyNullability(new PreColumn(columnName, dataType, nullability,
             defaultValue, nullability is ColumnOption.Nullability.NotNull)
         {
             Generated = generated,
@@ -212,24 +262,6 @@ public class PgTableBuilder(
                 : array with { ElementType = element };
         }
         return reference;
-    }
-
-    private ColumnOption.ColumnDefault NormalizeColumnDefault(StatementColumnOption.Default option)
-    {
-        if (option is StatementColumnOption.Default.DefaultExpression expression)
-        {
-            Expression unwrapped = expression.Expression;
-            while (unwrapped is Nested nested)
-            {
-                unwrapped = nested.Expression;
-            }
-            if (unwrapped is LiteralValue literal)
-            {
-                return new ColumnOption.ColumnDefault.DefaultValue(ComponentNormalizer.NormalizeValue(literal.Value),
-                    ComponentNormalizer.NormalizeSingleIdentifierNullable(option.Name));
-            }
-        }
-        return NormalizeDefault(option);
     }
 
     public override void AddIndexOrConstraint(StatementTableConstraint constraint, SourceRef? sourceRef)
@@ -360,7 +392,7 @@ public class PgTableBuilder(
     {
         ValidateConstraintIndexOptions(check.Comment, sourceRef);
         Identifier constraintName = AddConstraintName(check.Name, "CHECK", sourceRef);
-        (Expression expression, Expression flattened) = GetNormalizedExpressions(check.Expression);
+        (Expression expression, Expression flattened) = _helper.GetNormalizedExpressions(check.Expression);
         ValidateExpressionScope(expression, sourceRef);
         _checks.Add(constraintName, new PgTableConstraint.Check(expression, constraintName)
         {
@@ -532,7 +564,7 @@ public class PgTableBuilder(
         {
             ValidateExpressionScope(part.Expression, sourceRef);
         }
-        Expression? normalizedPredicate = predicate != null ? GetNormalizedExpression(predicate) : null;
+        Expression? normalizedPredicate = predicate != null ? _helper.GetNormalizedExpression(predicate) : null;
         if (normalizedPredicate != null)
         {
             ValidateExpressionScope(normalizedPredicate, sourceRef);
@@ -592,14 +624,11 @@ public class PgTableBuilder(
         long cache = 1;
         bool cycle = false;
 
-        var seenOptions = new DuplicateGuard();
+        var seenOptions = new BuilderDuplicateGuard("column", column.ToSimpleIdentifier());
 
         foreach (PgStatementSequenceOption option in identity.Options ?? [])
         {
-            if (!seenOptions.Add(option.DuplicateCheckKey))
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce(option.DuplicateCheckKey, "column", column.ToSimpleIdentifier(), sourceRef);
-            }
+            seenOptions.AddGuarded(option, sourceRef);
             switch (option)
             {
                 case PgStatementSequenceOption.Start startOption:
@@ -661,34 +690,37 @@ public class PgTableBuilder(
         return new PgIdentityOptions(
             seenOptions.Contains("START") ? effectiveStart : null,
             seenOptions.Contains("INCREMENT") ? increment : null,
-            seenOptions.Contains("MINVALUE") ? new PgIdentityOptions.Bound(minimum) : null,
-            seenOptions.Contains("MAXVALUE") ? new PgIdentityOptions.Bound(maximum) : null,
+            seenOptions.Contains("MINVALUE") ? new PgIdentityOptions.Bound(effectiveMinimum) : null,
+            seenOptions.Contains("MAXVALUE") ? new PgIdentityOptions.Bound(effectiveMaximum) : null,
             seenOptions.Contains("CACHE") ? cache : null,
             seenOptions.Contains("CYCLE") ? cycle : null);
     }
 
-    public PgTable ToTable(PgTypeResolutionManager manager)
+    public PgTable ToTable(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
     {
         if (PartitionOf != null)
         {
             throw new DefinitionException($"{nameof(CreateTable)} PostgreSQL partition parent resolution", PartitionOf.SourceRef);
         }
-        SqlValueList<PgColumn> columns = [.. _columns.Select(column =>
+        SqlValueList<PgColumn> columns = _columns.Map(column =>
         {
-            DataType dataType = manager.Resolve(column.DataType, Name.Schema, column.SourceRef);
-            PgColumnStorageMode? typeStorage = PgColumnDefaults.GetStorage(dataType);
+            DataType dataType = manager.ResolveStoredType(column.DataType, Name, column.SourceRef);
+            if (column.Generated?.Mode == GenerationMode.Virtual && dataType.GetBaseDataType() is PgDataType.Custom)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "virtual generated columns with user-defined types", column.SourceRef);
+            }
+            PgColumnStorageMode typeStorage = typeDefaultResolver.GetStorage(dataType);
             PgIdentityOptions? identityOptions = column.Identity is { } identity
                 ? ResolveIdentityOptions(identity, dataType, column.Name, column.SourceRef)
                 : null;
             ObjectName? sequenceName = column.Identity?.Options?.OfType<PgStatementSequenceOption.SequenceName>().SingleOrDefault()?.Name;
-            ObjectName? typeCollation = PgColumnDefaults.GetCollation(dataType, column.Collation);
+            ObjectName? typeCollation = typeDefaultResolver.GetCollation(dataType, column.Collation);
             return new PgColumn(column.Name, dataType)
             {
                 Collation = ComponentNormalizer.NormalizeObjectNameNullable(typeCollation),
-                Nullability = column.Nullability ?? (typeStorage != null ? new ColumnOption.Nullability.Null() : null),
+                Nullability = column.Nullability ?? new ColumnOption.Nullability.Null(),
                 NullabilityOptions = column.NullabilityOptions,
-                Default = typeStorage != null && column.Default is ColumnOption.ColumnDefault.DefaultValue { Value: Value.Null }
-                    ? null : column.Default,
+                Default = PgTableBuildingHelper.FinalizeColumnDefault(column.Default, dataType, typeDefaultResolver),
                 Storage = column.Storage == null || column.Storage == PgColumnStorageMode.Default ? typeStorage : column.Storage,
                 Compression = column.Compression,
                 Generated = column.Generated,
@@ -698,24 +730,37 @@ public class PgTableBuilder(
                         : ComponentNormalizer.NormalizeObjectIdentifier(ObjectIdentifier.FromObjectName(sequenceName, Name.Schema, null)),
                         identityOptions))
             };
-        })];
+        });
 
+        return ToTable(columns, manager);
+    }
+
+    public PgTable ToTable(SqlValueList<PgColumn> columns, PgTypeResolutionManager manager)
+    {
+        HashSet<string> columnNames = [.. columns.Select(column => column.Name.Name)];
         if (_primaryKey != null)
         {
-            ValidateColumnReferences(_primaryKey.Columns, _primaryKey.Name.Name, SourceRef);
-            ValidateColumnReferences(_primaryKey.IncludedColumns?.Columns ?? [], _primaryKey.Name.Name, SourceRef);
+            ValidateColumnReferences(_primaryKey.Columns, _primaryKey.Name.Name, SourceRef, columnNames);
+            ValidateColumnReferences(_primaryKey.IncludedColumns?.Columns ?? [], _primaryKey.Name.Name, SourceRef, columnNames);
+            columns = columns.Map(column => _primaryKey.Columns.Any(key => key.Name == column.Name.Name)
+                ? column with
+                {
+                    Nullability = new ColumnOption.Nullability.NotNull(
+                        column.Nullability is ColumnOption.Nullability.NotNull notNull ? notNull.Name : null)
+                }
+                : column);
         }
 
         foreach (PgTableConstraint.Unique unique in _uniqueConstraints.Values)
         {
-            ValidateColumnReferences(unique.Columns, unique.Name!.Name, SourceRef);
-            ValidateColumnReferences(unique.IncludedColumns?.Columns ?? [], unique.Name.Name, SourceRef);
+            ValidateColumnReferences(unique.Columns, unique.Name!.Name, SourceRef, columnNames);
+            ValidateColumnReferences(unique.IncludedColumns?.Columns ?? [], unique.Name.Name, SourceRef, columnNames);
         }
 
         var foreignKeys = new DatabaseComponentDict<PgTableConstraint.ForeignKey>(NameHandling);
         foreach (PreForeignKey foreignKey in _foreignKeys.Values)
         {
-            ValidateColumnReferences(foreignKey.Columns, foreignKey.Name.Name, foreignKey.SourceRef);
+            ValidateColumnReferences(foreignKey.Columns, foreignKey.Name.Name, foreignKey.SourceRef, columnNames);
             foreignKeys.Add(foreignKey.Name, new PgTableConstraint.ForeignKey(foreignKey.Columns,
                 ResolveForeignTable(foreignKey, manager), foreignKey.ReferencedColumns, foreignKey.Name)
             {
@@ -728,14 +773,15 @@ public class PgTableBuilder(
         var indexes = new DatabaseComponentDict<PgIndex>(NameHandling);
         foreach (IndexDeclaration declaration in _indexes.Values)
         {
-            ValidateIndexColumnReferences(declaration.Index.Columns, declaration.Index.IncludedColumns, declaration.Index.Name, declaration.SourceRef);
+            ValidateIndexColumnReferences(declaration.Index.Columns, declaration.Index.IncludedColumns, declaration.Index.Name, declaration.SourceRef, columnNames);
             indexes.Add(declaration.Index.Name, declaration.Index);
         }
+
         var exclusions = new DatabaseComponentDict<PgTableConstraint.Exclusion>(NameHandling);
         foreach (ExclusionDeclaration declaration in _exclusions.Values)
         {
             ValidateIndexColumnReferences(declaration.Constraint.Elements.Select(element => element.Key),
-                declaration.Constraint.IncludedColumns, declaration.Constraint.Name!, declaration.SourceRef);
+                declaration.Constraint.IncludedColumns, declaration.Constraint.Name!, declaration.SourceRef, columnNames);
             exclusions.Add(declaration.Constraint.Name!, declaration.Constraint);
         }
 
@@ -755,13 +801,14 @@ public class PgTableBuilder(
 
         foreach (PgTableConstraint.Check check in _checks.Values)
         {
-            ValidateExpressionColumns(check.Expression, result, NameHandling, SourceRef);
+            PgTableBuildingHelper.ValidateExpressionColumns(check.Expression, result, NameHandling, SourceRef);
         }
         for (int index = 0; index < result.Columns.Count; index++)
         {
             if (result.Columns[index].Generated is ColumnOption.Generated.AsExpression expression)
             {
-                ValidateExpressionColumns(expression.Expression, result, NameHandling, _columns[index].SourceRef);
+                PgTableBuildingHelper.ValidateExpressionColumns(expression.Expression, result, NameHandling,
+                    PartitionOf == null ? _columns[index].SourceRef : PartitionOf.SourceRef);
             }
         }
         foreach (IndexDeclaration declaration in _indexes.Values)
@@ -775,29 +822,30 @@ public class PgTableBuilder(
         return result;
     }
 
-    private void ValidateIndexColumnReferences(IEnumerable<PgKeyPart> keyParts, IncludedColumns? includedColumns, Identifier name, SourceRef? sourceRef)
+    private void ValidateIndexColumnReferences(IEnumerable<PgKeyPart> keyParts, IncludedColumns? includedColumns, Identifier name,
+        SourceRef? sourceRef, HashSet<string> columnNames)
     {
-        ValidateColumnReferences(keyParts.OfType<PgKeyPart.Column>().Select(column => column.Name), name.Name, sourceRef);
-        ValidateColumnReferences(includedColumns?.Columns ?? [], name.Name, sourceRef);
+        ValidateColumnReferences(keyParts.OfType<PgKeyPart.Column>().Select(column => column.Name), name.Name, sourceRef, columnNames);
+        ValidateColumnReferences(includedColumns?.Columns ?? [], name.Name, sourceRef, columnNames);
     }
 
     private void ValidateIndexExpressions(IEnumerable<PgKeyPart> keyParts, Expression? predicate, PgTable table, SourceRef? sourceRef)
     {
         foreach (PgKeyPart.IndexExpression part in keyParts.OfType<PgKeyPart.IndexExpression>())
         {
-            ValidateExpressionColumns(part.Expression, table, NameHandling, sourceRef);
+            PgTableBuildingHelper.ValidateExpressionColumns(part.Expression, table, NameHandling, sourceRef);
         }
         if (predicate != null)
         {
-            ValidateExpressionColumns(predicate, table, NameHandling, sourceRef);
+            PgTableBuildingHelper.ValidateExpressionColumns(predicate, table, NameHandling, sourceRef);
         }
     }
 
-    private void ValidateColumnReferences(IEnumerable<Identifier> columns, string keyName, SourceRef? sourceRef)
+    private void ValidateColumnReferences(IEnumerable<Identifier> columns, string keyName, SourceRef? sourceRef, HashSet<string> columnNames)
     {
         foreach (Identifier column in columns)
         {
-            if (!ColumnNames.Contains(column.Name))
+            if (!columnNames.Contains(column.Name))
             {
                 throw new SqlSyntaxException.IndexColumnNotFound(keyName, Name, column, sourceRef);
             }
@@ -894,7 +942,7 @@ public class PgTableBuilder(
                     });
                     break;
                 case StatementKeyPart.IndexExpression expression:
-                    result.Add(new PgKeyPart.IndexExpression(GetNormalizedExpression(expression.Expression))
+                    result.Add(new PgKeyPart.IndexExpression(_helper.GetNormalizedExpression(expression.Expression))
                     {
                         NormalizedExpression = sqlNormalizer.NormalizeExpression(expression.Expression),
                         Direction = expression.Direction == Direction.Descending ? Direction.Descending : null
@@ -907,23 +955,11 @@ public class PgTableBuilder(
         return result;
     }
 
-    private static IEnumerable<SqlValueList<Identifier>> GetExpressionColumnReferences(Expression expression)
-    {
-        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
-        foreach (ItemRef reference in expression.GetReferencedItems(context))
-        {
-            if (reference is ItemRef.SingleIdentifierRef or ItemRef.CompoundIdentifierRef)
-            {
-                yield return reference.Identifiers;
-            }
-        }
-    }
-
 #pragma warning disable IDE0060 // Remove unused parameter
     private void ValidateExpressionScope(Expression expression, SourceRef? sourceRef)
 #pragma warning restore IDE0060 // Remove unused parameter
     {
-        foreach (SqlValueList<Identifier> identifiers in GetExpressionColumnReferences(expression))
+        foreach (SqlValueList<Identifier> identifiers in TableBuildingHelper.GetExpressionColumnReferences(expression))
         {
             if (identifiers.Count > 1)
             {
@@ -939,32 +975,9 @@ public class PgTableBuilder(
         }
     }
 
-    internal static void ValidateExpressionColumns(Expression expression, PgTable table, NameHandling nameHandling, SourceRef? sourceRef)
-    {
-        foreach (SqlValueList<Identifier> identifiers in GetExpressionColumnReferences(expression))
-        {
-            Identifier column = identifiers[^1];
-            string name = Handle.GetNamePart(column, nameHandling);
-            if (!table.Columns.Any(item => item.Name.Name == name))
-            {
-                throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name, sourceRef);
-            }
-        }
-    }
-
     protected override DataType GetNormalizedDataType(DataType dataType)
     {
         throw new NotImplementedException();
-    }
-
-    protected override Expression GetNormalizedExpression(Expression expression)
-    {
-        return sqlNormalizer.NormalizeExpressionNoFlatten(expression);
-    }
-
-    protected override (Expression Normalized, Expression Flattened) GetNormalizedExpressions(Expression expression)
-    {
-        return (GetNormalizedExpression(expression), sqlNormalizer.NormalizeExpression(expression));
     }
 
     public sealed record PreColumn(ColumnIdentifier Name, DataTypeReference DataType,
