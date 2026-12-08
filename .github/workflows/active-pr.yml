@@ -16,9 +16,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: pip
@@ -30,9 +30,9 @@ jobs:
       - name: Build and validate documentation
         run: mkdocs build --strict
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '26'
 
       - name: Test documentation release policy
         run: node --test .github/scripts/docs-release.test.cjs
@@ -57,6 +57,7 @@ jobs:
       contents: read
     with:
       solution: DatabaseManager.slnx
+      dotnet-version: '11.0.x'
 
   lint-dbman-dev:
     name: Lint dbman-dev
@@ -86,6 +87,7 @@ jobs:
     with:
       solution: solutions/UnitTests.slnx
       project: solutions/UnitTests.slnx
+      dotnet-version: '11.0.x'
       name: unit
       upload-coverage-filter-inputs: false
 
@@ -99,6 +101,7 @@ jobs:
     with:
       solution: DatabaseManager.slnx
       project: DatabaseManager.slnx
+      dotnet-version: '11.0.x'
       name: full-suite
       integration: true
       upload-coverage-filter-inputs: true
@@ -137,6 +140,7 @@ jobs:
       contents: read
       pull-requests: write
     with:
+      dotnet-version: '11.0.x'
       filter-unreachable-coverage: false
       upload-to-codecov: false
     secrets:
@@ -153,6 +157,7 @@ jobs:
       contents: read
       pull-requests: write
     with:
+      dotnet-version: '11.0.x'
       filter-unreachable-coverage: true
       unreachable-coverage-regex: 'throw new (TcfOss\.)?(DatabaseManager\.)?(Core\.)?(Errors\.)?DefensiveGuardException\('
       upload-to-codecov: true
