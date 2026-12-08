@@ -244,68 +244,61 @@ public class ParserState
         int position = Position;
         foreach (KeywordSearchCondition keywordCondition in keywords)
         {
-            switch (keywordCondition)
+            bool matches = keywordCondition switch
             {
-                case KeywordSearchCondition.RequiredKeyword required:
-                {
-                    Keyword keyword = required.Keyword;
-                    bool found = ParseKeyword(keyword);
-                    if (found)
-                    {
-                        (keywordsFound ??= []).Add(keyword);
-                    }
-                    else
-                    {
-                        Position = position;
-                        keywordsFound?.Clear();
-                        return keywordsFound ?? [];
-                    }
-
-                    break;
-                }
-                case KeywordSearchCondition.OneOfKeywords oneOf:
-                {
-                    Keyword[] currKeywords = oneOf.Keywords;
-                    Keyword result = ParseKeywordsAny(currKeywords);
-                    if (result != Keyword.undefined)
-                    {
-                        (keywordsFound ??= []).Add(result);
-                    }
-                    else
-                    {
-                        Position = position;
-                        keywordsFound?.Clear();
-                        return keywordsFound ?? [];
-                    }
-
-                    break;
-                }
-                case KeywordSearchCondition.OptionalKeyword optional:
-                {
-                    Keyword currKeyword = optional.Keyword;
-                    bool found = ParseKeyword(currKeyword);
-                    if (found)
-                    {
-                        (keywordsFound ??= []).Add(currKeyword);
-                    }
-
-                    break;
-                }
-                case KeywordSearchCondition.OptionalKeywordSequence seq:
-                {
-                    Keyword[] currKeywords = seq.Keywords;
-                    bool found = ParseKeywordsAll(currKeywords);
-                    if (found && currKeywords.Length > 0)
-                    {
-                        (keywordsFound ??= []).AddRange(currKeywords);
-                    }
-
-                    break;
-                }
+                KeywordSearchCondition.RequiredKeyword required => ParseRequired(required.Keyword),
+                KeywordSearchCondition.OneOfKeywords oneOf => ParseOneOf(oneOf.Keywords),
+                KeywordSearchCondition.OptionalKeyword optional => ParseOptional(optional.Keyword),
+                KeywordSearchCondition.OptionalKeywordSequence seq => ParseOptionalSequence(seq.Keywords),
+            };
+            if (!matches)
+            {
+                Position = position;
+                keywordsFound?.Clear();
+                return keywordsFound ?? [];
             }
         }
 
         return keywordsFound ?? [];
+
+        bool ParseRequired(Keyword keyword)
+        {
+            if (!ParseKeyword(keyword))
+            {
+                return false;
+            }
+            (keywordsFound ??= []).Add(keyword);
+            return true;
+        }
+
+        bool ParseOneOf(Keyword[] candidates)
+        {
+            Keyword result = ParseKeywordsAny(candidates);
+            if (result == Keyword.undefined)
+            {
+                return false;
+            }
+            (keywordsFound ??= []).Add(result);
+            return true;
+        }
+
+        bool ParseOptional(Keyword keyword)
+        {
+            if (ParseKeyword(keyword))
+            {
+                (keywordsFound ??= []).Add(keyword);
+            }
+            return true;
+        }
+
+        bool ParseOptionalSequence(Keyword[] sequence)
+        {
+            if (ParseKeywordsAll(sequence) && sequence.Length > 0)
+            {
+                (keywordsFound ??= []).AddRange(sequence);
+            }
+            return true;
+        }
     }
 
     public bool ConsumeTokenIs<T>() where T : Token

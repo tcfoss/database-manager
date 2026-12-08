@@ -30,12 +30,12 @@ internal static class CreateTableFormatter
         manager.IncreaseIndent();
 
         writer.FormatDelimitedLines(columns, manager, delimiter: ",");
-        if (columns.Any() && constraints.Any())
+        if (columns.Count > 0 && constraints.Count > 0)
         {
             writer.WriteLine(",");
         }
 
-        if (constraints.Any())
+        if (constraints.Count > 0)
         {
             writer.FormatDelimitedLines(constraints, manager, delimiter: ",");
         }

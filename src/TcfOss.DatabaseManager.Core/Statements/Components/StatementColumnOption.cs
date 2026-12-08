@@ -265,11 +265,11 @@ public abstract record StatementColumnOption() : IWriteSql, IHaveDuplicateCheckK
         }
     }
 
-    public abstract record Generated() : StatementColumnOption
+    public closed record Generated() : StatementColumnOption
     {
         public override string DuplicateCheckKey => "GENERATED";
 
-        public record PgIdentity(bool Always, SqlValueList<PgStatementSequenceOption>? Options = null) : Generated
+        public sealed record PgIdentity(bool Always, SqlValueList<PgStatementSequenceOption>? Options = null) : Generated
         {
             public override void ToSql(SqlTextWriter writer)
             {
@@ -281,7 +281,7 @@ public abstract record StatementColumnOption() : IWriteSql, IHaveDuplicateCheckK
             }
         }
 
-        public record AsExpression(Expression Expression, GenerationMode Mode, bool UseGeneratedAlways, bool ModeGiven, bool StoredAsPersistent) : Generated
+        public sealed record AsExpression(Expression Expression, GenerationMode Mode, bool UseGeneratedAlways, bool ModeGiven, bool StoredAsPersistent) : Generated
         {
             public override void ToSql(SqlTextWriter writer)
             {

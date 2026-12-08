@@ -20,7 +20,7 @@ public class DatabaseObjectDict<TVal>
 
     public DatabaseObjectDict(DatabaseObjectDict<TVal> previous) : this(previous._nameHandling)
     {
-        _dict = new ValueDict<ObjectHandle, TVal>(previous._dict);
+        _dict = [with(previous._dict)];
     }
 
     public DatabaseObjectDict(ValueDict<ObjectHandle, TVal> source, NameHandling nameHandling = NameHandling.None)
@@ -32,7 +32,7 @@ public class DatabaseObjectDict<TVal>
     public DatabaseObjectDict(IEnumerable<KeyValuePair<ObjectHandle, TVal>> source, NameHandling nameHandling = NameHandling.None)
     {
         _nameHandling = nameHandling;
-        _dict = new ValueDict<ObjectHandle, TVal>(source);
+        _dict = [with(source)];
     }
 
     public TVal this[ObjectHandle key]

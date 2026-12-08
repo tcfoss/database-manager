@@ -10,7 +10,6 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
-using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -1988,21 +1987,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void FunctionReturn_UnknownManualVariant_IsExplicitlyRejected()
-    {
-        var function = Assert.IsType<CreateFunction>(ParseStatement("CREATE FUNCTION f() RETURNS INT RETURN 1")) with
-        {
-            ReturnType = new UnknownFunctionReturn()
-        };
-        var builder = CreateBuilder();
-        builder.ProcessStatements([function], GetSchema(), 0);
-
-        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
-        Assert.Equal("PostgreSQL", exception.Dialect);
-        Assert.Contains("function return shape", exception.Clause);
-    }
-
-    [Fact]
     public void TriggerModel_EmitsCanonicalFunctionAndStringArguments()
     {
         ObjectIdentifier table = ObjectIdentifier.FromStrings("catalog", "app", "items");
@@ -2374,8 +2358,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("IF NOT EXISTS")]
     [InlineData("long argument")]
     [InlineData("boolean argument")]
-    [InlineData("unknown event")]
-    [InlineData("unknown quantifier")]
     [InlineData("unsupported WHEN")]
     [InlineData("function without argument list")]
     public void ToDefinition_ValidatesManuallyConstructedTriggerSyntax(string scenario)
@@ -2400,8 +2382,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             "IF NOT EXISTS" => original with { IfNotExists = true },
             "long argument" => original with { Body = execute with { Arguments = [new PgStatementTriggerArgument.Literal(new Value.Number("1", true))] } },
             "boolean argument" => original with { Body = execute with { Arguments = [new PgStatementTriggerArgument.Literal(new Value.Boolean(true))] } },
-            "unknown event" => original with { Events = [new UnknownTriggerEvent()] },
-            "unknown quantifier" => original with { ExecutionQuantifier = new UnknownTriggerQuantifier() },
             "unsupported WHEN" => original with { PgOptions = new PgStatementTriggerOptions { When = new Wildcard() } },
             "function without argument list" => original with
             {
@@ -2835,20 +2815,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal("TRIGGER \"Audit\" ON \"app\".\"items\"", statementTarget.ToSql());
         Assert.Equal("COMMENT ON TRIGGER \"Audit\" ON \"app\".\"items\" IS 'trigger'",
             new CommentOn(statementTarget, new Value.SingleQuotedString("trigger")).ToSql());
-    }
-
-    [Fact]
-    public void ToDefinition_RejectsUnknownManualCommentTargetWithoutInventingReferences()
-    {
-        var parsed = Assert.IsType<CommentOn>(ParseStatement("COMMENT ON TABLE items IS NULL"));
-        var comment = parsed with { Target = new UnknownCommentTarget() };
-        var builder = CreateBuilder();
-        builder.ProcessStatements([comment], GetSchema(), 50);
-
-        Assert.Empty(comment.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
-        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
-
-        Assert.Equal(50, exception.ObjectSourceRef?.SourceId);
     }
 
     [Fact]
@@ -7019,48 +6985,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     private static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null)
     {
         return new PgDefinitionBuilder(PgTestConfig.GetTestConfig(), sourceManager ?? new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
-    }
-
-    private sealed record UnknownCommentTarget : PgStatementCommentTarget
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void FormatSql(SqlTextWriter writer, FormatManager manager)
-        {
-            throw new NotSupportedException();
-        }
-    }
-
-    private sealed record UnknownTriggerEvent : TriggerEvent
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            throw new NotSupportedException();
-        }
-    }
-
-    private sealed record UnknownTriggerQuantifier : TriggerExecutionQuantifier
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            throw new NotSupportedException();
-        }
-    }
-
-    private sealed record UnknownFunctionReturn : StatementFunctionReturn
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            throw new NotSupportedException();
-        }
-
-        public override void FormatSql(SqlTextWriter writer, FormatManager manager)
-        {
-            throw new NotSupportedException();
-        }
     }
 
     private sealed class NameInspectingBuilder(PgConfig config)

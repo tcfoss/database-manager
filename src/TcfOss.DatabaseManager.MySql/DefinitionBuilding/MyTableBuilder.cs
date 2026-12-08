@@ -353,12 +353,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
 
     private static SqlValueList<Identifier> NormalizeIdentifierQuotations(SqlValueList<Identifier> identifiers, QuoteStyle quoteStyle)
     {
-        SqlValueList<Identifier> normalized = new(identifiers.Count);
-        foreach (Identifier id in identifiers)
-        {
-            normalized.Add(id.ToSimpleIdentifier(quoteStyle));
-        }
-        return normalized;
+        return identifiers.Map(id => id.ToSimpleIdentifier(quoteStyle));
     }
 
     private Direction? GetIndexDirection(Direction? direction, string indexMethod, string? keyName)
@@ -380,37 +375,44 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         SqlValueList<MyKeyPart> normalized = [];
         foreach (StatementKeyPart part in keyParts)
         {
-            switch (part)
+            normalized.Add(part switch
             {
-                case StatementKeyPart.Column col:
-                {
-                    Identifier normalizedName = col.Name.ToSimpleIdentifier(quoteStyle);
-                    Direction? direction = GetIndexDirection(col.Direction, indexMethod, keyName);
-                    normalized.Add(new MyKeyPart.Column(normalizedName, col.Length, direction));
-                    break;
-                }
-                case StatementKeyPart.IndexExpression expr:
-                {
-                    // The outer Nested wrapper is semantically required by MySQL functional index syntax:
-                    // it marks the column as an expression rather than a plain column name, so it must be
-                    // preserved. Only normalize the inner expression.
-                    Expression normalizedExpr = expr.Expression is Nested outerNested
-                        ? new Nested(_expressionNormalizer.NormalizeExpression(outerNested.Expression))
-                        : _expressionNormalizer.NormalizeExpression(expr.Expression);
-                    Direction? direction = GetIndexDirection(expr.Direction, indexMethod, keyName);
-                    normalized.Add(new MyKeyPart.IndexExpression(normalizedExpr, direction));
-                    break;
-                }
-                default:
-                    throw new DefensiveGuardException(true, "key part type", part.GetType());
-            }
+                StatementKeyPart.Column col => NormalizeColumn(col),
+                StatementKeyPart.IndexExpression expr => NormalizeExpression(expr)
+            });
         }
         return normalized;
+
+        MyKeyPart.Column NormalizeColumn(StatementKeyPart.Column col)
+        {
+            Identifier normalizedName = col.Name.ToSimpleIdentifier(quoteStyle);
+            Direction? direction = GetIndexDirection(col.Direction, indexMethod, keyName);
+            return new MyKeyPart.Column(normalizedName, col.Length, direction);
+        }
+
+        MyKeyPart.IndexExpression NormalizeExpression(StatementKeyPart.IndexExpression expr)
+        {
+            // The outer Nested wrapper is semantically required by MySQL functional index syntax:
+            // it marks the column as an expression rather than a plain column name, so it must be
+            // preserved. Only normalize the inner expression.
+            Expression normalizedExpr = expr.Expression is Nested outerNested
+                ? new Nested(_expressionNormalizer.NormalizeExpression(outerNested.Expression))
+                : _expressionNormalizer.NormalizeExpression(expr.Expression);
+            Direction? direction = GetIndexDirection(expr.Direction, indexMethod, keyName);
+            return new MyKeyPart.IndexExpression(normalizedExpr, direction);
+        }
     }
 
     private ColumnOption.Generated.AsExpression NormalizeGenerated(StatementColumnOption.Generated givenGenerated, SourceRef? sourceRef)
     {
-        if (givenGenerated is StatementColumnOption.Generated.AsExpression gen)
+        return givenGenerated switch
+        {
+            StatementColumnOption.Generated.AsExpression gen => NormalizeExpression(gen),
+            StatementColumnOption.Generated.PgIdentity identity => throw new SqlSyntaxException.UnsupportedDialectClause(
+                config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL", $"generated column option {identity.GetType().Name}", sourceRef)
+        };
+
+        ColumnOption.Generated.AsExpression NormalizeExpression(StatementColumnOption.Generated.AsExpression gen)
         {
             (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(gen.Expression);
             return new ColumnOption.Generated.AsExpression(normalized, gen.Mode)
@@ -418,8 +420,6 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
                 NormalizedExpression = flattened
             };
         }
-        string dialect = config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL";
-        throw new SqlSyntaxException.UnsupportedDialectClause(dialect, $"generated column option {givenGenerated.GetType().Name}", sourceRef);
     }
 
     private MyPrimaryKey ConvertColumnPrimaryKey(StatementColumnOption.PrimaryKey primaryKey, ColumnIdentifier columnName, SourceRef? sourceRef = null)

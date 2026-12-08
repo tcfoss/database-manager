@@ -8,7 +8,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record TableFactor() : IWriteSql, IAddTablesToContext
+public closed record TableFactor() : IWriteSql, IAddTablesToContext
 {
     public Identifier? Alias { get; init; }
     public SqlValueList<Identifier>? AliasColumns { get; init; }
@@ -61,7 +61,7 @@ public abstract record TableFactor() : IWriteSql, IAddTablesToContext
         pseudoTableSet.AddLocalSource(sourceName, source, Alias?.Name);
     }
 
-    public record Table(ObjectName Name) : TableFactor
+    public sealed record Table(ObjectName Name) : TableFactor
     {
         /// <summary>
         /// Provider-specific table hints (T-SQL <c>WITH (NOLOCK, ...)</c>).
@@ -126,7 +126,7 @@ public abstract record TableFactor() : IWriteSql, IAddTablesToContext
         }
     }
 
-    public record TableFunction(TableFunctionCall Function) : TableFactor
+    public sealed record TableFunction(TableFunctionCall Function) : TableFactor
     {
         public bool WithOrdinality { get; init; }
 
@@ -163,7 +163,7 @@ public abstract record TableFactor() : IWriteSql, IAddTablesToContext
         }
     }
 
-    public record RowsFrom(SqlValueList<TableFunctionCall> Functions) : TableFactor
+    public sealed record RowsFrom(SqlValueList<TableFunctionCall> Functions) : TableFactor
     {
         public bool WithOrdinality { get; init; }
 
@@ -209,7 +209,7 @@ public abstract record TableFactor() : IWriteSql, IAddTablesToContext
         }
     }
 
-    public record Derived(Select SubQuery) : TableFactor
+    public sealed record Derived(Select SubQuery) : TableFactor
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -246,7 +246,7 @@ public abstract record TableFactor() : IWriteSql, IAddTablesToContext
         }
     }
 
-    public record NestedJoin() : TableFactor
+    public sealed record NestedJoin() : TableFactor
     {
         public required TableWithJoins TableWithJoins { get; init; }
 

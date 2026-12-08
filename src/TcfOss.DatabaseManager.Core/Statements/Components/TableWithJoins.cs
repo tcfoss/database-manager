@@ -15,7 +15,7 @@ public record TableWithJoins(TableFactor Relation) : IWriteSql, IAddTablesToCont
     {
         Relation.ToSql(writer);
 
-        if (Joins?.Any() ?? false)
+        if (Joins?.Count > 0)
         {
             foreach (Join join in Joins)
             {
@@ -28,7 +28,7 @@ public record TableWithJoins(TableFactor Relation) : IWriteSql, IAddTablesToCont
     {
         Relation.FormatSql(writer, manager);
 
-        if (Joins.SafeAny())
+        if (Joins?.Count > 0)
         {
             writer.WriteLine();
             Joins.ForEach(x => x.FormatSql(writer, manager));
@@ -40,7 +40,7 @@ public record TableWithJoins(TableFactor Relation) : IWriteSql, IAddTablesToCont
     {
         Relation.AddTablesToContext(pseudoTableSet, sourceRef);
 
-        if (Joins.SafeAny())
+        if (Joins?.Count > 0)
         {
             Joins?.ForEach(x => x.AddTablesToContext(pseudoTableSet, sourceRef));
         }

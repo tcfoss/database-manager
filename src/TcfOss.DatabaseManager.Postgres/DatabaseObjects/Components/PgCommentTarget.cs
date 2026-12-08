@@ -6,11 +6,11 @@ using TcfOss.DatabaseManager.Core.Statements.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public abstract record PgCommentTarget
+public closed record PgCommentTarget
 {
     public abstract PgStatementCommentTarget ToStatementTarget();
 
-    public record DatabaseObject(PgCommentObjectType ObjectType, ObjectIdentifier Name) : PgCommentTarget
+    public sealed record DatabaseObject(PgCommentObjectType ObjectType, ObjectIdentifier Name) : PgCommentTarget
     {
         public override PgStatementCommentTarget ToStatementTarget()
         {
@@ -18,7 +18,7 @@ public abstract record PgCommentTarget
         }
     }
 
-    public record Column(ObjectIdentifier Table, Identifier Name) : PgCommentTarget
+    public sealed record Column(ObjectIdentifier Table, Identifier Name) : PgCommentTarget
     {
         public override PgStatementCommentTarget ToStatementTarget()
         {
@@ -26,7 +26,7 @@ public abstract record PgCommentTarget
         }
     }
 
-    public record Routine(PgCommentObjectType ObjectType, ObjectIdentifier Name, SqlValueList<DataType> ArgumentTypes) : PgCommentTarget
+    public sealed record Routine(PgCommentObjectType ObjectType, ObjectIdentifier Name, SqlValueList<DataType> ArgumentTypes) : PgCommentTarget
     {
         public override PgStatementCommentTarget ToStatementTarget()
         {
@@ -35,7 +35,7 @@ public abstract record PgCommentTarget
         }
     }
 
-    public record Trigger(ObjectIdentifier Table, Identifier Name) : PgCommentTarget
+    public sealed record Trigger(ObjectIdentifier Table, Identifier Name) : PgCommentTarget
     {
         public override PgStatementCommentTarget ToStatementTarget()
         {

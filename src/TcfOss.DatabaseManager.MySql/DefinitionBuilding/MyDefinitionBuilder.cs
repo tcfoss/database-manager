@@ -46,10 +46,10 @@ public partial class MyDefinitionBuilder
         _expressionNormalizer = new MyNormalizer(config, ComponentNormalizer);
         _validationHelper = new ValidationHelper(logger);
 
-        _procedures = new DatabaseObjectDict<MyStoredProcedure>(config.NameHandling);
-        _functions = new DatabaseObjectDict<MyStoredFunction>(config.NameHandling);
-        _preViews = new DatabaseObjectDict<MyPreView>(config.NameHandling);
-        _events = new DatabaseObjectDict<MyEvent>(config.NameHandling);
+        _procedures = [with(config.NameHandling)];
+        _functions = [with(config.NameHandling)];
+        _preViews = [with(config.NameHandling)];
+        _events = [with(config.NameHandling)];
 
         foreach (MySchemaMapping schemaMapping in config.Schemas.Values)
         {
@@ -380,23 +380,14 @@ public partial class MyDefinitionBuilder
                 throw new SqlSyntaxException.CreateIndexUnknownTable(tableId, sourceRef);
             }
 
-            switch (statement)
+            StatementTableConstraint constraint = statement switch
             {
-                case CreateIndex.Unique u:
-                    tableBuilder.AddUniqueKey(u.ToStatementConstraint(), sourceRef);
-                    break;
-                case CreateIndex.Standard s:
-                    tableBuilder.AddKey(s.ToStatementConstraint(), sourceRef);
-                    break;
-                case CreateIndex.FullText f:
-                    tableBuilder.AddKey(f.ToStatementConstraint(), sourceRef);
-                    break;
-                case CreateIndex.Spatial sp:
-                    tableBuilder.AddKey(sp.ToStatementConstraint(), sourceRef);
-                    break;
-                default:
-                    throw new SqlSyntaxException.CreateIndexUnexpectedType(statement.GetType().Name, sourceRef);
-            }
+                CreateIndex.Unique u => u.ToStatementConstraint(),
+                CreateIndex.Standard s => s.ToStatementConstraint(),
+                CreateIndex.FullText f => f.ToStatementConstraint(),
+                CreateIndex.Spatial sp => sp.ToStatementConstraint()
+            };
+            tableBuilder.AddIndexOrConstraint(constraint, sourceRef);
         }
         _pendingIndexes.Clear();
     }

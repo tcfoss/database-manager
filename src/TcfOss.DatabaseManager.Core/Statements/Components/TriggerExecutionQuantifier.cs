@@ -4,7 +4,7 @@ using TcfOss.DatabaseManager.Core.Statements.Attributes;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record TriggerExecutionQuantifier : IWriteSql
+public closed record TriggerExecutionQuantifier : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public void FormatSql(SqlTextWriter writer, FormatManager manager)
@@ -12,7 +12,7 @@ public abstract record TriggerExecutionQuantifier : IWriteSql
         ToSql(writer);
     }
 
-    public record ForEach(TriggerForEachType Type) : TriggerExecutionQuantifier
+    public sealed record ForEach(TriggerForEachType Type) : TriggerExecutionQuantifier
     {
         public bool UseEach { get; init; } = true;
 

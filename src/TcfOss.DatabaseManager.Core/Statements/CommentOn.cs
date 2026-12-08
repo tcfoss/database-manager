@@ -28,11 +28,11 @@ public record CommentOn(PgStatementCommentTarget Target, Value Comment) : Statem
         ObjectName? name = Target switch
         {
             PgStatementCommentTarget.DatabaseObject databaseObject => databaseObject.Name,
-            PgStatementCommentTarget.Column { Name.Values.Count: > 1 } column => new ObjectName([.. column.Name.Values[..^1]]),
+            PgStatementCommentTarget.Column column => column.Name.Values.Count > 1 ? new ObjectName([.. column.Name.Values[..^1]]) : null,
             PgStatementCommentTarget.Routine routine => routine.Name,
             PgStatementCommentTarget.Trigger trigger => trigger.OnTable,
-            _ => null
         };
+
         if (name != null)
         {
             ItemRef? reference = Target is PgStatementCommentTarget.Routine

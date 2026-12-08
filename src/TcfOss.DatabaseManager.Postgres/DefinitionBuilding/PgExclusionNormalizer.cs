@@ -48,16 +48,12 @@ public class PgExclusionNormalizer(INormalizeComponents componentNormalizer, INo
     {
         PgKeyPart normalized = key switch
         {
-            StatementKeyPart.Column { Length: null } column => new PgKeyPart.Column(componentNormalizer.NormalizeSingleIdentifier(column.Name))
-            {
-                Direction = column.Direction
-            },
+            StatementKeyPart.Column column => NormalizeColumn(column),
             StatementKeyPart.IndexExpression expression => new PgKeyPart.IndexExpression(sqlNormalizer.NormalizeExpressionNoFlatten(expression.Expression))
             {
                 Direction = expression.Direction,
                 NormalizedExpression = sqlNormalizer.NormalizeExpression(expression.Expression)
             },
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "EXCLUDE index column prefix lengths", sourceRef)
         };
 
         Direction? direction = normalized.Direction;
@@ -79,6 +75,18 @@ public class PgExclusionNormalizer(INormalizeComponents componentNormalizer, INo
             NullsOrder = nullsOrder,
             OperatorClass = NormalizeOperatorClass(key.OperatorClass, sourceRef)
         };
+
+        PgKeyPart.Column NormalizeColumn(StatementKeyPart.Column column)
+        {
+            if (column.Length != null)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "EXCLUDE index column prefix lengths", sourceRef);
+            }
+            return new PgKeyPart.Column(componentNormalizer.NormalizeSingleIdentifier(column.Name))
+            {
+                Direction = column.Direction
+            };
+        }
     }
 
     private PgKeyPart.OperatorClassOptions? NormalizeOperatorClass(PgStatementOperatorClass? options, SourceRef? sourceRef)

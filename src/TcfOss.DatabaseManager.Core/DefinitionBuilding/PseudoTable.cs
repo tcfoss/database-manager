@@ -29,7 +29,7 @@ public record PseudoTable(string Name, ObjectIdentifier? Identifier, List<string
             return this;
         }
 
-        List<string> renamedItems = new(Math.Max(aliases.Count, SelectableItems.Count));
+        List<string> renamedItems = [with(Math.Max(aliases.Count, SelectableItems.Count))];
         foreach (Identifier alias in aliases)
         {
             renamedItems.Add(alias.Name);

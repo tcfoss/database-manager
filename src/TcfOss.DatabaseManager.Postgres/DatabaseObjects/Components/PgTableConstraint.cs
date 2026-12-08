@@ -8,13 +8,13 @@ using TcfOss.DatabaseManager.Core.Statements.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public abstract record PgTableConstraint(Identifier Name)
+public closed record PgTableConstraint(Identifier Name)
 {
     public PgConstraintOptions Options { get; init; } = new();
 
     public abstract StatementTableConstraint ToStatementConstraint(bool removeOptionalElements);
 
-    public record Unique(SqlValueList<Identifier> Columns, Identifier Name) : PgTableConstraint(Name)
+    public sealed record Unique(SqlValueList<Identifier> Columns, Identifier Name) : PgTableConstraint(Name)
     {
         public IncludedColumns? IncludedColumns { get; init; }
         public bool NullsDistinct { get; init; } = true;
@@ -32,7 +32,7 @@ public abstract record PgTableConstraint(Identifier Name)
         }
     }
 
-    public record ForeignKey(SqlValueList<Identifier> Columns, ObjectIdentifier ReferencedTable,
+    public sealed record ForeignKey(SqlValueList<Identifier> Columns, ObjectIdentifier ReferencedTable,
         SqlValueList<Identifier> ReferencedColumns, Identifier Name) : PgTableConstraint(Name)
     {
         public ReferentialAction? OnDelete { get; init; }
@@ -49,11 +49,11 @@ public abstract record PgTableConstraint(Identifier Name)
         }
     }
 
-    public record Check(Expression Expression, Identifier Name) : PgTableConstraint(Name)
+    public sealed record Check(Expression Expression, Identifier Name) : PgTableConstraint(Name)
     {
         public Expression NormalizedExpression { get; init; } = Expression;
 
-        public virtual bool Equals(Check? other)
+        public bool Equals(Check? other)
         {
             return other is not null && base.Equals(other)
                 && NormalizedExpression == other.NormalizedExpression;
@@ -73,7 +73,7 @@ public abstract record PgTableConstraint(Identifier Name)
         }
     }
 
-    public record Exclusion(SqlValueList<Exclusion.Element> Elements, Identifier Name) : PgTableConstraint(Name)
+    public sealed record Exclusion(SqlValueList<Exclusion.Element> Elements, Identifier Name) : PgTableConstraint(Name)
     {
         public PgBackingIndex BackingIndex { get; init; } = new();
         public IndexMethod Method { get; init; } = IndexMethod.Default;
@@ -81,7 +81,7 @@ public abstract record PgTableConstraint(Identifier Name)
         public Expression? Predicate { get; init; }
         public Expression? NormalizedPredicate { get; init; }
 
-        public virtual bool Equals(Exclusion? other)
+        public bool Equals(Exclusion? other)
         {
             return other is not null && base.Equals(other)
                 && Elements.Equals(other.Elements) && BackingIndex == other.BackingIndex

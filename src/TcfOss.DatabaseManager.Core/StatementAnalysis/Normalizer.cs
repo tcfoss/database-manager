@@ -45,7 +45,6 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             FunctionArgumentExpression.Wildcard => expression,
             FunctionArgumentExpression.QualifiedWildcard qw => new FunctionArgumentExpression.QualifiedWildcard(ComponentNormalizer.NormalizeObjectName(qw.Name)),
             FunctionArgumentExpression.FunctionExpression fe => new FunctionArgumentExpression.FunctionExpression(NormalizeExpression(fe.Expression, inSelect: inSelect, flatten: flatten)),
-            _ => throw new DefensiveGuardException(true, "function argument expression type", expression.GetType())
         };
     }
 
@@ -56,7 +55,6 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             FunctionArgument.Unnamed un => new FunctionArgument.Unnamed(NormalizeFunctionArgumentExpression(un.Argument, inSelect: inSelect, flatten: flatten)),
             FunctionArgument.Named named => new FunctionArgument.Named(ComponentNormalizer.NormalizeSingleIdentifier(named.Name), NormalizeFunctionArgumentExpression(named.Argument, inSelect: inSelect, flatten: flatten), named.Operator),
             FunctionArgument.Variadic variadic => new FunctionArgument.Variadic(NormalizeFunctionArgument(variadic.Argument, inSelect, flatten)),
-            _ => throw new DefensiveGuardException(true, "function argument type", arg.GetType())
         };
     }
 
@@ -525,7 +523,6 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             TableFactor.NestedJoin n => NormalizeTableFactor(n, flatten),
             TableFactor.TableFunction function => NormalizeTableFactor(function, flatten),
             TableFactor.RowsFrom rows => NormalizeTableFactor(rows, flatten),
-            _ => throw new DefensiveGuardException(true, "table factor type", table.GetType())
         };
     }
 
@@ -892,8 +889,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             {
                 Count = NormalizeNullableExpression(pagination.Count, inSelect: true, flatten: flatten),
                 Offset = NormalizeNullableExpression(pagination.Offset, inSelect: true, flatten: flatten)
-            },
-            _ => throw new NotImplementedException()
+            }
         };
     }
 

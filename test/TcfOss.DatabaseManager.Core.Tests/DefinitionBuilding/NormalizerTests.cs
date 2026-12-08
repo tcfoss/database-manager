@@ -1339,16 +1339,6 @@ public class NormalizerTests
     }
 
     [Fact]
-    public void UnknownLimit_HasNoKnownReferencesAndCannotBeNormalized()
-    {
-        Select select = GetNormalizedSelect("SELECT 1 AS result", usePseudoTables: false);
-        var limit = new UnknownLimit();
-
-        Assert.Empty(limit.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
-        Assert.Throws<NotImplementedException>(() => GetNormalizedSelect(select with { Limit = limit }, usePseudoTables: false));
-    }
-
-    [Fact]
     public void CteNormalization_RejectsUnsupportedStatementBodies()
     {
         var parser = new TextParser(new GenericLexer(), new Parser());
@@ -1397,13 +1387,5 @@ public class NormalizerTests
 
         Assert.Equal(expected, normalizationError.ObjectSourceRef);
         Assert.Equal(expected, inferenceError.ObjectSourceRef);
-    }
-
-    private sealed record UnknownLimit : Limit
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            writer.Write("LIMIT CUSTOM");
-        }
     }
 }

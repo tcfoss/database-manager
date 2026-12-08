@@ -5,12 +5,12 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record PgStatementCommentTarget : IWriteSql
+public closed record PgStatementCommentTarget : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
 
-    public record DatabaseObject(PgCommentObjectType ObjectType, ObjectName Name) : PgStatementCommentTarget
+    public sealed record DatabaseObject(PgCommentObjectType ObjectType, ObjectName Name) : PgStatementCommentTarget
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -24,7 +24,7 @@ public abstract record PgStatementCommentTarget : IWriteSql
         }
     }
 
-    public record Column(ObjectName Name) : PgStatementCommentTarget
+    public sealed record Column(ObjectName Name) : PgStatementCommentTarget
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -38,7 +38,7 @@ public abstract record PgStatementCommentTarget : IWriteSql
         }
     }
 
-    public record Routine(PgCommentObjectType ObjectType, ObjectName Name,
+    public sealed record Routine(PgCommentObjectType ObjectType, ObjectName Name,
         SqlValueList<StatementRoutineParameter>? Parameters) : PgStatementCommentTarget
     {
         public override void ToSql(SqlTextWriter writer)
@@ -70,7 +70,7 @@ public abstract record PgStatementCommentTarget : IWriteSql
         }
     }
 
-    public record Trigger(Identifier Name, ObjectName OnTable) : PgStatementCommentTarget
+    public sealed record Trigger(Identifier Name, ObjectName OnTable) : PgStatementCommentTarget
     {
         public override void ToSql(SqlTextWriter writer)
         {

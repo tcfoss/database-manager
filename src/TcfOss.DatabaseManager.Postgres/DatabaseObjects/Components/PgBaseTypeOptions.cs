@@ -7,7 +7,7 @@ using Option = TcfOss.DatabaseManager.Core.Statements.Components.PgStatementBase
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public record PgBaseTypeOptions(ObjectName Input, ObjectName Output)
+public sealed record PgBaseTypeOptions(ObjectName Input, ObjectName Output)
 {
     public ObjectName? Receive { get; init; }
     public ObjectName? Send { get; init; }

@@ -21,34 +21,38 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
-        switch (target)
+        return target switch
         {
-            case PgStatementCommentTarget.DatabaseObject databaseObject:
-                return ResolveObject(databaseObject, schema, source);
-            case PgStatementCommentTarget.Column column:
-                if (column.Name.Values.Count < 2)
-                {
-                    throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
-                }
-                var tableName = new ObjectName([.. column.Name.Values[..^1]]);
-                PgTable table = ResolveTable(tableName, schema, source);
-                Identifier columnName = column.Name.Values[^1];
-                Handle columnHandle = Handle.Create(columnName, _config.NameHandling);
-                PgColumn resolved = table.Columns.FirstOrDefault(item => Handle.Create(item.Name, _config.NameHandling) == columnHandle)
-                    ?? throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
-                return new PgCommentTarget.Column(table.Name, resolved.Name);
-            case PgStatementCommentTarget.Routine routine:
-                return ResolveRoutine(routine, schema, source);
-            case PgStatementCommentTarget.Trigger trigger:
-                PgTable onTable = ResolveTable(trigger.OnTable, schema, source);
-                if (_definition.Triggers.TryGetValue(onTable.Name, out DatabaseComponentDict<PgTrigger>? triggers)
-                    && triggers.TryGetValue(Handle.Create(trigger.Name, _config.NameHandling), out PgTrigger? resolvedTrigger))
-                {
-                    return new PgCommentTarget.Trigger(onTable.Name, resolvedTrigger.Name.ToSimpleIdentifier());
-                }
-                throw new SqlSyntaxException.SelectIdentifierNotFound(trigger.ToSql(), source);
-            default:
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "COMMENT ON " + target.GetType().Name, source);
+            PgStatementCommentTarget.DatabaseObject databaseObject => ResolveObject(databaseObject, schema, source),
+            PgStatementCommentTarget.Column column => ResolveColumn(column),
+            PgStatementCommentTarget.Routine routine => ResolveRoutine(routine, schema, source),
+            PgStatementCommentTarget.Trigger trigger => ResolveTrigger(trigger)
+        };
+
+        PgCommentTarget.Column ResolveColumn(PgStatementCommentTarget.Column column)
+        {
+            if (column.Name.Values.Count < 2)
+            {
+                throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
+            }
+            var tableName = new ObjectName([.. column.Name.Values[..^1]]);
+            PgTable table = ResolveTable(tableName, schema, source);
+            Identifier columnName = column.Name.Values[^1];
+            Handle columnHandle = Handle.Create(columnName, _config.NameHandling);
+            PgColumn resolved = table.Columns.FirstOrDefault(item => Handle.Create(item.Name, _config.NameHandling) == columnHandle)
+                ?? throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
+            return new PgCommentTarget.Column(table.Name, resolved.Name);
+        }
+
+        PgCommentTarget.Trigger ResolveTrigger(PgStatementCommentTarget.Trigger trigger)
+        {
+            PgTable onTable = ResolveTable(trigger.OnTable, schema, source);
+            if (_definition.Triggers.TryGetValue(onTable.Name, out DatabaseComponentDict<PgTrigger>? triggers)
+                && triggers.TryGetValue(Handle.Create(trigger.Name, _config.NameHandling), out PgTrigger? resolvedTrigger))
+            {
+                return new PgCommentTarget.Trigger(onTable.Name, resolvedTrigger.Name.ToSimpleIdentifier());
+            }
+            throw new SqlSyntaxException.SelectIdentifierNotFound(trigger.ToSql(), source);
         }
     }
 

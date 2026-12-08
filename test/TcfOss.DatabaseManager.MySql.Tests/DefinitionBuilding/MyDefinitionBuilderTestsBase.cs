@@ -1930,43 +1930,6 @@ public abstract class MyDefinitionBuilderTestsBase
         Assert.Equal("location", spCol.Name.Name);
     }
 
-    [Fact]
-    public void CreateIndex_FakeType_Throws()
-    {
-        var statementText = """
-        CREATE TABLE mytable (
-            id INT NOT NULL
-        );
-        """;
-        var statements = TextParser.ParseText(statementText);
-
-        DefinitionBuilder.ProcessStatements(statements, Schema, 0);
-
-        var fakeCreateIndex = new CreateFakeIndex(new ObjectName(new Identifier("mytable")))
-        {
-            Meta = new MetaData
-            {
-                Start = 0,
-                End = 0
-            }
-        };
-
-        DefinitionBuilder.ProcessStatements(new[] { fakeCreateIndex }, Schema, 0);
-
-        Assert.Throws<SqlSyntaxException.CreateIndexUnexpectedType>(() =>
-        {
-            DefinitionBuilder.ToDefinition();
-        });
-    }
-
-    private record CreateFakeIndex(ObjectName TableName) : CreateIndex(TableName, [], null)
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            throw new NotImplementedException();
-        }
-    }
-
     [Theory]
     [InlineData("DATABASE")]
     [InlineData("SCHEMA")]
@@ -2832,7 +2795,7 @@ public abstract class MyDefinitionBuilderTestsBase
     public void CreateTable_UnsupportedGeneratedOption_ThrowsSyntaxError()
     {
         var table = new CreateTable(new ObjectName(new Identifier("mytable")),
-            [new StatementColumn.Typed(new Identifier("val"), new DataType.Int(), [new UnsupportedGeneratedOption()])], [])
+            [new StatementColumn.Typed(new Identifier("val"), new DataType.Int(), [new StatementColumnOption.Generated.PgIdentity(true)])], [])
         {
             Meta = { Start = 0, End = 10 }
         };
@@ -2840,7 +2803,7 @@ public abstract class MyDefinitionBuilderTestsBase
         var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => DefinitionBuilder.ProcessStatements([table], Schema, 0));
 
         Assert.Equal(MyConfig.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL", exception.Dialect);
-        Assert.Contains("generated column option", exception.Clause);
+        Assert.Equal("generated column option PgIdentity", exception.Clause);
         Assert.Equal(new SourceRef(0, 0, 10), exception.ObjectSourceRef);
     }
 
@@ -2869,14 +2832,6 @@ public abstract class MyDefinitionBuilderTestsBase
 
         var ex = Assert.Throws<InvalidOperationException>(() => DefinitionBuilder.ProcessStatements(statements, Schema, 0));
         Assert.Contains("Statement is missing source position metadata", ex.Message);
-    }
-
-    private sealed record UnsupportedGeneratedOption : StatementColumnOption.Generated
-    {
-        public override void ToSql(SqlTextWriter writer)
-        {
-            writer.Write("GENERATED UNSUPPORTED");
-        }
     }
 
     public class DataTypeSerializer : IXunitSerializer

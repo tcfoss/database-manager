@@ -53,9 +53,8 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
 
         TriggerForEachType quantifier = statement.ExecutionQuantifier switch
         {
-            null => TriggerForEachType.Statement,
             TriggerExecutionQuantifier.ForEach each => each.Type,
-            _ => throw new SqlSyntaxException.InvalidTrigger(name, "execution quantifier", source)
+            null => TriggerForEachType.Statement,
         };
 
         if (statement.TriggerTime != TriggerTime.Before && statement.TriggerTime != TriggerTime.After)
@@ -75,45 +74,47 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             {
                 throw new SqlSyntaxException.SpecifiedMoreThanOnce("trigger event", "trigger", name, source);
             }
-            switch (triggerEvent)
+            events.Add(triggerEvent switch
             {
-                case TriggerEvent.Update update:
-                    SqlValueList<Identifier>? columns = null;
-                    if (update.Columns != null)
+                TriggerEvent.Update update => NormalizeUpdate(update),
+                TriggerEvent.Truncate truncate => ValidateTruncate(truncate),
+                TriggerEvent.Insert or TriggerEvent.Delete => triggerEvent
+            });
+        }
+
+        TriggerEvent.Update NormalizeUpdate(TriggerEvent.Update update)
+        {
+            SqlValueList<Identifier>? columns = null;
+            if (update.Columns != null)
+            {
+                if (update.Columns.Count == 0)
+                {
+                    throw Invalid("empty UPDATE OF");
+                }
+                columns = [.. update.Columns.Select(_normalizer.NormalizeSingleIdentifier).OrderBy(column => column.Name, StringComparer.Ordinal)];
+                var columnNames = new HashSet<string>();
+                foreach (Identifier column in columns)
+                {
+                    if (!columnNames.Add(column.Name))
                     {
-                        if (update.Columns.Count == 0)
-                        {
-                            throw Invalid("empty UPDATE OF");
-                        }
-                        columns = [.. update.Columns.Select(_normalizer.NormalizeSingleIdentifier).OrderBy(column => column.Name, StringComparer.Ordinal)];
-                        var columnNames = new HashSet<string>();
-                        foreach (Identifier column in columns)
-                        {
-                            if (!columnNames.Add(column.Name))
-                            {
-                                throw new SqlSyntaxException.SpecifiedMoreThanOnce(column.Name, "trigger UPDATE OF", name, source);
-                            }
-                            if (!table.Columns.Any(tableColumn => tableColumn.Name.Name == column.Name))
-                            {
-                                throw Invalid("UPDATE OF " + column.Name);
-                            }
-                        }
+                        throw new SqlSyntaxException.SpecifiedMoreThanOnce(column.Name, "trigger UPDATE OF", name, source);
                     }
-                    events.Add(new TriggerEvent.Update(columns));
-                    break;
-                case TriggerEvent.Truncate:
-                    if (quantifier != TriggerForEachType.Statement)
+                    if (!table.Columns.Any(tableColumn => tableColumn.Name.Name == column.Name))
                     {
-                        throw Invalid("TRUNCATE FOR ROW");
+                        throw Invalid("UPDATE OF " + column.Name);
                     }
-                    events.Add(triggerEvent);
-                    break;
-                case TriggerEvent.Insert or TriggerEvent.Delete:
-                    events.Add(triggerEvent);
-                    break;
-                default:
-                    throw Invalid("unknown trigger event");
+                }
             }
+            return new TriggerEvent.Update(columns);
+        }
+
+        TriggerEvent.Truncate ValidateTruncate(TriggerEvent.Truncate truncate)
+        {
+            if (quantifier != TriggerForEachType.Statement)
+            {
+                throw Invalid("TRUNCATE FOR ROW");
+            }
+            return truncate;
         }
 
         if (events.Count == 0)
@@ -126,7 +127,7 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             TriggerEvent.Insert => 0,
             TriggerEvent.Update => 1,
             TriggerEvent.Delete => 2,
-            _ => 3
+            TriggerEvent.Truncate => 3
         })];
 
         PgTriggerConstraintOptions? constraint = null;

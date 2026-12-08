@@ -8,7 +8,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 
 namespace TcfOss.DatabaseManager.MySql.DatabaseObjects.Components;
 
-public abstract record MyKey(SqlValueList<MyKeyPart> Columns, Identifier? IndexName)
+public closed record MyKey(SqlValueList<MyKeyPart> Columns, Identifier? IndexName)
     : IHaveOptionalIdentifierName
 {
     public Comment? Comment { get; init; }
@@ -16,7 +16,7 @@ public abstract record MyKey(SqlValueList<MyKeyPart> Columns, Identifier? IndexN
 
     public abstract StatementTableConstraint ToStatementConstraint(DifferFormatManager manager);
 
-    public record Standard(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
+    public sealed record Standard(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
     {
         public BuiltInIndexMethod? IndexMethod { get; init; }
 
@@ -36,7 +36,7 @@ public abstract record MyKey(SqlValueList<MyKeyPart> Columns, Identifier? IndexN
         }
     }
 
-    public record FullText(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
+    public sealed record FullText(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
     {
         public override StatementTableConstraint.FullText ToStatementConstraint(DifferFormatManager manager)
         {
@@ -48,7 +48,7 @@ public abstract record MyKey(SqlValueList<MyKeyPart> Columns, Identifier? IndexN
         }
     }
 
-    public record Spatial(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
+    public sealed record Spatial(SqlValueList<MyKeyPart> Columns, Identifier? IndexName) : MyKey(Columns, IndexName)
     {
         public override StatementTableConstraint.Spatial ToStatementConstraint(DifferFormatManager manager)
         {

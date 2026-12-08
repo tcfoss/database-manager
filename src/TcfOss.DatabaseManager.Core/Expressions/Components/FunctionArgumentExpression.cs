@@ -5,13 +5,13 @@ using TcfOss.DatabaseManager.Core.StatementAnalysis;
 
 namespace TcfOss.DatabaseManager.Core.Expressions.Components;
 
-public abstract record FunctionArgumentExpression() : IWriteSql
+public closed record FunctionArgumentExpression() : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
     public abstract IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context);
 
-    public record FunctionExpression(Expression Expression) : FunctionArgumentExpression
+    public sealed record FunctionExpression(Expression Expression) : FunctionArgumentExpression
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -32,7 +32,7 @@ public abstract record FunctionArgumentExpression() : IWriteSql
         }
     }
 
-    public record QualifiedWildcard(ObjectName Name) : FunctionArgumentExpression
+    public sealed record QualifiedWildcard(ObjectName Name) : FunctionArgumentExpression
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -55,7 +55,7 @@ public abstract record FunctionArgumentExpression() : IWriteSql
         }
     }
 
-    public record Wildcard() : FunctionArgumentExpression
+    public sealed record Wildcard() : FunctionArgumentExpression
     {
         public override void ToSql(SqlTextWriter writer)
         {

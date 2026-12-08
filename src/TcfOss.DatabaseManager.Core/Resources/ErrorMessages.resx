@@ -225,9 +225,6 @@
     <data name="Err_Syntax_CreateIndexUnknownTable" xml:space="preserve">
         <value>The CREATE INDEX statement references a non-existent table '{0}'.</value>
     </data>
-    <data name="Err_Syntax_CreateIndexUnexpectedType" xml:space="preserve">
-        <value>The CREATE INDEX statement specifies an unexpected index type '{0}'.</value>
-    </data>
     <data name="Err_Syntax_EmptyIndexColumnList" xml:space="preserve">
         <value>{0} must specify at least one column.</value>
     </data>

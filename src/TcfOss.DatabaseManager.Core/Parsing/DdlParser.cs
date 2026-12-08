@@ -2311,7 +2311,8 @@ public class DdlParser
         ObjectName? canonical = null;
         ObjectName? subtypeDiff = null;
         ObjectName? multirangeTypeName = null;
-        HashSet<string> seenOptions = new(StringComparer.Ordinal);
+
+        DuplicateGuard seenOptions = new();
 
         if (state.PeekIs<ParenClose>())
         {
@@ -2327,10 +2328,7 @@ public class DdlParser
             {
                 throw ParserState.ExpectedCategoryException("range type option", optionToken);
             }
-            if (!seenOptions.Add(optionName))
-            {
-                throw new ParseException.Duplicate("range type option", optionToken.Location);
-            }
+            seenOptions.AddGuarded(optionName, optionToken.Location);
             state.ExpectToken<Equal>();
 
             switch (optionName)
