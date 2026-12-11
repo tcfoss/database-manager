@@ -17,13 +17,14 @@ public static class PgRoutineIdentityBuilder
 {
     public static ObjectHandle Create(ObjectIdentifier name, SqlValueList<RoutineParameter.Postgres> parameters)
     {
-        return Create(name, GetInputTypes(parameters));
+        return ObjectHandle.Create(name, NameHandling.None, parameters: GetSignature(parameters
+            .Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
+            .Select(parameter => parameter.DataType)));
     }
 
-    public static ObjectHandle Create(ObjectIdentifier name, SqlValueList<DataType> inputTypes)
+    public static ValueArray<string> GetSignature(IEnumerable<DataType> inputTypes)
     {
-        return ObjectHandle.Create(name, NameHandling.None,
-            parameters: new ValueArray<string>(inputTypes.Map(type => GetTypeName(NormalizeIdentityType(type)))));
+        return new ValueArray<string>(inputTypes.Select(type => GetTypeName(NormalizeIdentityType(type))));
     }
 
     public static SqlValueList<DataType> GetInputTypes(SqlValueList<RoutineParameter.Postgres> parameters)

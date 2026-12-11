@@ -58,6 +58,12 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_DuplicateObject);
     }
 
+    public class AmbiguousRoutine(string routine, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(routine), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_AmbiguousRoutine);
+    }
+
     public class DuplicateColumn(string columnName, ObjectIdentifier tableName, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(columnName, tableName), sourceRef)
     {

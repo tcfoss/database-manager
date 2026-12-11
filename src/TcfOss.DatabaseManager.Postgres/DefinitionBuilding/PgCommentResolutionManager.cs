@@ -1,8 +1,6 @@
 using TcfOss.DatabaseManager.Core;
-using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
-using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -10,6 +8,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -103,38 +102,64 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)
     {
-        SqlValueList<DataType>? requestedTypes = target.Parameters?.MapFiltered(
-            p => p.Direction != RoutineParameterDirection.Out,
-            p => PgRoutineIdentityBuilder.NormalizeIdentityType(_types.Resolve(p.DataType, schema, source)));
+        ValueArray<string>? signature = target.Parameters is { } parameters
+            ? PgRoutineIdentityBuilder.GetSignature(parameters
+                .Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
+                .Select(parameter => _types.Resolve(parameter.DataType, schema, source)))
+            : null;
+        bool isFunction = target.ObjectType.Kind switch
+        {
+            PgCommentObjectType.ValueKind.Function => true,
+            PgCommentObjectType.ValueKind.Procedure => false,
+            _ => throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source)
+        };
+        IEnumerable<ObjectHandle> keys = isFunction ? _definition.Functions.Keys : _definition.Procedures.Keys;
+        ObjectHandle? matched = null;
 
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
         {
-            ObjectIdentifier name;
-            SqlValueList<RoutineParameter.Postgres> parameters;
-
-            if (target.ObjectType == PgCommentObjectType.Function && _definition.Functions.TryGetValue(candidate, out PgStoredFunction? function))
+            if (signature is { } inputTypes)
             {
-                name = function.Name;
-                parameters = function.Parameters;
-            }
-            else if (target.ObjectType == PgCommentObjectType.Procedure && _definition.Procedures.TryGetValue(candidate, out PgStoredProcedure? procedure))
-            {
-                name = procedure.Name;
-                parameters = procedure.Parameters;
+                ObjectHandle key = candidate with { Parameters = inputTypes };
+                if (isFunction ? _definition.Functions.ContainsKey(key) : _definition.Procedures.ContainsKey(key))
+                {
+                    return CreateTarget(key);
+                }
             }
             else
             {
-                continue;
-            }
-
-            SqlValueList<DataType> argumentTypes = PgRoutineIdentityBuilder.GetInputTypes(parameters);
-
-            if (requestedTypes == null || PgRoutineIdentityBuilder.Create(name, requestedTypes) == PgRoutineIdentityBuilder.Create(name, argumentTypes))
-            {
-                return new PgCommentTarget.Routine(target.ObjectType, name, argumentTypes);
+                foreach (ObjectHandle key in keys)
+                {
+                    if ((key with { Parameters = null }) != candidate)
+                    {
+                        continue;
+                    }
+                    // The search path hides later routines with the same signature, not other overloads.
+                    if (matched is { } previous && !Nullable.Equals(previous.Parameters, key.Parameters))
+                    {
+                        throw new SqlSyntaxException.AmbiguousRoutine(target.ToSql(), source);
+                    }
+                    matched ??= key;
+                }
             }
         }
-        throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
+
+        return matched is { } identity
+            ? CreateTarget(identity)
+            : throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
+
+        PgCommentTarget.Routine CreateTarget(ObjectHandle key)
+        {
+            if (isFunction)
+            {
+                PgStoredFunction function = _definition.Functions[key];
+                return new PgCommentTarget.Routine(target.ObjectType, function.Name,
+                    PgRoutineIdentityBuilder.GetInputTypes(function.Parameters));
+            }
+            PgStoredProcedure procedure = _definition.Procedures[key];
+            return new PgCommentTarget.Routine(target.ObjectType, procedure.Name,
+                PgRoutineIdentityBuilder.GetInputTypes(procedure.Parameters));
+        }
     }
 
     private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)

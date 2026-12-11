@@ -12,6 +12,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -45,7 +46,7 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             throw new SqlSyntaxException.InvalidTrigger(name, "body other than EXECUTE FUNCTION or PROCEDURE", source);
         }
 
-        PgStoredFunction function = ResolveFunction(execute.FunctionName, activeSchema, source);
+        PgStoredFunction function = ResolveFunction(execute.FunctionName, activeSchema, name, source);
         if (function.Parameters.Count != 0 || function.ReturnType is not FunctionReturn.PseudoType returnType || returnType.Type != PgPseudoType.Trigger)
         {
             throw Invalid("a function with parameters or a return type other than trigger");
@@ -224,14 +225,20 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
         throw new SqlSyntaxException.TriggerRelationNotFound(name, name.Source is { } location ? location with { SourceId = source.SourceId } : source);
     }
 
-    private PgStoredFunction ResolveFunction(ObjectName name, SchemaIdentifier schema, SourceRef source)
+    private PgStoredFunction ResolveFunction(ObjectName name, SchemaIdentifier schema, ObjectIdentifier trigger, SourceRef source)
     {
+        var noArguments = new ValueArray<string>([]);
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
         {
-            if (_functions.TryGetValue(candidate, out PgStoredFunction? function))
+            if (_functions.TryGetValue(candidate with { Parameters = noArguments }, out PgStoredFunction? function))
             {
                 return function;
             }
+        }
+        if (_config.GetCandidateHandles(name, schema).Any(candidate =>
+            _functions.Keys.Any(key => (key with { Parameters = null }) == candidate)))
+        {
+            throw new SqlSyntaxException.InvalidTrigger(trigger, "a function with parameters or a return type other than trigger", source);
         }
         throw new SqlSyntaxException.TriggerFunctionNotFound(name, name.Source is { } location ? location with { SourceId = source.SourceId } : source);
     }

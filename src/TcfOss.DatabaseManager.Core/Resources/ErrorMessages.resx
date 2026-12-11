@@ -138,6 +138,9 @@
     <data name="Err_Syntax_DuplicateObject" xml:space="preserve">
         <value>The database object name '{0}' is used more than once.</value>
     </data>
+    <data name="Err_Syntax_AmbiguousRoutine" xml:space="preserve">
+        <value>The routine reference '{0}' matches multiple overloads. Specify the input parameter types.</value>
+    </data>
     <data name="Err_Syntax_DuplicateColumn" xml:space="preserve">
         <value>The column name '{0}' is used more than once in table or view '{1}'.</value>
     </data>
