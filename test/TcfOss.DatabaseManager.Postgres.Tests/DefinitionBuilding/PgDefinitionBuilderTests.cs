@@ -107,9 +107,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("DROP VIEW visible RESTRICT")]
     [InlineData("DROP INDEX items_idx CASCADE")]
     [InlineData("DROP SCHEMA app, archive CASCADE")]
-    [InlineData("DROP FUNCTION IF EXISTS app.run(INT), app.run(TEXT) CASCADE")]
-    [InlineData("DROP PROCEDURE app.run(OUT result TEXT) RESTRICT")]
-    [InlineData("DROP ROUTINE app.run")]
     [InlineData("DROP TRIGGER IF EXISTS audit ON app.items CASCADE")]
     [InlineData("ALTER TABLE items ALTER id ADD GENERATED ALWAYS AS IDENTITY")]
     [InlineData("CREATE INDEX CONCURRENTLY ON ONLY items (id)")]
@@ -163,15 +160,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALTER TABLE items REPLICA IDENTITY FULL")]
     [InlineData("ALTER TABLE items REPLICA IDENTITY NOTHING")]
     [InlineData("ALTER TABLE items REPLICA IDENTITY USING INDEX items_key")]
-    [InlineData("ALTER FUNCTION app.calculate(app.amount[]) IMMUTABLE")]
-    [InlineData("ALTER PROCEDURE app.run() SECURITY DEFINER")]
-    [InlineData("ALTER FUNCTION app.calculate() SET work_mem TO DEFAULT")]
-    [InlineData("ALTER FUNCTION app.calculate() SET search_path FROM CURRENT")]
-    [InlineData("ALTER FUNCTION app.calculate() RESET ALL")]
-    [InlineData("ALTER FUNCTION app.calculate() RENAME TO new_name")]
-    [InlineData("ALTER PROCEDURE app.run() OWNER TO CURRENT_ROLE")]
-    [InlineData("ALTER FUNCTION app.calculate() SET SCHEMA archive")]
-    [InlineData("ALTER PROCEDURE app.run() NO DEPENDS ON EXTENSION ext")]
     [InlineData("REFRESH MATERIALIZED VIEW summary WITH NO DATA")]
     [InlineData("DROP MATERIALIZED VIEW IF EXISTS app.summary, app.other CASCADE")]
     [InlineData("ALTER MATERIALIZED VIEW summary RENAME TO summary_next")]
@@ -578,6 +566,111 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Contains($"catalog.public.f({signature})", exception.Message);
         Assert.Equal(12, exception.ObjectSourceRef?.SourceId);
         Assert.Equal(0, exception.ObjectSourceRef?.Start);
+    }
+
+    [Fact]
+    public void RoutineOperations_ResolveForwardReferencesWithoutChangingTheDefinition()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            ALTER FUNCTION f(integer) IMMUTABLE;
+            ALTER PROCEDURE p(IN INT) RENAME TO renamed;
+            DROP ROUTINE f(), p(IN INTEGER, OUT TEXT);
+            DROP FUNCTION f(INT);
+            DROP PROCEDURE p(INT, TEXT);
+            COMMENT ON PROCEDURE p(INT, TEXT) IS 'still present'
+            """), GetSchema(), 1);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f() RETURNS INT RETURN 0;
+            CREATE FUNCTION f(value INT) RETURNS INT RETURN value;
+            CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque'
+            """), GetSchema(), 2);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Equal(2, definition.Functions.Count);
+        Assert.All(definition.Functions.Values, function => Assert.Equal(PgRoutineVolatility.Volatile, function.Options?.Volatility));
+        Assert.Equal("p", Assert.Single(definition.Procedures.Values).Name.Name);
+        var target = Assert.IsType<PgCommentTarget.Routine>(Assert.Single(definition.Comments).Key);
+        Assert.IsType<DataType.Int>(Assert.Single(target.ArgumentTypes));
+        Assert.Contains("(IN INT)", target.ToStatementTarget().ToSql());
+    }
+
+    [Fact]
+    public void RoutineOperations_ExplicitModesDisambiguateProcedureCommentsAndRoundTrip()
+    {
+        const string declarations = """
+            CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque';
+            CREATE PROCEDURE p(INT, TEXT) LANGUAGE sql AS 'opaque'
+            """;
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(declarations + "; COMMENT ON PROCEDURE p(IN INT, IN TEXT) IS 'two inputs'"), GetSchema(), 0);
+        KeyValuePair<PgCommentTarget, string> comment = Assert.Single(builder.ToDefinition().Comments);
+
+        var rebuilt = CreateBuilder();
+        string sql = new CommentOn(comment.Key.ToStatementTarget(), Value.SingleQuotedString.FromDecoded(comment.Value)).ToSql();
+        rebuilt.ProcessStatements(ParseStatements(declarations + "; " + sql), GetSchema(), 1);
+
+        Assert.Equal(comment, Assert.Single(rebuilt.ToDefinition().Comments));
+    }
+
+    [Fact]
+    public void RoutineOperations_ResolveVisibleOverloadsByExactSignature()
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("app"), new Identifier("public")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION public.f(INT) RETURNS INT RETURN 0;
+            CREATE FUNCTION public.f(TEXT) RETURNS INT RETURN 0;
+            CREATE FUNCTION app.f(INT) RETURNS INT RETURN 0;
+            ALTER FUNCTION f(INTEGER) IMMUTABLE;
+            DROP FUNCTION f(TEXT);
+            COMMENT ON FUNCTION f(INTEGER) IS 'integer';
+            COMMENT ON FUNCTION f(TEXT) IS 'text'
+            """), GetSchema(), 0);
+
+        var comments = builder.ToDefinition().Comments;
+
+        Assert.Equal("app", Assert.IsType<PgCommentTarget.Routine>(Assert.Single(comments, entry => entry.Value == "integer").Key).Name.Schema.Name);
+        Assert.Equal("public", Assert.IsType<PgCommentTarget.Routine>(Assert.Single(comments, entry => entry.Value == "text").Key).Name.Schema.Name);
+    }
+
+    [Theory]
+    [InlineData("ALTER FUNCTION f(TEXT) IMMUTABLE", "f(TEXT)")]
+    [InlineData("DROP ROUTINE f(), missing(INT)", "missing")]
+    [InlineData("DROP FUNCTION p(INT)", "p(INT)")]
+    [InlineData("DROP PROCEDURE IF EXISTS missing()", "missing")]
+    public void RoutineOperations_ReportMissingTargetsAtTheReference(string sql, string target)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0; CREATE PROCEDURE p(INT) LANGUAGE sql AS 'opaque'"),
+            GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 12);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(sql.IndexOf(target, StringComparison.Ordinal), error.ObjectSourceRef?.Start);
+    }
+
+    [Theory]
+    [InlineData("DROP ROUTINE f")]
+    [InlineData("DROP ROUTINE f(INT, TEXT)")]
+    [InlineData("ALTER PROCEDURE f(INT, TEXT) SECURITY DEFINER")]
+    public void RoutineOperations_ReportAmbiguousBareAndModeLessTargets(string sql)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE PROCEDURE f(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque';
+            CREATE PROCEDURE f(INT, TEXT) LANGUAGE sql AS 'opaque';
+            CREATE FUNCTION f() RETURNS INT RETURN 0
+            """), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 12);
+
+        var error = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
+
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(sql.IndexOf(" f", StringComparison.Ordinal) + 1, error.ObjectSourceRef?.Start);
     }
 
     [Fact]

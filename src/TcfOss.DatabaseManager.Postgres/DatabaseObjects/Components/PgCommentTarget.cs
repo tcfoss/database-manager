@@ -30,8 +30,9 @@ public closed record PgCommentTarget
     {
         public override PgStatementCommentTarget ToStatementTarget()
         {
+            RoutineParameterDirection? mode = ObjectType == PgCommentObjectType.Procedure ? RoutineParameterDirection.In : null;
             return new PgStatementCommentTarget.Routine(ObjectType, Name.ToObjectName(2),
-                [.. ArgumentTypes.Select(dataType => new StatementRoutineParameter.General(null, dataType, null, null))]);
+                ArgumentTypes.Map<StatementRoutineParameter>(dataType => new StatementRoutineParameter.General(null, dataType, mode, null)));
         }
     }
 

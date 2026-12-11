@@ -8,15 +8,14 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
-using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgTypeResolutionManager types)
+public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
 {
     private readonly PgConfig _config = config;
     private readonly PgDefinition _definition = definition;
-    private readonly PgTypeResolutionManager _types = types;
+    private readonly PgRoutineReferenceResolver _routineReferenceResolver = routineReferenceResolver;
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
@@ -102,64 +101,22 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)
     {
-        ValueArray<string>? signature = target.Parameters is { } parameters
-            ? PgRoutineIdentityBuilder.GetSignature(parameters
-                .Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
-                .Select(parameter => _types.Resolve(parameter.DataType, schema, source)))
-            : null;
-        bool isFunction = target.ObjectType.Kind switch
+        DroppableObject kind = target.ObjectType.Kind switch
         {
-            PgCommentObjectType.ValueKind.Function => true,
-            PgCommentObjectType.ValueKind.Procedure => false,
+            PgCommentObjectType.ValueKind.Function => DroppableObject.Function,
+            PgCommentObjectType.ValueKind.Procedure => DroppableObject.Procedure,
             _ => throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source)
         };
-        IEnumerable<ObjectHandle> keys = isFunction ? _definition.Functions.Keys : _definition.Procedures.Keys;
-        ObjectHandle? matched = null;
-
-        foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
+        ObjectHandle key = _routineReferenceResolver.Resolve(new PgRoutineReference(target.Name, target.Parameters), kind, schema, source);
+        if (kind == DroppableObject.Function)
         {
-            if (signature is { } inputTypes)
-            {
-                ObjectHandle key = candidate with { Parameters = inputTypes };
-                if (isFunction ? _definition.Functions.ContainsKey(key) : _definition.Procedures.ContainsKey(key))
-                {
-                    return CreateTarget(key);
-                }
-            }
-            else
-            {
-                foreach (ObjectHandle key in keys)
-                {
-                    if ((key with { Parameters = null }) != candidate)
-                    {
-                        continue;
-                    }
-                    // The search path hides later routines with the same signature, not other overloads.
-                    if (matched is { } previous && !Nullable.Equals(previous.Parameters, key.Parameters))
-                    {
-                        throw new SqlSyntaxException.AmbiguousRoutine(target.ToSql(), source);
-                    }
-                    matched ??= key;
-                }
-            }
+            PgStoredFunction function = _definition.Functions[key];
+            return new PgCommentTarget.Routine(target.ObjectType, function.Name,
+                PgRoutineIdentityBuilder.GetInputTypes(function.Parameters));
         }
-
-        return matched is { } identity
-            ? CreateTarget(identity)
-            : throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
-
-        PgCommentTarget.Routine CreateTarget(ObjectHandle key)
-        {
-            if (isFunction)
-            {
-                PgStoredFunction function = _definition.Functions[key];
-                return new PgCommentTarget.Routine(target.ObjectType, function.Name,
-                    PgRoutineIdentityBuilder.GetInputTypes(function.Parameters));
-            }
-            PgStoredProcedure procedure = _definition.Procedures[key];
-            return new PgCommentTarget.Routine(target.ObjectType, procedure.Name,
-                PgRoutineIdentityBuilder.GetInputTypes(procedure.Parameters));
-        }
+        PgStoredProcedure procedure = _definition.Procedures[key];
+        return new PgCommentTarget.Routine(target.ObjectType, procedure.Name,
+            PgRoutineIdentityBuilder.GetInputTypes(procedure.Parameters));
     }
 
     private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)

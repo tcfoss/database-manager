@@ -33,6 +33,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
+    private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
+    private readonly List<PendingDeclaration<DropRoutine>> _pendingRoutineDrops = [];
 
     public override void ProcessStatements(IEnumerable<Statement> statements, SchemaIdentifier activeSchemaId, int sourceId)
     {
@@ -89,6 +91,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     break;
                 case CommentOn comment:
                     _pendingComments.Add((comment, activeSchemaId, sourceRef));
+                    break;
+                case AlterRoutine alter:
+                    _pendingRoutineAlters.Add(new PendingDeclaration<AlterRoutine>(activeSchemaId, alter, sourceRef));
+                    break;
+                case DropRoutine drop:
+                    _pendingRoutineDrops.Add(new PendingDeclaration<DropRoutine>(activeSchemaId, drop, sourceRef));
                     break;
                 default:
                     throw new DefinitionException($"{statement.GetType().Name} statement", sourceRef);
@@ -361,7 +369,16 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Triggers = GetTriggers(tables, functions)
         };
 
-        ApplyComments(definition, manager);
+        var routineReferenceResolver = new PgRoutineReferenceResolver(Config, definition, manager);
+        foreach ((SchemaIdentifier schema, AlterRoutine alter, SourceRef source) in _pendingRoutineAlters)
+        {
+            routineReferenceResolver.Resolve(alter, schema, source);
+        }
+        foreach ((SchemaIdentifier schema, DropRoutine drop, SourceRef source) in _pendingRoutineDrops)
+        {
+            routineReferenceResolver.Resolve(drop, schema, source);
+        }
+        ApplyComments(definition, routineReferenceResolver);
         List<SourcedException> errors = ValidateDefinition(definition);
         if (errors.Count != 0)
         {
@@ -513,9 +530,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return triggers;
     }
 
-    private void ApplyComments(PgDefinition definition, PgTypeResolutionManager manager)
+    private void ApplyComments(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
     {
-        var commentResolver = new PgCommentResolutionManager(Config, definition, manager);
+        var commentResolver = new PgCommentResolutionManager(Config, definition, routineReferenceResolver);
         var commentTargets = new HashSet<PgCommentTarget>();
         foreach ((CommentOn Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingComments)
         {
