@@ -64,6 +64,30 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_AmbiguousRoutine);
     }
 
+    public class TypeSupportFunctionNotFound(string name, string parameters, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name, parameters), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeSupportFunctionNotFound);
+    }
+
+    public class AmbiguousTypeSupportFunction(string name, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_AmbiguousTypeSupportFunction);
+    }
+
+    public class InvalidTypeSupportFunctionResult(string signature, DataType resultType, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(signature, resultType.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_InvalidTypeSupportFunctionResult);
+    }
+
+    public class ElementTypeRequiresSubscript(ObjectIdentifier type, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(type), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_ElementTypeRequiresSubscript);
+    }
+
     public class DuplicateColumn(string columnName, ObjectIdentifier tableName, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(columnName, tableName), sourceRef)
     {

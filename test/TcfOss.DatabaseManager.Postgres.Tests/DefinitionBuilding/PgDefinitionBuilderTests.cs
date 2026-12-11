@@ -4734,13 +4734,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(sql), GetSchema(), 91);
+        if (expectedType == typeof(PgCustomType.Base))
+        {
+            AddBaseTypeIo(builder, "widget", "widget_in", "widget_out");
+        }
 
-        PgCustomType type = Assert.Single(builder.ToDefinition().CustomTypes.Values);
+        PgDefinition definition = builder.ToDefinition();
+        PgCustomType type = Assert.Single(definition.CustomTypes.Values);
 
         Assert.IsType(expectedType, type);
         Assert.Equal("widget", type.Name.Name);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 92);
+        AddSupportFunctions(rebuilt, definition);
         PgCustomType roundTripped = Assert.Single(rebuilt.ToDefinition().CustomTypes.Values);
         Assert.Equal(type, roundTripped);
         Assert.Equal(type.GetHashCode(), roundTripped.GetHashCode());
@@ -4760,7 +4766,9 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
                 SUBTYPE_DIFF = "App"."Difference",
                 MULTIRANGE_TYPE_NAME = App.Spans);
             CREATE DOMAIN Label AS INT;
-            CREATE TABLE items (span Span)
+            CREATE TABLE items (span Span);
+            CREATE FUNCTION App.Normalize(Span) RETURNS Span IMMUTABLE LANGUAGE C AS 'opaque';
+            CREATE FUNCTION "App"."Difference"(Label, Label) RETURNS DOUBLE PRECISION IMMUTABLE LANGUAGE C AS 'opaque'
             """), GetSchema(), 93);
 
         PgDefinition definition = builder.ToDefinition();
@@ -4769,12 +4777,13 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal("label", Assert.IsType<PgDataType.Custom>(range.Subtype).Name.Name);
         Assert.Equal("\"app\".\"label_ops\"", range.SubtypeOpClass?.ToSql());
         Assert.Equal("\"C\"", range.Collation?.ToSql());
-        Assert.Equal("\"app\".\"normalize\"", range.Canonical?.ToSql());
-        Assert.Equal("\"App\".\"Difference\"", range.SubtypeDiff?.ToSql());
+        Assert.Equal("\"app\".\"normalize\"", range.Canonical?.Name.ToSql());
+        Assert.Equal("\"App\".\"Difference\"", range.SubtypeDiff?.Name.ToSql());
         Assert.Equal("\"app\".\"spans\"", range.MultirangeTypeName?.ToSql());
         Assert.Equal(range.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(Assert.Single(definition.Tables.Values).Columns).DataType).Name);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql()))), GetSchema(), 94);
+        AddSupportFunctions(rebuilt, definition);
         Assert.Equal(definition.CustomTypes, rebuilt.ToDefinition().CustomTypes);
     }
 
@@ -4783,6 +4792,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var implicitBuilder = CreateBuilder();
         implicitBuilder.ProcessStatements(ParseStatements("CREATE TYPE widget (INPUT = widget_in, OUTPUT = widget_out)"), GetSchema(), 95);
+        AddBaseTypeIo(implicitBuilder, "widget", "widget_in", "widget_out");
+
         var explicitBuilder = CreateBuilder();
         explicitBuilder.ProcessStatements(ParseStatements("""
             CREATE TYPE widget (
@@ -4790,6 +4801,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
                 STORAGE = plain, ALIGNMENT = int4, PASSEDBYVALUE = FALSE,
                 INTERNALLENGTH = VARIABLE, OUTPUT = widget_out, INPUT = widget_in)
             """), GetSchema(), 96);
+        AddBaseTypeIo(explicitBuilder, "widget", "widget_in", "widget_out");
 
         var implicitType = Assert.IsType<PgCustomType.Base>(Assert.Single(implicitBuilder.ToDefinition().CustomTypes.Values));
         PgCustomType explicitType = Assert.Single(explicitBuilder.ToDefinition().CustomTypes.Values);
@@ -4804,7 +4816,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void TypeConstruction_BaseTypesPreserveTypedOptionsAndPendingFunctionReferences()
+    public void TypeConstruction_BaseTypesPreserveTypedOptionsAndBindSupportFunctions()
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
@@ -4816,20 +4828,31 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
                 INTERNALLENGTH = +8, PASSEDBYVALUE,
                 ALIGNMENT = double, STORAGE = plain,
                 CATEGORY = 'N', PREFERRED = yes,
-                DEFAULT = 'it''s a value', ELEMENT = INTEGER, DELIMITER = ';', COLLATABLE = 1)
+                DEFAULT = 'it''s a value', ELEMENT = INTEGER, DELIMITER = ';', COLLATABLE = 1);
+            CREATE FUNCTION App.Read(CSTRING, OID, INTEGER) RETURNS Widget LANGUAGE C AS 'opaque';
+            CREATE FUNCTION "App"."Write"(Widget) RETURNS CSTRING LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Receive(INTERNAL, pg_catalog.oid, INT) RETURNS Widget LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Send(Widget) RETURNS BYTEA LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Mod_In(CSTRING[]) RETURNS INT LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Mod_Out(INT) RETURNS CSTRING LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Analyze(INTERNAL) RETURNS BOOL LANGUAGE C AS 'opaque';
+            CREATE FUNCTION App.Subscript(INTERNAL) RETURNS INTERNAL LANGUAGE C AS 'opaque'
             """), GetSchema(), 97);
 
-        var type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
+        PgDefinition definition = builder.ToDefinition();
+        var type = Assert.IsType<PgCustomType.Base>(Assert.Single(definition.CustomTypes.Values));
         PgBaseTypeOptions options = type.Options;
 
-        Assert.Equal("\"app\".\"read\"", options.Input.ToSql());
-        Assert.Equal("\"App\".\"Write\"", options.Output.ToSql());
-        Assert.Equal("\"app\".\"receive\"", options.Receive?.ToSql());
-        Assert.Equal("\"app\".\"send\"", options.Send?.ToSql());
-        Assert.Equal("\"app\".\"mod_in\"", options.TypmodIn?.ToSql());
-        Assert.Equal("\"app\".\"mod_out\"", options.TypmodOut?.ToSql());
-        Assert.Equal("\"app\".\"analyze\"", options.Analyze?.ToSql());
-        Assert.Equal("\"app\".\"subscript\"", options.Subscript?.ToSql());
+        Assert.Equal("\"app\".\"read\"", options.Input.Name.ToSql());
+        Assert.Equal(["CSTRING", "pg_catalog.oid", "INT"], options.Input.Parameters!.Value);
+        Assert.Equal("\"App\".\"Write\"", options.Output.Name.ToSql());
+        Assert.Equal("\"app\".\"receive\"", options.Receive?.Name.ToSql());
+        Assert.Equal(["INTERNAL", "pg_catalog.oid", "INT"], options.Receive!.Parameters!.Value);
+        Assert.Equal("\"app\".\"send\"", options.Send?.Name.ToSql());
+        Assert.Equal("\"app\".\"mod_in\"", options.TypmodIn?.Name.ToSql());
+        Assert.Equal("\"app\".\"mod_out\"", options.TypmodOut?.Name.ToSql());
+        Assert.Equal("\"app\".\"analyze\"", options.Analyze?.Name.ToSql());
+        Assert.Equal("\"app\".\"subscript\"", options.Subscript?.Name.ToSql());
         Assert.Equal(8u, Assert.IsType<PgInternalTypeLength.Fixed>(options.InternalLength).Value);
         Assert.True(options.PassedByValue);
         Assert.Equal(PgTypeAlignment.Double, options.Alignment);
@@ -4842,7 +4865,84 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.True(options.Collatable);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 98);
+        AddSupportFunctions(rebuilt, definition);
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
+    }
+
+    [Theory]
+    [InlineData(false, "\"pg_catalog\".\"int4range_subdiff\"")]
+    [InlineData(true, "\"app\".\"int4range_subdiff\"")]
+    public void TypeSupportFunctions_RangeDiffFollowsExactSignatureAndCatalogSearchPath(bool explicitCatalog, string expectedName)
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: explicitCatalog
+            ? [new Identifier("app"), new Identifier("pg_catalog")]
+            : [new Identifier("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE span AS RANGE (SUBTYPE = INTEGER, SUBTYPE_DIFF = int4range_subdiff);
+            CREATE FUNCTION app.int4range_subdiff(INT, INT) RETURNS FLOAT8 IMMUTABLE LANGUAGE C AS 'opaque';
+            CREATE FUNCTION app.int4range_subdiff(BIGINT, BIGINT) RETURNS FLOAT8 IMMUTABLE LANGUAGE C AS 'opaque'
+            """), GetSchema(), 45);
+
+        var range = Assert.IsType<PgCustomType.Range>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
+
+        Assert.NotNull(range.SubtypeDiff);
+        Assert.Equal(expectedName, range.SubtypeDiff.Name.ToSql());
+        Assert.Equal(["INT", "INT"], range.SubtypeDiff.Parameters!.Value);
+    }
+
+    [Fact]
+    public void TypeSupportFunctions_ImplicitAndExplicitRawArrayHandlersAreEquivalent()
+    {
+        const string sql = "CREATE TYPE vector (INPUT = read_vector, OUTPUT = write_vector, INTERNALLENGTH = 8, ELEMENT = INT";
+        var implicitBuilder = CreateBuilder();
+        implicitBuilder.ProcessStatements(ParseStatements(sql + ")"), GetSchema(), 45);
+        AddBaseTypeIo(implicitBuilder, "vector", "read_vector", "write_vector");
+        var explicitBuilder = CreateBuilder();
+        explicitBuilder.ProcessStatements(ParseStatements(sql + ", SUBSCRIPT = pg_catalog.raw_array_subscript_handler)"), GetSchema(), 46);
+        AddBaseTypeIo(explicitBuilder, "vector", "read_vector", "write_vector");
+
+        var inferred = Assert.IsType<PgCustomType.Base>(Assert.Single(implicitBuilder.ToDefinition().CustomTypes.Values));
+
+        Assert.Equal(Assert.Single(explicitBuilder.ToDefinition().CustomTypes.Values), inferred);
+        Assert.Equal(["INTERNAL"], inferred.Options.Subscript!.Parameters!.Value);
+    }
+
+    [Theory]
+    [InlineData("", typeof(SqlSyntaxException.TypeSupportFunctionNotFound))]
+    [InlineData("CREATE PROCEDURE read_scalar(CSTRING) LANGUAGE C AS 'opaque'", typeof(SqlSyntaxException.TypeSupportFunctionNotFound))]
+    [InlineData("CREATE FUNCTION read_scalar(CSTRING, INT DEFAULT 0) RETURNS scalar LANGUAGE C AS 'opaque'", typeof(SqlSyntaxException.TypeSupportFunctionNotFound))]
+    [InlineData("CREATE FUNCTION read_scalar(CSTRING) RETURNS SETOF scalar LANGUAGE C AS 'opaque'", typeof(SqlSyntaxException.InvalidTypeSupportFunctionResult))]
+    [InlineData("CREATE FUNCTION read_scalar(CSTRING) RETURNS INT LANGUAGE C AS 'opaque'", typeof(SqlSyntaxException.InvalidTypeSupportFunctionResult))]
+    [InlineData("""
+        CREATE FUNCTION read_scalar(CSTRING) RETURNS scalar LANGUAGE C AS 'opaque';
+        CREATE FUNCTION read_scalar(CSTRING, OID, INT) RETURNS scalar LANGUAGE C AS 'opaque'
+        """, typeof(SqlSyntaxException.AmbiguousTypeSupportFunction))]
+    public void TypeSupportFunctions_ReportUnusableInputFunctionsAtTheReference(string functions, Type diagnostic)
+    {
+        const string declaration = "CREATE TYPE scalar (INPUT = read_scalar, OUTPUT = write_scalar)";
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(declaration), GetSchema(), 47);
+        builder.ProcessStatements(ParseStatements(functions), GetSchema(), 48);
+
+        var error = Assert.IsType<SqlSyntaxException>(Assert.Throws(diagnostic, () => builder.ToDefinition()), exactMatch: false);
+
+        Assert.Equal(47, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(declaration.IndexOf("read_scalar", StringComparison.Ordinal), error.ObjectSourceRef?.Start);
+    }
+
+    [Fact]
+    public void TypeSupportFunctions_RejectElementWithoutEligibleImplicitHandler()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            "CREATE TYPE vector (INPUT = read_vector, OUTPUT = write_vector, INTERNALLENGTH = 8, ELEMENT = TEXT)"),
+            GetSchema(), 49);
+        AddBaseTypeIo(builder, "vector", "read_vector", "write_vector");
+
+        var error = Assert.Throws<SqlSyntaxException.ElementTypeRequiresSubscript>(builder.ToDefinition);
+
+        Assert.Equal(49, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -4855,6 +4955,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE TYPE widget (INPUT = widget_in, OUTPUT = widget_out, {options});
             CREATE TYPE template (INPUT = template_in, OUTPUT = template_out)
             """), GetSchema(), 99);
+        AddBaseTypeIo(builder, "widget", "widget_in", "widget_out");
+        AddBaseTypeIo(builder, "template", "template_in", "template_out");
 
         var type = Assert.IsType<PgCustomType.Base>(builder.ToDefinition().CustomTypes[new ObjectHandle("catalog", "public", "widget", PgNameScopes.Type)]);
 
@@ -4880,8 +4982,10 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var first = CreateBuilder();
         first.ProcessStatements(ParseStatements($"CREATE TYPE widget ({options})"), GetSchema(), 100);
+        AddBaseTypeIo(first, "widget", "app.read", "app.write");
         var second = CreateBuilder();
         second.ProcessStatements(ParseStatements("CREATE TYPE widget (INPUT = App.Read, OUTPUT = App.Write, DEFAULT = 'it''s a value')"), GetSchema(), 101);
+        AddBaseTypeIo(second, "widget", "app.read", "app.write");
 
         PgCustomType type = Assert.Single(first.ToDefinition().CustomTypes.Values);
         PgCustomType equivalent = Assert.Single(second.ToDefinition().CustomTypes.Values);
@@ -4890,6 +4994,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(equivalent.GetHashCode(), type.GetHashCode());
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 102);
+        AddBaseTypeIo(rebuilt, "widget", "app.read", "app.write");
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
 
@@ -4899,6 +5004,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(
             "CREATE TYPE widget (INPUT = App.Read, OUTPUT = App.Write, DEFAULT = 'a''''b', DELIMITER = '''')"), GetSchema(), 100);
+        AddBaseTypeIo(builder, "widget", "app.read", "app.write");
 
         var type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
         Assert.Equal("a''b", type.Options.Default);
@@ -4909,6 +5015,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(sql), GetSchema(), 101);
+        AddBaseTypeIo(rebuilt, "widget", "app.read", "app.write");
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
 
@@ -5255,20 +5362,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Statement completion = Assert.IsType<CreateType>(ParseStatement(rangeType
             ? """CREATE TYPE "App"."Widget" AS RANGE (SUBTYPE = INT, CANONICAL = "App"."Normalize")"""
             : """CREATE TYPE "App"."Widget" (INPUT = "App"."Read", OUTPUT = "App"."Write")"""), exactMatch: false);
-        builder.ProcessStatements(ParseStatements(rangeType
+        var supportFunctions = ParseStatements(rangeType
             ? """CREATE FUNCTION "App"."Normalize"(value "App"."Widget") RETURNS "App"."Widget" LANGUAGE C AS 'opaque'"""
             : """
                 CREATE FUNCTION "App"."Read"(value CSTRING) RETURNS "App"."Widget" LANGUAGE C AS 'opaque';
                 CREATE FUNCTION "App"."Write"(value "App"."Widget") RETURNS CSTRING LANGUAGE C AS 'opaque'
-                """), GetSchema(), 122);
+                """);
         if (completionFirst)
         {
             builder.ProcessStatements([completion], GetSchema(), 124);
             builder.ProcessStatements([shell], GetSchema(), 123);
+            builder.ProcessStatements(supportFunctions, GetSchema(), 122);
         }
         else
         {
             builder.ProcessStatements([shell], GetSchema(), 123);
+            builder.ProcessStatements(supportFunctions, GetSchema(), 122);
             builder.ProcessStatements([completion], GetSchema(), 124);
         }
         builder.ProcessStatements(ParseStatements("""
@@ -5304,15 +5413,17 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         if (type is PgCustomType.Base baseType)
         {
-            Assert.Equal("\"App\".\"Read\"", baseType.Options.Input.ToSql());
-            Assert.Equal("\"App\".\"Write\"", baseType.Options.Output.ToSql());
+            Assert.Equal("\"App\".\"Read\"", baseType.Options.Input.Name.ToSql());
+            Assert.Equal("\"App\".\"Write\"", baseType.Options.Output.Name.ToSql());
+            Assert.Equal(function.Identity.Parameters, baseType.Options.Input.Parameters);
             PgStoredFunction output = Assert.Single(definition.Functions.Values, function => function.Name.Name == "Write");
             Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(output.Parameters).DataType).Name);
         }
         else
         {
             var range = Assert.IsType<PgCustomType.Range>(type);
-            Assert.Equal("\"App\".\"Normalize\"", range.Canonical?.ToSql());
+            Assert.Equal("\"App\".\"Normalize\"", range.Canonical?.Name.ToSql());
+            Assert.Equal(function.Identity.Parameters, range.Canonical?.Parameters);
             Assert.Equal(type.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(function.Parameters).DataType).Name);
             Assert.Equal(124, sources.GetSourceRef(handle with { Name = "Widget_multirange" })?.SourceId);
         }
@@ -5321,6 +5432,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         rebuilt.ProcessStatements(ParseStatements(
             type.ToCreateStatement(true).ToSql() + "; " + table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()),
             GetSchema(), 126);
+        AddSupportFunctions(rebuilt, definition);
         PgDefinition roundTrip = rebuilt.ToDefinition();
 
         Assert.Equal(definition.CustomTypes, roundTrip.CustomTypes);
@@ -5335,6 +5447,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder(sources);
         builder.ProcessStatements(ParseStatements("CREATE TYPE widget"), GetSchema(), 127);
         builder.ProcessStatements(ParseStatements("CREATE TYPE widget (INPUT = read, OUTPUT = write)"), GetSchema(), 128);
+        AddBaseTypeIo(builder, "widget", "read", "write");
         builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE INDEX widget ON items (id)"), GetSchema(), 129);
 
         PgDefinition definition = builder.ToDefinition();
@@ -5890,6 +6003,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(
             $"CREATE TYPE t (INPUT = read_t, OUTPUT = write_t, LIKE = {like})"), GetSchema(), 170);
+        AddBaseTypeIo(builder, "t", "read_t", "write_t");
 
         PgCustomType.Base type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
 
@@ -5909,6 +6023,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 171);
+        AddBaseTypeIo(rebuilt, "t", "read_t", "write_t");
 
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
@@ -5923,6 +6038,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
         builder.ProcessStatements(ParseStatements(
             "CREATE TYPE t (INPUT = read_t, OUTPUT = write_t, LIKE = BIGINT)"), GetSchema(), 172);
+        AddBaseTypeIo(builder, "t", "read_t", "write_t");
 
         PgCustomType.Base type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
 
@@ -5947,6 +6063,9 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         {
             builder.ProcessStatements(ParseStatements(statement), GetSchema(), 173);
         }
+        AddBaseTypeIo(builder, "app.leaf", "read_leaf", "write_leaf");
+        AddBaseTypeIo(builder, "app.middle", "read_middle", "write_middle");
+        AddBaseTypeIo(builder, "app.root", "read_root", "write_root");
 
         PgDefinition definition = builder.ToDefinition();
         PgCustomType.Base leaf = Assert.IsType<PgCustomType.Base>(
@@ -6013,6 +6132,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
             definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql())
                 .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())))), GetSchema(), 175);
+        AddSupportFunctions(rebuilt, definition);
         PgDefinition roundTrip = rebuilt.ToDefinition();
 
         Assert.Equal(definition.CustomTypes, roundTrip.CustomTypes);
@@ -6027,6 +6147,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE DOMAIN wrapper AS scalar;
             CREATE TYPE scalar (INPUT = read_scalar, OUTPUT = write_scalar, DEFAULT = 'it''s literal')
             """), GetSchema(), 181);
+        AddBaseTypeIo(builder, "scalar", "read_scalar", "write_scalar");
 
         PgDefinition definition = builder.ToDefinition();
         PgCustomType.Domain domain = Assert.IsType<PgCustomType.Domain>(
@@ -6040,6 +6161,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
             definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql()))), GetSchema(), 182);
+        AddSupportFunctions(rebuilt, definition);
 
         Assert.Equal(definition.CustomTypes, rebuilt.ToDefinition().CustomTypes);
     }
@@ -6966,6 +7088,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE TYPE range_storage (INPUT = read_range, OUTPUT = write_range, LIKE = scalar_multirange);
             CREATE TABLE items (row_value source_row, row_array source_row[], range_value scalar_multirange)
             """), GetSchema(), 236);
+        AddBaseTypeIo(builder, "range_storage", "read_range", "write_range");
 
         PgDefinition definition = builder.ToDefinition();
         PgCustomType.Base type = Assert.IsType<PgCustomType.Base>(definition.CustomTypes.GetEntry("range_storage", nameScope: PgNameScopes.Type));
@@ -6987,7 +7110,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var name = ObjectIdentifier.FromStrings("catalog", "public", "pending");
         var pending = new PgCustomType.Base(name, new PgBaseTypeOptions(
-            new ObjectName([new Identifier("read_pending")]), new ObjectName([new Identifier("write_pending")]))
+            new PgTypeSupportFunction(new ObjectName(new Identifier("read_pending"))),
+            new PgTypeSupportFunction(new ObjectName(new Identifier("write_pending"))))
         {
             Like = new DataType.Int()
         });
@@ -7000,6 +7124,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(sql), GetSchema(), 237);
+        AddBaseTypeIo(builder, "pending", "read_pending", "write_pending");
         PgCustomType.Base finalized = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
         Assert.Equal(4u, Assert.IsType<PgInternalTypeLength.Fixed>(finalized.Options.InternalLength).Value);
         Assert.True(finalized.Options.PassedByValue);
@@ -7268,6 +7393,20 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     private static SchemaIdentifier GetSchema()
     {
         return new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
+    }
+
+    private static void AddBaseTypeIo(PgDefinitionBuilder builder, string type, string input, string output)
+    {
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE FUNCTION {input}(CSTRING) RETURNS {type} LANGUAGE C AS 'opaque';
+            CREATE FUNCTION {output}({type}) RETURNS CSTRING LANGUAGE C AS 'opaque'
+            """), GetSchema(), 0);
+    }
+
+    private static void AddSupportFunctions(PgDefinitionBuilder builder, PgDefinition definition)
+    {
+        builder.ProcessStatements(ParseStatements(string.Join("; ",
+            definition.Functions.Values.Select(function => function.ToCreateStatement(true).ToSql()))), GetSchema(), 0);
     }
 
     private static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null)

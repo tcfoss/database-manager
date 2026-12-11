@@ -46,12 +46,12 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
                 {
                     SubtypeOpClass = _componentNormalizer.NormalizeObjectNameNullable(range.SubtypeOpClass),
                     Collation = _componentNormalizer.NormalizeObjectNameNullable(range.Collation),
-                    Canonical = _componentNormalizer.NormalizeObjectNameNullable(range.Canonical),
-                    SubtypeDiff = _componentNormalizer.NormalizeObjectNameNullable(range.SubtypeDiff),
+                    Canonical = range.Canonical == null ? null : new PgTypeSupportFunction(range.Canonical),
+                    SubtypeDiff = range.SubtypeDiff == null ? null : new PgTypeSupportFunction(range.SubtypeDiff),
                     MultirangeTypeName = _typeResolver.GetMultirangeName(name).ToObjectName(2)
                 };
             case CreateType.PgBase baseType:
-                return new PgBaseTypeBuilder(_componentNormalizer, _typeResolver).Build(baseType, name, source);
+                return new PgBaseTypeBuilder(_typeResolver).Build(baseType, name, source);
             case CreateType.PgShell:
                 throw new DefinitionException.UnresolvedShellType(name, source);
             default:

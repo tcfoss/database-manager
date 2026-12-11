@@ -36,6 +36,11 @@ public class PgTypeDefaultsResolver(
         return Resolve(type).Storage;
     }
 
+    public bool HasFixedLength(DataType type)
+    {
+        return Resolve(type).Length is PgInternalTypeLength.Fixed;
+    }
+
     public ObjectName? GetCollation(DataType type, ObjectName? explicitCollation = null)
     {
         return explicitCollation == null
@@ -206,7 +211,7 @@ public class PgTypeDefaultsResolver(
         {
             DataType.Boolean => Fixed(1, true, PgTypeAlignment.Char),
             PgDataType.PgSmallInt or PgDataType.PgSmallSerial => Fixed(2, true, PgTypeAlignment.Int2),
-            DataType.Int or PgDataType.PgSerial or PgDataType.PgReal or PgDataType.PgDate => Fixed(4, true, PgTypeAlignment.Int4),
+            DataType.Int or PgDataType.PgSerial or PgDataType.PgReal or PgDataType.PgDate or PgDataType.PgOid => Fixed(4, true, PgTypeAlignment.Int4),
             DataType.BigInt or PgDataType.PgBigSerial or PgDataType.PgDoublePrecision or PgDataType.PgMoney
                 or PgDataType.PgTimestamp or PgDataType.PgLsn => Fixed(8, byValue64, PgTypeAlignment.Double),
             PgDataType.PgTime { WithTimeZone: true } => Fixed(12, false, PgTypeAlignment.Double),

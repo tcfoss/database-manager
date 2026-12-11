@@ -141,6 +141,18 @@
     <data name="Err_Syntax_AmbiguousRoutine" xml:space="preserve">
         <value>The routine reference '{0}' matches multiple overloads. Specify the input parameter types.</value>
     </data>
+    <data name="Err_Syntax_TypeSupportFunctionNotFound" xml:space="preserve">
+        <value>The PostgreSQL type support function '{0}({1})' was not found.</value>
+    </data>
+    <data name="Err_Syntax_AmbiguousTypeSupportFunction" xml:space="preserve">
+        <value>Multiple accepted signatures match PostgreSQL type support function '{0}'. Use a function name with only one accepted signature.</value>
+    </data>
+    <data name="Err_Syntax_InvalidTypeSupportFunctionResult" xml:space="preserve">
+        <value>The PostgreSQL type support function '{0}' must return a single value of type '{1}'.</value>
+    </data>
+    <data name="Err_Syntax_ElementTypeRequiresSubscript" xml:space="preserve">
+        <value>PostgreSQL type '{0}' specifies ELEMENT and requires an explicit SUBSCRIPT function.</value>
+    </data>
     <data name="Err_Syntax_DuplicateColumn" xml:space="preserve">
         <value>The column name '{0}' is used more than once in table or view '{1}'.</value>
     </data>
