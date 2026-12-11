@@ -10,6 +10,7 @@ using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
@@ -443,7 +444,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     {
         DataType type = timestamp ? new PgDataType.PgTimestamp(3) : new PgDataType.PgTime(3);
 
-        DataType normalized = PgRoutineTypeResolver.NormalizeIdentityType(type);
+        DataType normalized = PgRoutineIdentityBuilder.NormalizeIdentityType(type);
 
         if (timestamp)
         {

@@ -352,6 +352,171 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.IsType<PgCustomType.Domain>(Assert.Single(definition.CustomTypes).Value);
     }
 
+    [Theory]
+    [InlineData("value INT", "renamed INTEGER DEFAULT 1")]
+    [InlineData("value INT", "INOUT renamed pg_catalog.int4")]
+    [InlineData("value INT", "value int4")]
+    [InlineData("value INT", "value INT, OUT result INT")]
+    [InlineData("", "OUT result INT")]
+    [InlineData("values INT[]", "VARIADIC values INTEGER[]")]
+    [InlineData("values pg_catalog._int4", "values INTEGER[2][3]")]
+    [InlineData("value NUMERIC(10, 2)", "value DECIMAL")]
+    [InlineData("value CHAR(10)", "value pg_catalog.bpchar")]
+    [InlineData("value VARCHAR(10)", "value VARCHAR")]
+    [InlineData("value BIT(10)", "value BIT")]
+    [InlineData("value BIT VARYING(10)", "value VARBIT")]
+    [InlineData("value TIME(3)", "value TIME WITHOUT TIME ZONE")]
+    [InlineData("value TIMESTAMP(3) WITH TIME ZONE", "value pg_catalog.timestamptz")]
+    [InlineData("value INTERVAL DAY TO SECOND(3)", "value INTERVAL")]
+    [InlineData("value label", "value public.label")]
+    [InlineData("value label[][]", "value public._label")]
+    public void RoutineIdentity_UsesResolvedInputTypesNotParameterSyntax(string left, string right)
+    {
+        var first = CreateBuilder();
+        first.ProcessStatements(ParseStatements(
+            $"CREATE FUNCTION Echo({left}) RETURNS INT LANGUAGE sql AS 'opaque'; CREATE DOMAIN label AS TEXT"), GetSchema(), 0);
+        var second = CreateBuilder();
+        second.ProcessStatements(ParseStatements(
+            $"CREATE DOMAIN label AS TEXT; CREATE FUNCTION \"echo\"({right}) RETURNS INT LANGUAGE sql AS 'opaque'"), GetSchema(), 1);
+
+        PgStoredFunction firstFunction = Assert.Single(first.ToDefinition().Functions).Value;
+        PgStoredFunction secondFunction = Assert.Single(second.ToDefinition().Functions).Value;
+
+        Assert.Equal(firstFunction.Identity, secondFunction.Identity);
+        Assert.Equal(firstFunction.Identity.GetHashCode(), secondFunction.Identity.GetHashCode());
+        Assert.NotNull(firstFunction.Identity.Parameters);
+        Assert.Equal(0, firstFunction.Identity.CompareTo(secondFunction.Identity));
+        var routines = new DatabaseObjectDict<PgStoredFunction>
+        {
+            { firstFunction.Identity, firstFunction }
+        };
+        Assert.Throws<ArgumentException>(() => routines.Add(secondFunction.Identity, secondFunction));
+    }
+
+    [Theory]
+    [InlineData("value INT", "value BIGINT")]
+    [InlineData("value label", "value TEXT")]
+    [InlineData("value label", "value other.label")]
+    [InlineData("value label", "value \"Label\"")]
+    [InlineData("value INT", "value \"INT\"")]
+    [InlineData("value label[]", "value \"label[]\"")]
+    [InlineData("value INT", "value INT[]")]
+    [InlineData("value TIME", "value TIME WITH TIME ZONE")]
+    [InlineData("value INT, text_value TEXT", "text_value TEXT, value INT")]
+    [InlineData("", "value INT DEFAULT 1")]
+    [InlineData("value anyelement", "value anycompatible")]
+    public void RoutineIdentity_PreservesDistinctInputTypes(string left, string right)
+    {
+        const string types = """
+            CREATE DOMAIN label AS TEXT;
+            CREATE DOMAIN other.label AS TEXT;
+            CREATE DOMAIN "Label" AS TEXT;
+            CREATE DOMAIN "INT" AS TEXT;
+            CREATE DOMAIN "label[]" AS TEXT;
+            """;
+        var first = CreateBuilder();
+        first.ProcessStatements(ParseStatements(
+            $"{types} CREATE FUNCTION f({left}) RETURNS INT LANGUAGE sql AS 'opaque'"), GetSchema(), 0);
+        var second = CreateBuilder();
+        second.ProcessStatements(ParseStatements(
+            $"{types} CREATE FUNCTION f({right}) RETURNS INT LANGUAGE sql AS 'opaque'"), GetSchema(), 1);
+
+        PgStoredFunction firstFunction = Assert.Single(first.ToDefinition().Functions).Value;
+        PgStoredFunction secondFunction = Assert.Single(second.ToDefinition().Functions).Value;
+        ObjectHandle firstIdentity = firstFunction.Identity;
+        ObjectHandle secondIdentity = secondFunction.Identity;
+
+        Assert.NotEqual(firstIdentity, secondIdentity);
+        Assert.NotEqual(0, firstIdentity.CompareTo(secondIdentity));
+        var routines = new DatabaseObjectDict<PgStoredFunction>
+        {
+            { firstIdentity, firstFunction },
+            { secondIdentity, secondFunction }
+        };
+        Assert.Equal(2, routines.Count);
+        Assert.Equal(firstFunction, routines[firstIdentity]);
+        Assert.Equal(secondFunction, routines[secondIdentity]);
+    }
+
+    [Fact]
+    public void RoutineIdentity_IsSharedByFunctionsAndProceduresAndExcludesResults()
+    {
+        var first = CreateBuilder();
+        first.ProcessStatements(ParseStatements(
+            "CREATE FUNCTION f(value INT) RETURNS TEXT LANGUAGE sql AS 'opaque'"), GetSchema(), 0);
+        var second = CreateBuilder();
+        second.ProcessStatements(ParseStatements(
+            "CREATE PROCEDURE f(INOUT renamed INTEGER) LANGUAGE sql AS 'opaque'"), GetSchema(), 1);
+
+        ObjectHandle functionIdentity = Assert.Single(first.ToDefinition().Functions).Value.Identity;
+        ObjectHandle procedureIdentity = Assert.Single(second.ToDefinition().Procedures).Value.Identity;
+
+        Assert.Equal(functionIdentity, procedureIdentity);
+        Assert.Equal("catalog.public.f(INT)", functionIdentity.ToString());
+        Assert.NotEqual(functionIdentity, functionIdentity with { Parameters = null });
+    }
+
+    [Fact]
+    public void RoutineIdentity_QualifiesAndEscapesCustomTypeNames()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN "a""b"."x.y[]" AS TEXT;
+            CREATE FUNCTION f(value "a""b"."x.y[]"[]) RETURNS INT LANGUAGE sql AS 'opaque'
+            """), GetSchema(), 0);
+
+        ObjectHandle identity = Assert.Single(builder.ToDefinition().Functions).Value.Identity;
+
+        Assert.NotNull(identity.Parameters);
+        Assert.Equal(["\"catalog\".\"a\"\"b\".\"x.y[]\"[]"], identity.Parameters.Value);
+    }
+
+    [Theory]
+    [InlineData("int2")]
+    [InlineData("int4")]
+    [InlineData("int8")]
+    [InlineData("float4")]
+    [InlineData("float8")]
+    [InlineData("serial")]
+    public void RoutineIdentity_ResolvesNamedTypesThroughSearchPathInDeclarationsAndComments(string type)
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("app"), new Identifier("pg_catalog")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE FUNCTION app.f(value {type}) RETURNS INT LANGUAGE sql AS 'opaque';
+            COMMENT ON FUNCTION app.f(app.{type}) IS 'function';
+            CREATE PROCEDURE app.p(value app.{type}[]) LANGUAGE sql AS 'opaque';
+            COMMENT ON PROCEDURE app.p({type}[]) IS 'procedure';
+            CREATE DOMAIN app.{type} AS TEXT;
+            """), GetSchema(), 0);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Equal($"\"catalog\".\"app\".\"{type}\"", Assert.Single(Assert.Single(definition.Functions.Values).Identity.Parameters!.Value));
+        Assert.Equal($"\"catalog\".\"app\".\"{type}\"[]", Assert.Single(Assert.Single(definition.Procedures.Values).Identity.Parameters!.Value));
+        Assert.Equal(2, definition.Comments.Count);
+    }
+
+    [Theory]
+    [InlineData("smallserial")]
+    [InlineData("serial2")]
+    [InlineData("serial")]
+    [InlineData("serial4")]
+    [InlineData("bigserial")]
+    [InlineData("serial8")]
+    public void RoutineIdentity_ReportsMissingSerialTypeWithSource(string type)
+    {
+        string sql = $"CREATE FUNCTION f(value {type}) RETURNS INT LANGUAGE sql AS 'opaque'";
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 8);
+
+        var exception = Assert.Throws<SqlSyntaxException.TypeNotFound>(builder.ToDefinition);
+
+        Assert.Equal(type, exception.TypeName.ToSql());
+        Assert.Equal(8, exception.ObjectSourceRef?.SourceId);
+        Assert.Equal(sql.IndexOf(type, StringComparison.Ordinal), exception.ObjectSourceRef?.Start);
+    }
+
     [Fact]
     public void ToDefinition_InferFunctionReturnsFromOutputParameters()
     {
@@ -5947,6 +6112,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.True(table.Unlogged);
 
         Assert.Equal(integerType, Assert.Single(function.Parameters).DataType.ToSql());
+        Assert.Equal([integerType], function.Identity.Parameters!.Value);
         Assert.Equal(integerType, Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType).DataType.ToSql());
         Assert.Equal(original, string.Join("; ", statements.Select(statement => statement.ToSql())));
 

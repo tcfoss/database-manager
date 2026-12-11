@@ -105,7 +105,7 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
     {
         SqlValueList<DataType>? requestedTypes = target.Parameters?.MapFiltered(
             p => p.Direction != RoutineParameterDirection.Out,
-            p => PgRoutineTypeResolver.NormalizeIdentityType(_types.Resolve(p.DataType, schema, source)));
+            p => PgRoutineIdentityBuilder.NormalizeIdentityType(_types.Resolve(p.DataType, schema, source)));
 
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
         {
@@ -127,11 +127,9 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
                 continue;
             }
 
-            SqlValueList<DataType> argumentTypes = parameters.MapFiltered(
-                p => p.Direction != RoutineParameterDirection.Out,
-                p => PgRoutineTypeResolver.NormalizeIdentityType(p.DataType));
+            SqlValueList<DataType> argumentTypes = PgRoutineIdentityBuilder.GetInputTypes(parameters);
 
-            if (requestedTypes == null || requestedTypes.SequenceEqual(argumentTypes))
+            if (requestedTypes == null || PgRoutineIdentityBuilder.Create(name, requestedTypes) == PgRoutineIdentityBuilder.Create(name, argumentTypes))
             {
                 return new PgCommentTarget.Routine(target.ObjectType, name, argumentTypes);
             }

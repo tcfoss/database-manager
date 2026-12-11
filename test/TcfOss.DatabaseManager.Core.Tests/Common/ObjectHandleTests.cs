@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Core.Tests.Common;
 
@@ -164,5 +165,63 @@ public class ObjectHandleTests
         Assert.NotEqual(0, handle.CompareTo(other));
         Assert.Equal(-Math.Sign(handle.CompareTo(other)), Math.Sign(other.CompareTo(handle)));
         Assert.Equal(0, handle.CompareTo(handle with { }));
+    }
+
+    [Theory]
+    [InlineData("Routine")]
+    [InlineData("Other.Routine")]
+    [InlineData("Cat.Other.Routine")]
+    public void Create_PreservesInputTypeStringsWithoutIdentifierNormalization(string name)
+    {
+        var objectName = new ObjectName([.. name.Split('.').Select(part => new Identifier(part))]);
+        var types = new ValueArray<string>(["INT", "\"Schema\".\"Type\"[]"]);
+        ObjectHandle expected = ObjectHandle.Create(objectName, s_schema, NameHandling.Lowercase) with
+        {
+            Parameters = types
+        };
+
+        Assert.Equal(expected, ObjectHandle.Create(objectName, s_schema, NameHandling.Lowercase, parameters: types));
+        Assert.Equal(expected, ObjectHandle.Create(objectName.Values, s_schema, NameHandling.Lowercase, parameters: types));
+        ObjectIdentifier identifier = ObjectIdentifier.FromObjectName(objectName, s_schema, null);
+        Assert.Equal(expected, ObjectHandle.Create(identifier, NameHandling.Lowercase, parameters: types));
+    }
+
+    [Fact]
+    public void InputParameterTypes_DistinguishDictionaryAndSortedSetKeys()
+    {
+        var name = new ObjectHandle("cat", "sch", "routine");
+        ObjectHandle[] handles =
+        [
+            name,
+            name with { Parameters = new ValueArray<string>([]) },
+            name with { Parameters = new ValueArray<string>(["INT"]) },
+            name with { Parameters = new ValueArray<string>(["INT", "TEXT"]) },
+            name with { Parameters = new ValueArray<string>(["TEXT"]) },
+            name with { Parameters = new ValueArray<string>(["TEXT", "INT"]) }
+        ];
+        var dictionary = new DatabaseObjectDict<string>();
+        foreach (ObjectHandle handle in handles)
+        {
+            dictionary.Add(handle, handle.ToString());
+        }
+        var sorted = new SortedSet<ObjectHandle>(handles.Reverse());
+
+        Assert.Equal(handles.Length, dictionary.Count);
+        Assert.Equal(handles, sorted);
+        Assert.Equal("cat.sch.routine", handles[0].ToString());
+        Assert.Equal("cat.sch.routine()", handles[1].ToString());
+        Assert.Equal("cat.sch.routine(INT, TEXT)", handles[3].ToString());
+
+        ObjectHandle sameSignature = name with { Parameters = new ValueArray<string>(["INT", "TEXT"]) };
+        Assert.Equal(handles[3], sameSignature);
+        Assert.Equal(handles[3].GetHashCode(), sameSignature.GetHashCode());
+        Assert.Equal(0, handles[3].CompareTo(sameSignature));
+        Assert.Equal(dictionary[handles[3]], dictionary[sameSignature]);
+        Assert.Throws<ArgumentException>(() => dictionary.Add(sameSignature, "duplicate"));
+        for (int i = 1; i < handles.Length; i++)
+        {
+            Assert.True(handles[i - 1] < handles[i]);
+            Assert.True(handles[i] > handles[i - 1]);
+        }
     }
 }

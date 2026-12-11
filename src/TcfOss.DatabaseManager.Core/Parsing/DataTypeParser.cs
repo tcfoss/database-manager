@@ -222,9 +222,14 @@ public class DataTypeParser(ParserBase parser)
         }
         else
         {
-            reference = new DataTypeReference.Named(parser.ComponentParser.ParseObjectName(state, "data_type"));
+            reference = ParseNamedTypeReference(state);
         }
         return ParseArraySuffix(state, reference);
+    }
+
+    private DataTypeReference.Named ParseNamedTypeReference(ParserState state)
+    {
+        return new DataTypeReference.Named(parser.ComponentParser.ParseObjectName(state, "data_type"));
     }
 
     public virtual DataTypeReference ParseDeclarationDataTypeReference(ParserState state)
@@ -261,8 +266,14 @@ public class DataTypeParser(ParserBase parser)
                 return ParseArraySuffix(state, new DataTypeReference.PgPseudoType(pseudoType));
             }
         }
+        if (state.TryGetPseudoKeyword(out _, out Keyword keyword) && IsNamedRoutineTypeKeyword(keyword))
+        {
+            return ParseArraySuffix(state, ParseNamedTypeReference(state));
+        }
         return ParseDataTypeReference(state);
     }
+
+    protected virtual bool IsNamedRoutineTypeKeyword(Keyword keyword) => false;
 
     private static bool IsPgAnchoredTypeReferenceAhead(ParserState state)
     {

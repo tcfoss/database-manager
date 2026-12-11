@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -14,6 +15,8 @@ public record PgStoredProcedure(
     Statement Body)
     : StoredProcedure<RoutineParameter.Postgres>(Name, Parameters, Body)
 {
+    public ObjectHandle Identity => PgRoutineIdentityBuilder.Create(Name, Parameters);
+
     public PgRoutineOptions.Procedure? Options { get; init; }
 
     public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
