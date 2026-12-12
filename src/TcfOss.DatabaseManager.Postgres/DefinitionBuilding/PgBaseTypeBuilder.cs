@@ -69,7 +69,7 @@ public class PgBaseTypeBuilder(PgTypeResolutionManager typeResolver)
 
         DefinitionException Unsupported(PgBaseTypeOptionName option)
         {
-            return new DefinitionException("PostgreSQL base type option " + option, source);
+            return new DefinitionException($"PostgreSQL base type option {option}", source);
         }
     }
 }
