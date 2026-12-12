@@ -3343,6 +3343,21 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
+    public void ToDefinition_RejectsNonRoutineKindOnManuallyConstructedRoutineCommentTarget()
+    {
+        var parsed = Assert.IsType<CommentOn>(ParseStatement("COMMENT ON FUNCTION f() IS 'routine'"));
+        var target = Assert.IsType<PgStatementCommentTarget.Routine>(parsed.Target);
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0"), GetSchema(), 47);
+        builder.ProcessStatements([parsed with { Target = target with { ObjectType = PgCommentObjectType.Table } }], GetSchema(), 48);
+
+        var error = Assert.Throws<InvalidOperationException>(builder.ToDefinition);
+
+        Assert.Contains("Expected function or procedure", error.Message);
+        Assert.Contains("Got Table", error.Message);
+    }
+
+    [Fact]
     public void CommentTargets_EmitCanonicalTriggerTargets()
     {
         var target = new PgCommentTarget.Trigger(ObjectIdentifier.FromStrings("catalog", "app", "items", QuoteStyle.Ansi),

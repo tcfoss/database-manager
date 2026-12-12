@@ -105,7 +105,7 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
         {
             PgCommentObjectType.ValueKind.Function => DroppableObject.Function,
             PgCommentObjectType.ValueKind.Procedure => DroppableObject.Procedure,
-            _ => throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source)
+            _ => throw new InvalidOperationException($"Expected function or procedure. Got {target.ObjectType.Kind}")
         };
         ObjectHandle key = _routineReferenceResolver.Resolve(new PgRoutineReference(target.Name, target.Parameters), kind, schema, source);
         if (kind == DroppableObject.Function)
