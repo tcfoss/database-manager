@@ -131,10 +131,12 @@ public class MyLexerTests : LexerTestBase<MyLexer>
         Compare(expected, actual);
     }
 
-    [Fact]
-    public void Delimiter()
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public void Delimiter(string separator)
     {
-        var tokens = GetTokens("DELIMITER $$ SELECT 1 $$ DELIMITER ;");
+        var tokens = GetTokens($"DELIMITER{separator}$$ SELECT 1 $$ DELIMITER ;");
 
         var expected = new List<Token>
         {

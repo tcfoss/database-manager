@@ -578,17 +578,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             DROP ROUTINE f(), p(IN INTEGER, OUT TEXT);
             DROP FUNCTION f(INT);
             DROP PROCEDURE p(INT, TEXT);
+            DROP ROUTINE table_result(INT, TEXT);
             COMMENT ON PROCEDURE p(INT, TEXT) IS 'still present'
             """), GetSchema(), 1);
         builder.ProcessStatements(ParseStatements("""
             CREATE FUNCTION f() RETURNS INT RETURN 0;
             CREATE FUNCTION f(value INT) RETURNS INT RETURN value;
+            CREATE FUNCTION table_result(value INT) RETURNS TABLE (result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque'
             """), GetSchema(), 2);
 
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.Equal(2, definition.Functions.Count);
+        Assert.Equal(3, definition.Functions.Count);
         Assert.All(definition.Functions.Values, function => Assert.Equal(PgRoutineVolatility.Volatile, function.Options?.Volatility));
         Assert.Equal("p", Assert.Single(definition.Procedures.Values).Name.Name);
         var target = Assert.IsType<PgCommentTarget.Routine>(Assert.Single(definition.Comments).Key);
@@ -640,11 +642,15 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("DROP ROUTINE f(), missing(INT)", "missing")]
     [InlineData("DROP FUNCTION p(INT)", "p(INT)")]
     [InlineData("DROP PROCEDURE IF EXISTS missing()", "missing")]
+    [InlineData("DROP PROCEDURE table_result(INT, TEXT)", "table_result")]
     public void RoutineOperations_ReportMissingTargetsAtTheReference(string sql, string target)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0; CREATE PROCEDURE p(INT) LANGUAGE sql AS 'opaque'"),
-            GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f() RETURNS INT RETURN 0;
+            CREATE FUNCTION table_result(INT) RETURNS TABLE (result TEXT) LANGUAGE sql AS 'opaque';
+            CREATE PROCEDURE p(INT) LANGUAGE sql AS 'opaque'
+            """), GetSchema(), 0);
         builder.ProcessStatements(ParseStatements(sql), GetSchema(), 12);
 
         var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
@@ -671,6 +677,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         Assert.Equal(12, error.ObjectSourceRef?.SourceId);
         Assert.Equal(sql.IndexOf(" f", StringComparison.Ordinal) + 1, error.ObjectSourceRef?.Start);
+    }
+
+    [Fact]
+    public void RoutineOperations_ReportAmbiguityBetweenDistinctInputAndAllArgumentMatches()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque';
+            CREATE PROCEDURE p(IN value INT, IN label TEXT, OUT result BOOLEAN) LANGUAGE sql AS 'opaque';
+            ALTER PROCEDURE p(INT, TEXT) SECURITY DEFINER
+            """), GetSchema(), 3);
+
+        var error = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
+
+        Assert.Equal(3, error.ObjectSourceRef?.SourceId);
+        Assert.Contains("p(INT, TEXT)", error.Message);
     }
 
     [Fact]
@@ -786,6 +808,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("OUT first INT, OUT second TEXT", "SETOF RECORD", true)]
     [InlineData("OUT result CHAR(8)", "BPCHAR", false)]
     [InlineData("INOUT result VARCHAR(8)[2][3]", "SETOF VARCHAR(20)[]", true)]
+    [InlineData("value INT DEFAULT 1, OUT result INT", "INT", false)]
     public void ToDefinition_OutputParametersMatchScalarAndSetReturns(string parameters, string returnType, bool isSet)
     {
         var builder = CreateBuilder();
@@ -1005,6 +1028,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.ProcessStatements(ParseStatements($"CREATE FUNCTION f({parameters}) RETURNS INT RETURN 1"), GetSchema(), 0);
 
         Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(builder.ToDefinition);
+    }
+
+    [Theory]
+    [InlineData("IN renamed INT[]")]
+    [InlineData("VARIADIC value INT[]")]
+    public void RoutineParameters_KeepNamesAndModesSignificantOutsideIdentity(string declaration)
+    {
+        var originalBuilder = CreateBuilder();
+        originalBuilder.ProcessStatements(ParseStatements("CREATE FUNCTION f(IN value INT[]) RETURNS INT RETURN 0"), GetSchema(), 0);
+        PgStoredFunction original = Assert.Single(originalBuilder.ToDefinition().Functions).Value;
+        var changedBuilder = CreateBuilder();
+        changedBuilder.ProcessStatements(ParseStatements($"CREATE FUNCTION f({declaration}) RETURNS INT RETURN 0"), GetSchema(), 1);
+        PgStoredFunction changed = Assert.Single(changedBuilder.ToDefinition().Functions).Value;
+
+        Assert.Equal(original.Identity, changed.Identity);
+        Assert.NotEqual(original.Parameters, changed.Parameters);
     }
 
     [Theory]
@@ -1311,6 +1350,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Collection(procedure.Options.ToStatementOptions(),
             option => Assert.IsType<PgStatementRoutineOption.Language>(option),
             option => Assert.IsType<PgStatementRoutineOption.Security>(option));
+    }
+
+    [Fact]
+    public void ProcedureOptions_RejectFunctionOnlyOptionsOnSuppliedAsts()
+    {
+        var statement = Assert.IsType<CreateProcedure>(ParseStatement("CREATE PROCEDURE p() LANGUAGE sql AS 'opaque'"));
+        var builder = CreateBuilder();
+        builder.ProcessStatements([statement with
+        {
+            PgOptionsAfterBody = [new PgStatementRoutineOption.Cost(new Value.Number("2", false))]
+        }], GetSchema(), 7);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+
+        Assert.Contains("procedure option", error.Message);
+        Assert.Equal(7, error.ObjectSourceRef?.SourceId);
     }
 
     [Fact]
@@ -2521,6 +2576,25 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         PgTrigger trigger = Assert.Single(Assert.Single(builder.ToDefinition().Triggers.Values).Values);
 
         Assert.Equal(expected, trigger.When!.ToSql());
+    }
+
+    [Fact]
+    public void TriggerModel_CanonicalizesAllEventKindsInDeclarationOrderIndependentForm()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            CREATE TRIGGER audit AFTER TRUNCATE OR DELETE OR UPDATE OR INSERT ON items EXECUTE FUNCTION audit_fn()
+            """), GetSchema(), 0);
+
+        PgTrigger trigger = Assert.Single(Assert.Single(builder.ToDefinition().Triggers.Values).Values);
+
+        Assert.Collection(trigger.Events,
+            item => Assert.IsType<TriggerEvent.Insert>(item),
+            item => Assert.Null(Assert.IsType<TriggerEvent.Update>(item).Columns),
+            item => Assert.IsType<TriggerEvent.Delete>(item),
+            item => Assert.IsType<TriggerEvent.Truncate>(item));
     }
 
     [Theory]
@@ -5111,11 +5185,33 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void TypeSupportFunctions_RejectElementWithoutEligibleImplicitHandler()
+    public void TypeSupportFunctions_UseDeclarationSourceWhenFunctionNameHasNoSpan()
+    {
+        var declaration = Assert.IsType<CreateType.PgBase>(ParseStatement(
+            "CREATE TYPE scalar (INPUT = read_scalar, OUTPUT = write_scalar)"));
+        var builder = CreateBuilder();
+        builder.ProcessStatements([declaration with
+        {
+            Options = declaration.Options.Map(option => option is PgStatementBaseTypeOption.Input
+                ? new PgStatementBaseTypeOption.Input(new ObjectName(new Identifier("read_scalar")))
+                : option)
+        }], GetSchema(), 47);
+
+        var error = Assert.Throws<SqlSyntaxException.TypeSupportFunctionNotFound>(builder.ToDefinition);
+
+        Assert.Contains("read_scalar", error.Message);
+        Assert.Equal(new SourceRef(47, declaration.Meta.Start!.Value, declaration.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("INTERNALLENGTH = 8, ELEMENT = TEXT")]
+    [InlineData("INTERNALLENGTH = VARIABLE, ELEMENT = INT")]
+    [InlineData("INTERNALLENGTH = 8, PASSEDBYVALUE, ELEMENT = INT")]
+    public void TypeSupportFunctions_RejectElementWithoutEligibleImplicitHandler(string options)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(
-            "CREATE TYPE vector (INPUT = read_vector, OUTPUT = write_vector, INTERNALLENGTH = 8, ELEMENT = TEXT)"),
+            $"CREATE TYPE vector (INPUT = read_vector, OUTPUT = write_vector, {options})"),
             GetSchema(), 49);
         AddBaseTypeIo(builder, "vector", "read_vector", "write_vector");
 
@@ -6156,6 +6252,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("BOOLEAN", 1, true, "char", "PLAIN")]
     [InlineData("SMALLINT", 2, true, "int2", "PLAIN")]
     [InlineData("INT", 4, true, "int4", "PLAIN")]
+    [InlineData("OID", 4, true, "int4", "PLAIN")]
     [InlineData("BIGINT", 8, true, "double", "PLAIN")]
     [InlineData("REAL", 4, true, "int4", "PLAIN")]
     [InlineData("DOUBLE PRECISION", 8, true, "double", "PLAIN")]
@@ -6958,9 +7055,10 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData(null, "parent_space")]
-    [InlineData("child_space", "child_space")]
-    public void Partitions_InheritStorageAndPlacementUnlessLocallyOverridden(string? space, string expected)
+    [InlineData("", "heap", "parent_space")]
+    [InlineData("TABLESPACE child_space", "heap", "child_space")]
+    [InlineData("USING child_am", "child_am", "parent_space")]
+    public void Partitions_InheritStorageAndPlacementUnlessLocallyOverridden(string local, string expectedMethod, string expectedSpace)
     {
         var config = PgTestConfig.GetTestConfig();
         config = config with
@@ -6972,8 +7070,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             }
         };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
-        string local = space == null ? "" : "TABLESPACE " + space;
-
         builder.ProcessStatements(ParseStatements($"""
             CREATE TABLE root (
                 id INT,
@@ -6989,8 +7085,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         PgTable root = definition.Tables.GetEntry("root");
         PgTable child = definition.Tables.GetEntry("child");
 
-        Assert.Equal(expected, child.Tablespace?.Name);
-        Assert.Equal("heap", child.AccessMethod?.Name);
+        Assert.Equal(expectedSpace, child.Tablespace?.Name);
+        Assert.Equal(expectedMethod, child.AccessMethod?.Name);
         Assert.Equal(root.Columns[1].Storage, child.Columns[1].Storage);
         Assert.Equal(root.Columns[1].Compression, child.Columns[1].Compression);
         Assert.Equal(root.Columns[1].Collation, child.Columns[1].Collation);
