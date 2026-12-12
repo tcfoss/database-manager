@@ -7039,15 +7039,193 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
                 PARTITION OF root
                 FOR VALUES FROM ('001'::INT) TO (util.upper_bound())
             """), GetSchema(), 216);
+
         PgDefinition definition = builder.ToDefinition();
         PgTable root = definition.Tables[new ObjectHandle("catalog", "public", "root")];
         PgTable child = definition.Tables[new ObjectHandle("catalog", "public", "child")];
         Assert.Equal("custom_ops", Assert.Single(root.PartitionBy!.Keys).OperatorClass?.Values[^1].Name);
-        Assert.IsType<PgPartitionBounds.Range>(child.PartitionOf!.Bound);
+        Assert.Null(Assert.Single(root.PartitionBy.KeyBindings));
+
+        var bounds = Assert.IsType<PgPartitionBounds.Range>(child.PartitionOf!.Bound);
+        Assert.Null(Assert.IsType<PgPartitionBounds.RangeValue.ExpressionValue>(Assert.Single(bounds.From)).NormalizedExpression);
+
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", definition.Tables.Values.Select(table =>
             table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()))), GetSchema(), 217);
         Assert.Equal(definition.Tables, rebuilt.ToDefinition().Tables);
+    }
+
+    [Fact]
+    public void Partitions_FinalizeBoundsAgainstImmediateParentKeysAfterRoutineRegistration()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE leaf
+                PARTITION OF branch FOR VALUES IN ('007'::INT);
+
+            CREATE TABLE branch
+                PARTITION OF root FOR VALUES FROM ('001'::BIGINT) TO (MAXVALUE)
+                PARTITION BY LIST ((public.key_for(code)));
+
+            CREATE TABLE root (
+                id BIGINT,
+                code SMALLINT
+            ) PARTITION BY RANGE (id);
+
+            CREATE FUNCTION key_for(BIGINT) RETURNS BIGINT IMMUTABLE RETURN $1;
+            CREATE FUNCTION key_for(SMALLINT) RETURNS INT IMMUTABLE RETURN $1
+            """), GetSchema(), 216);
+
+        var tables = builder.ToDefinition().Tables;
+
+        var rootKey = Assert.Single(tables.GetEntry("root").PartitionBy!.KeyBindings);
+        Assert.IsType<DataType.BigInt>(rootKey!.DataType);
+        Assert.Equal(["pg_catalog", "int8_ops"], rootKey.OperatorClass!.Values.Select(part => part.Name));
+
+        var branchTable = tables.GetEntry("branch");
+
+        var branchKey = Assert.Single(branchTable.PartitionBy!.KeyBindings);
+        Assert.IsType<DataType.Int>(branchKey!.DataType);
+        Assert.Equal(["pg_catalog", "int4_ops"], branchKey.OperatorClass!.Values.Select(part => part.Name));
+
+        var range = Assert.IsType<PgPartitionBounds.Range>(branchTable.PartitionOf!.Bound);
+        Assert.Equal("1", Assert.IsType<PgPartitionBounds.RangeValue.ExpressionValue>(Assert.Single(range.From)).NormalizedExpression!.ToSql());
+        Assert.IsType<PgPartitionBounds.RangeValue.MaxValue>(Assert.Single(range.To));
+
+        var list = Assert.IsType<PgPartitionBounds.List>(tables.GetEntry("leaf").PartitionOf!.Bound);
+        Assert.Equal("7", Assert.Single(list.NormalizedValues!)!.ToSql());
+        Assert.Equal("'007'::INT", Assert.Single(list.Values).ToSql());
+    }
+
+    [Fact]
+    public void Partitions_CompareTypedLiteralsAndDefaultOperatorClassesWithoutChangingEmission()
+    {
+        const string header = """CREATE TABLE root (label TEXT COLLATE "C") PARTITION BY LIST (label""";
+
+        var implicitBuilder = CreateBuilder();
+        implicitBuilder.ProcessStatements(ParseStatements(header + "); CREATE TABLE leaf PARTITION OF root FOR VALUES IN ($q$label$q$)"),
+            GetSchema(), 216);
+        var implicitTables = implicitBuilder.ToDefinition().Tables;
+
+        var explicitBuilder = CreateBuilder();
+        explicitBuilder.ProcessStatements(ParseStatements(header + " pg_catalog.text_ops); CREATE TABLE leaf PARTITION OF root FOR VALUES IN ('label'::TEXT)"),
+            GetSchema(), 217);
+        var explicitTables = explicitBuilder.ToDefinition().Tables;
+
+        Assert.Equal(implicitTables, explicitTables);
+        var key = Assert.Single(implicitTables.GetEntry("root").PartitionBy!.KeyBindings);
+        Assert.Equal("C", key!.Collation!.Values[^1].Name);
+        Assert.Equal(["pg_catalog", "text_ops"], key.OperatorClass!.Values.Select(part => part.Name));
+        Assert.Contains("$q$label$q$", implicitTables.GetEntry("leaf").ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
+    }
+
+    [Fact]
+    public void Partitions_UseTheCatalogDefaultForEachAccessMethodAndUnwrapDomains()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var int4 = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "int4");
+        var catalog = new PgOperatorClassCatalog(
+            [
+                new("btree", new("extension", "range_ops"), int4, true),
+                new("hash", new("extension", "hash_ops"), int4, true)
+            ], [], []);
+        config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN number AS INT;
+            CREATE DOMAIN nested_number AS number;
+            CREATE TABLE range_root (id nested_number) PARTITION BY RANGE (id);
+            CREATE TABLE hash_root (id nested_number) PARTITION BY HASH (id)
+            """), GetSchema(), 218);
+
+        var tables = builder.ToDefinition().Tables;
+        Assert.Equal(["extension", "range_ops"], Assert.Single(tables.GetEntry("range_root").PartitionBy!.KeyBindings)!
+            .OperatorClass!.Values.Select(part => part.Name));
+        Assert.Equal(["extension", "hash_ops"], Assert.Single(tables.GetEntry("hash_root").PartitionBy!.KeyBindings)!
+            .OperatorClass!.Values.Select(part => part.Name));
+    }
+
+    [Theory]
+    [InlineData(false, "pg_catalog")]
+    [InlineData(true, "extension")]
+    public void Partitions_ResolveExplicitNondefaultClassesThroughTheSearchPath(bool explicitCatalog, string expectedSchema)
+    {
+        var config = PgTestConfig.GetTestConfig(explicitCatalog
+            ? [new("extension"), new("pg_catalog"), new("public")]
+            : [new("extension"), new("public")]);
+        var int4 = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "int4");
+        var catalog = new PgOperatorClassCatalog(
+            [
+                new("btree", new("pg_catalog", "special_ops"), int4, false),
+                new("btree", new("extension", "special_ops"), int4, false),
+                new("hash", new("extension", "hash_only_ops"), int4, false)
+            ], [], []);
+        config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id special_ops);
+            CREATE TABLE wrong_method (id INT) PARTITION BY RANGE (id extension.hash_only_ops);
+            CREATE TABLE wrong_type (id BIGINT) PARTITION BY RANGE (id extension.special_ops)
+            """), GetSchema(), 219);
+
+        var tables = builder.ToDefinition().Tables;
+        var root = tables.GetEntry("root").PartitionBy!;
+        Assert.Equal([expectedSchema, "special_ops"], Assert.Single(root.KeyBindings)!.OperatorClass!.Values.Select(part => part.Name));
+        Assert.Single(Assert.Single(root.ToStatementPartitionBy().Keys).OperatorClass!.Values);
+        Assert.Null(Assert.Single(tables.GetEntry("wrong_method").PartitionBy!.KeyBindings)!.OperatorClass);
+        Assert.Null(Assert.Single(tables.GetEntry("wrong_type").PartitionBy!.KeyBindings)!.OperatorClass);
+    }
+
+    [Fact]
+    public void Partitions_UseThePreferredBinaryCompatibleTypeInTheOfflineCatalog()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE implicit_class (label VARCHAR(20)) PARTITION BY LIST (label);
+            CREATE TABLE explicit_class (label VARCHAR(20)) PARTITION BY LIST (label text_ops);
+            CREATE TABLE compatible_class (label VARCHAR(20)) PARTITION BY LIST (label bpchar_ops)
+            """), GetSchema(), 220);
+
+        var tables = builder.ToDefinition().Tables;
+        var implicitClass = tables.GetEntry("implicit_class").PartitionBy!;
+        var compatibleClass = tables.GetEntry("compatible_class").PartitionBy!;
+        Assert.Equal(implicitClass, tables.GetEntry("explicit_class").PartitionBy!);
+        Assert.Equal(["pg_catalog", "text_ops"], Assert.Single(implicitClass.KeyBindings)!.OperatorClass!.Values.Select(part => part.Name));
+        Assert.Equal(["pg_catalog", "bpchar_ops"], Assert.Single(compatibleClass.KeyBindings)!.OperatorClass!.Values.Select(part => part.Name));
+    }
+
+    [Fact]
+    public void Partitions_LeaveOperatorDependentKeysAndUnverifiedBoundsPending()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id SMALLINT, code INT) PARTITION BY RANGE (id, (code + 1));
+            CREATE TABLE leaf PARTITION OF root FOR VALUES FROM (40000, 1) TO (50000, 2)
+            """), GetSchema(), 216);
+
+        var tables = builder.ToDefinition().Tables;
+        var keys = tables.GetEntry("root").PartitionBy!.KeyBindings;
+        Assert.IsType<PgDataType.PgSmallInt>(keys[0]!.DataType);
+        Assert.Null(keys[1]);
+        var range = Assert.IsType<PgPartitionBounds.Range>(tables.GetEntry("leaf").PartitionOf!.Bound);
+        Assert.All(range.From.Concat(range.To), value =>
+            Assert.Null(Assert.IsType<PgPartitionBounds.RangeValue.ExpressionValue>(value).NormalizedExpression));
+    }
+
+    [Fact]
+    public void Partitions_FinalizeHashKeyWithoutRewritingHashBounds()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id OID) PARTITION BY HASH (id);
+            CREATE TABLE leaf PARTITION OF root FOR VALUES WITH (MODULUS 4, REMAINDER 1)
+            """), GetSchema(), 216);
+
+        var tables = builder.ToDefinition().Tables;
+        var key = Assert.Single(tables.GetEntry("root").PartitionBy!.KeyBindings);
+        Assert.IsType<PgDataType.PgOid>(key!.DataType);
+        Assert.Equal(["pg_catalog", "oid_ops"], key.OperatorClass!.Values.Select(part => part.Name));
+        Assert.Equal(new PgPartitionBounds.Hash(4, 1), tables.GetEntry("leaf").PartitionOf!.Bound);
     }
 
     [Fact]

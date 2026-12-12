@@ -356,6 +356,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
         (DatabaseObjectDict<PgStoredFunction> functions, DatabaseObjectDict<PgStoredProcedure> procedures) = GetRoutines(routineTypeResolver);
         new PgTypeSupportFunctionBinder(Config, typeDefaultResolver, SourceManager, functions, procedures).Bind(types);
+        new PgPartitionFinalizer(Config, typeDefaultResolver, functions, procedures, types,
+            new PgExpressionNormalizer(Config, ComponentNormalizer)).FinalizePartitions(tables);
 
         var definition = new PgDefinition
         {
