@@ -1,36 +1,43 @@
 using System.Diagnostics;
 using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Core.Common;
 
 /// <summary>
-/// Represents a handle to a database object, consisting of catalog, schema, name, and an optional name scope. This is
-/// used as a key in dictionaries. It should be instantiated in the correct case (or *a* correct
-/// case) for the SQL dialect.
+/// Represents a handle to a database object, consisting of catalog, schema, name, an optional name scope,
+/// and an optional parameter list. This is used as a key in dictionaries. It should be instantiated
+/// in the correct case (or *a* correct case) for the SQL dialect.
 /// </summary>
 /// <param name="Catalog"></param>
 /// <param name="Schema"></param>
 /// <param name="Name"></param>
 /// <param name="NameScope">An ordinal, provider-defined naming scope, not an SQL schema or identifier.</param>
-[DebuggerDisplay("{Catalog}.{Schema}.{Name} [{NameScope}]")]
-public readonly record struct ObjectHandle(string Catalog, string Schema, string Name, string? NameScope = null)
+/// <param name="Parameters">Disambiguating parameters (e.g. Postgres routine type signature).</param>
+[DebuggerDisplay("{ToString(),nq} [{NameScope}]")]
+public readonly record struct ObjectHandle(string Catalog, string Schema, string Name, string? NameScope = null,
+    ValueArray<string>? Parameters = null)
     : IComparable<ObjectHandle>
 {
     public override string ToString()
     {
-        return $"{Catalog}.{Schema}.{Name}";
+        string name = $"{Catalog}.{Schema}.{Name}";
+        return Parameters is { } types ? $"{name}({string.Join(", ", types)})" : name;
     }
 
-    public static ObjectHandle Create(ObjectIdentifier identifier, NameHandling nameHandling, string? nameScope = null)
+    public static ObjectHandle Create(ObjectIdentifier identifier, NameHandling nameHandling, string? nameScope = null,
+        ValueArray<string>? parameters = null)
     {
         return new ObjectHandle(
             Handle.GetNamePart(identifier.Schema.Catalog, nameHandling),
             Handle.GetNamePart(identifier.Schema, nameHandling),
             Handle.GetNamePart(identifier, nameHandling),
-            nameScope);
+            nameScope,
+            parameters);
     }
 
-    public static ObjectHandle Create(SqlValueList<Identifier> name, SchemaIdentifier schema, NameHandling nameHandling, string? nameScope = null)
+    public static ObjectHandle Create(SqlValueList<Identifier> name, SchemaIdentifier schema, NameHandling nameHandling, string? nameScope = null,
+        ValueArray<string>? parameters = null)
     {
         if (name.Count == 3)
         {
@@ -38,7 +45,8 @@ public readonly record struct ObjectHandle(string Catalog, string Schema, string
                 Handle.GetNamePart(name[0], nameHandling),
                 Handle.GetNamePart(name[1], nameHandling),
                 Handle.GetNamePart(name[2], nameHandling),
-                nameScope);
+                nameScope,
+                parameters);
         }
         if (name.Count == 2)
         {
@@ -46,7 +54,8 @@ public readonly record struct ObjectHandle(string Catalog, string Schema, string
                 Handle.GetNamePart(schema.Catalog, nameHandling),
                 Handle.GetNamePart(name[0], nameHandling),
                 Handle.GetNamePart(name[1], nameHandling),
-                nameScope);
+                nameScope,
+                parameters);
         }
         if (name.Count == 1)
         {
@@ -54,14 +63,16 @@ public readonly record struct ObjectHandle(string Catalog, string Schema, string
                 Handle.GetNamePart(schema.Catalog, nameHandling),
                 Handle.GetNamePart(schema, nameHandling),
                 Handle.GetNamePart(name[0], nameHandling),
-                nameScope);
+                nameScope,
+                parameters);
         }
         throw new IdentifierMismatchException.IdentifierLengthException("object", 3, name.Count, name.Select(n => n.Name));
     }
 
-    public static ObjectHandle Create(ObjectName name, SchemaIdentifier schema, NameHandling nameHandling, string? nameScope = null)
+    public static ObjectHandle Create(ObjectName name, SchemaIdentifier schema, NameHandling nameHandling, string? nameScope = null,
+        ValueArray<string>? parameters = null)
     {
-        return Create(name.Values, schema, nameHandling, nameScope);
+        return Create(name.Values, schema, nameHandling, nameScope, parameters);
     }
 
     public int CompareTo(ObjectHandle other)
@@ -81,7 +92,28 @@ public readonly record struct ObjectHandle(string Catalog, string Schema, string
         {
             return nameComp;
         }
-        return string.Compare(NameScope, other.NameScope, StringComparison.Ordinal);
+        int scopeComp = string.Compare(NameScope, other.NameScope, StringComparison.Ordinal);
+        if (scopeComp != 0)
+        {
+            return scopeComp;
+        }
+        if (Parameters is not { } types)
+        {
+            return other.Parameters.HasValue ? -1 : 0;
+        }
+        if (other.Parameters is not { } otherTypes)
+        {
+            return 1;
+        }
+        for (int i = 0; i < Math.Min(types.Count, otherTypes.Count); i++)
+        {
+            int typeComp = string.Compare(types[i], otherTypes[i], StringComparison.Ordinal);
+            if (typeComp != 0)
+            {
+                return typeComp;
+            }
+        }
+        return types.Count.CompareTo(otherTypes.Count);
     }
 
     public static bool operator <(ObjectHandle left, ObjectHandle right)

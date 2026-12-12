@@ -59,14 +59,14 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
     {
         public ObjectName? SubtypeOpClass { get; init; }
         public ObjectName? Collation { get; init; }
-        public ObjectName? Canonical { get; init; }
-        public ObjectName? SubtypeDiff { get; init; }
+        public PgTypeSupportFunction? Canonical { get; init; }
+        public PgTypeSupportFunction? SubtypeDiff { get; init; }
         public ObjectName? MultirangeTypeName { get; init; }
 
         public override CreateType.PgRange ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
         {
             return new CreateType.PgRange(Name.ToObjectName(includeSchema ? 2 : 1), Subtype,
-                SubtypeOpClass, Collation, Canonical, SubtypeDiff, MultirangeTypeName);
+                SubtypeOpClass, Collation, Canonical?.Name, SubtypeDiff?.Name, MultirangeTypeName);
         }
     }
 

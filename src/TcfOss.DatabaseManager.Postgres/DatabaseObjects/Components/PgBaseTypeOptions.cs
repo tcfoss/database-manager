@@ -7,14 +7,14 @@ using Option = TcfOss.DatabaseManager.Core.Statements.Components.PgStatementBase
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
-public sealed record PgBaseTypeOptions(ObjectName Input, ObjectName Output)
+public sealed record PgBaseTypeOptions(PgTypeSupportFunction Input, PgTypeSupportFunction Output)
 {
-    public ObjectName? Receive { get; init; }
-    public ObjectName? Send { get; init; }
-    public ObjectName? TypmodIn { get; init; }
-    public ObjectName? TypmodOut { get; init; }
-    public ObjectName? Analyze { get; init; }
-    public ObjectName? Subscript { get; init; }
+    public PgTypeSupportFunction? Receive { get; init; }
+    public PgTypeSupportFunction? Send { get; init; }
+    public PgTypeSupportFunction? TypmodIn { get; init; }
+    public PgTypeSupportFunction? TypmodOut { get; init; }
+    public PgTypeSupportFunction? Analyze { get; init; }
+    public PgTypeSupportFunction? Subscript { get; init; }
     public DataType? Like { get; init; } // Null representation properties inherit from LIKE
     public PgInternalTypeLength? InternalLength { get; init; }
     public bool? PassedByValue { get; init; }
@@ -30,32 +30,32 @@ public sealed record PgBaseTypeOptions(ObjectName Input, ObjectName Output)
     public SqlValueList<Option> ToStatementOptions()
     {
         SqlValueList<Option> optionList = [
-            new Option.Input(Input),
-            new Option.Output(Output)
+            new Option.Input(Input.Name),
+            new Option.Output(Output.Name)
         ];
         if (Receive != null)
         {
-            optionList.Add(new Option.Receive(Receive));
+            optionList.Add(new Option.Receive(Receive.Name));
         }
         if (Send != null)
         {
-            optionList.Add(new Option.Send(Send));
+            optionList.Add(new Option.Send(Send.Name));
         }
         if (TypmodIn != null)
         {
-            optionList.Add(new Option.TypmodIn(TypmodIn));
+            optionList.Add(new Option.TypmodIn(TypmodIn.Name));
         }
         if (TypmodOut != null)
         {
-            optionList.Add(new Option.TypmodOut(TypmodOut));
+            optionList.Add(new Option.TypmodOut(TypmodOut.Name));
         }
         if (Analyze != null)
         {
-            optionList.Add(new Option.Analyze(Analyze));
+            optionList.Add(new Option.Analyze(Analyze.Name));
         }
         if (Subscript != null)
         {
-            optionList.Add(new Option.Subscript(Subscript));
+            optionList.Add(new Option.Subscript(Subscript.Name));
         }
         if (Like != null)
         {

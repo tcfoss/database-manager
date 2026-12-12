@@ -1,8 +1,6 @@
 using TcfOss.DatabaseManager.Core;
-using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
-using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -13,11 +11,11 @@ using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgTypeResolutionManager types)
+public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
 {
     private readonly PgConfig _config = config;
     private readonly PgDefinition _definition = definition;
-    private readonly PgTypeResolutionManager _types = types;
+    private readonly PgRoutineReferenceResolver _routineReferenceResolver = routineReferenceResolver;
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
@@ -103,40 +101,22 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)
     {
-        SqlValueList<DataType>? requestedTypes = target.Parameters?.MapFiltered(
-            p => p.Direction != RoutineParameterDirection.Out,
-            p => PgRoutineTypeResolver.NormalizeIdentityType(_types.Resolve(p.DataType, schema, source)));
-
-        foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
+        DroppableObject kind = target.ObjectType.Kind switch
         {
-            ObjectIdentifier name;
-            SqlValueList<RoutineParameter.Postgres> parameters;
-
-            if (target.ObjectType == PgCommentObjectType.Function && _definition.Functions.TryGetValue(candidate, out PgStoredFunction? function))
-            {
-                name = function.Name;
-                parameters = function.Parameters;
-            }
-            else if (target.ObjectType == PgCommentObjectType.Procedure && _definition.Procedures.TryGetValue(candidate, out PgStoredProcedure? procedure))
-            {
-                name = procedure.Name;
-                parameters = procedure.Parameters;
-            }
-            else
-            {
-                continue;
-            }
-
-            SqlValueList<DataType> argumentTypes = parameters.MapFiltered(
-                p => p.Direction != RoutineParameterDirection.Out,
-                p => PgRoutineTypeResolver.NormalizeIdentityType(p.DataType));
-
-            if (requestedTypes == null || requestedTypes.SequenceEqual(argumentTypes))
-            {
-                return new PgCommentTarget.Routine(target.ObjectType, name, argumentTypes);
-            }
+            PgCommentObjectType.ValueKind.Function => DroppableObject.Function,
+            PgCommentObjectType.ValueKind.Procedure => DroppableObject.Procedure,
+            _ => throw new InvalidOperationException($"Expected function or procedure. Got {target.ObjectType.Kind}")
+        };
+        ObjectHandle key = _routineReferenceResolver.Resolve(new PgRoutineReference(target.Name, target.Parameters), kind, schema, source);
+        if (kind == DroppableObject.Function)
+        {
+            PgStoredFunction function = _definition.Functions[key];
+            return new PgCommentTarget.Routine(target.ObjectType, function.Name,
+                PgRoutineIdentityBuilder.GetInputTypes(function.Parameters));
         }
-        throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
+        PgStoredProcedure procedure = _definition.Procedures[key];
+        return new PgCommentTarget.Routine(target.ObjectType, procedure.Name,
+            PgRoutineIdentityBuilder.GetInputTypes(procedure.Parameters));
     }
 
     private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)

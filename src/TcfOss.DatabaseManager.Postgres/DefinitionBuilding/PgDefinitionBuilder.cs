@@ -26,12 +26,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly Dictionary<ObjectHandle, Declaration<CreateType>> _types = [];
     private readonly HashSet<ObjectHandle> _declaredShellTypes = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateDomain>> _domains = [];
-    private readonly Dictionary<ObjectHandle, Declaration<CreateFunction>> _functions = [];
-    private readonly Dictionary<ObjectHandle, Declaration<CreateProcedure>> _procedures = [];
+    private readonly List<(Declaration<CreateFunction> Declaration, int Order)> _functions = [];
+    private readonly List<(Declaration<CreateProcedure> Declaration, int Order)> _procedures = [];
+    private int _nextRoutineOrder;
     private readonly Dictionary<ObjectHandle, PgTableBuilder> _tableBuilders = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
+    private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
+    private readonly List<PendingDeclaration<DropRoutine>> _pendingRoutineDrops = [];
 
     public override void ProcessStatements(IEnumerable<Statement> statements, SchemaIdentifier activeSchemaId, int sourceId)
     {
@@ -65,14 +68,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
                     break;
                 case CreateFunction function:
-                    AddFunctionDeclaration(function, activeSchemaId, sourceRef);
+                    _functions.Add((new Declaration<CreateFunction>(GetName(function, activeSchemaId).Id, function, sourceRef), _nextRoutineOrder++));
                     break;
                 case CreateProcedure procedure:
-                    AddDeclaration(procedure, activeSchemaId, sourceRef, _procedures);
+                    _procedures.Add((new Declaration<CreateProcedure>(GetName(procedure, activeSchemaId).Id, procedure, sourceRef), _nextRoutineOrder++));
                     break;
                 case CreateIndex index:
                     if (index.PgOptions is { Concurrently: true } or { Only: true } or { NullsDistinct: not null }
-                        || index.Columns.Any(key => (key.OperatorClass != null || key.NullsOrder != null))
+                        || index.Columns.Any(key => key.OperatorClass != null || key.NullsOrder != null)
                         || index is CreateIndex.Standard { Options: not null } or CreateIndex.Unique { Options: not null })
                     {
                         throw new DefinitionException($"{index.GetType().Name} PostgreSQL index options", sourceRef);
@@ -88,6 +91,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     break;
                 case CommentOn comment:
                     _pendingComments.Add((comment, activeSchemaId, sourceRef));
+                    break;
+                case AlterRoutine alter:
+                    _pendingRoutineAlters.Add(new PendingDeclaration<AlterRoutine>(activeSchemaId, alter, sourceRef));
+                    break;
+                case DropRoutine drop:
+                    _pendingRoutineDrops.Add(new PendingDeclaration<DropRoutine>(activeSchemaId, drop, sourceRef));
                     break;
                 default:
                     throw new DefinitionException($"{statement.GetType().Name} statement", sourceRef);
@@ -125,12 +134,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
         declarations.Add(nameAndHandle.Key, new Declaration<TStatement>(nameAndHandle.Id, statement, sourceRef));
         SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
-    }
-
-    private void AddFunctionDeclaration(CreateFunction createFunction, SchemaIdentifier activeSchemaId, SourceRef sourceRef)
-    {
-        ObjectNameAndHandle nameAndHandle = GetName(createFunction, activeSchemaId);
-        _functions.Add(nameAndHandle.Key, new Declaration<CreateFunction>(nameAndHandle.Id, createFunction, sourceRef));
     }
 
     protected ObjectNameAndHandle RegisterRelationName(Identifier name, SchemaIdentifier activeSchemaId, SourceRef sourceRef)
@@ -330,9 +333,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 if (!names.Add(Handle.Create(column.Name, Config.NameHandling)))
                 {
-                    SourceRef location = column.Name.Source is { } columnSource
-                        ? columnSource with { SourceId = sourceRef.SourceId }
-                        : sourceRef;
+                    SourceRef location = column.Name.Source ?? sourceRef;
                     throw new SqlSyntaxException.SpecifiedMoreThanOnce("return column " + column.Name.Name, "function", routine, location);
                 }
                 columns.Add(new FunctionReturn.TableColumn(ComponentNormalizer.NormalizeSingleIdentifier(column.Name),
@@ -353,8 +354,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
         DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
-        DatabaseObjectDict<PgStoredFunction> functions = GetFunctions(routineTypeResolver);
-        DatabaseObjectDict<PgStoredProcedure> procedures = GetProcedures(routineTypeResolver);
+        (DatabaseObjectDict<PgStoredFunction> functions, DatabaseObjectDict<PgStoredProcedure> procedures) = GetRoutines(routineTypeResolver);
+        new PgTypeSupportFunctionBinder(Config, typeDefaultResolver, SourceManager, functions, procedures).Bind(types);
 
         var definition = new PgDefinition
         {
@@ -366,7 +367,16 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Triggers = GetTriggers(tables, functions)
         };
 
-        ApplyComments(definition, manager);
+        var routineReferenceResolver = new PgRoutineReferenceResolver(Config, definition, manager);
+        foreach ((SchemaIdentifier schema, AlterRoutine alter, SourceRef source) in _pendingRoutineAlters)
+        {
+            routineReferenceResolver.Resolve(alter, schema, source);
+        }
+        foreach ((SchemaIdentifier schema, DropRoutine drop, SourceRef source) in _pendingRoutineDrops)
+        {
+            routineReferenceResolver.Resolve(drop, schema, source);
+        }
+        ApplyComments(definition, routineReferenceResolver);
         List<SourcedException> errors = ValidateDefinition(definition);
         if (errors.Count != 0)
         {
@@ -376,48 +386,70 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return definition;
     }
 
-    private DatabaseObjectDict<PgStoredFunction> GetFunctions(PgRoutineTypeResolver resolver)
+    private (DatabaseObjectDict<PgStoredFunction> Functions, DatabaseObjectDict<PgStoredProcedure> Procedures) GetRoutines(PgRoutineTypeResolver resolver)
     {
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
-        foreach ((ObjectHandle handle, Declaration<CreateFunction> item) in _functions)
+        var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
+        var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
+
+        foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {
-            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
-                Config.AttributeDefaults.FunctionParameterDirection);
-            FunctionReturn returnType = ResolveFunctionReturn(item.Statement.ReturnType, parameters, item.Name, item.SourceRef, resolver);
-
-            PgRoutineTypeValidator.Validate(parameters, returnType, item.Name, item.SourceRef);
-
-            functions.Add(handle, new PgStoredFunction(item.Name,
-                parameters, returnType, item.Statement.Body)
-            {
-                Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
-                    item.Statement.PgOptionsAfterBody, item.Statement.Body, item.Name, item.SourceRef, returnType),
-                RawBodyText = SourceManager.GetText(item.SourceRef,
-                    item.Statement.RoutineTailMeta.Start != null ? item.Statement.RoutineTailMeta : item.Statement.Body.Meta)
-            });
+            PgStoredFunction builtFunction = BuildFunction(declaration.Statement, declaration.Name, declaration.SourceRef, resolver);
+            ObjectHandle functionHandle = builtFunction.Identity;
+            RegisterRoutine(functionHandle, order, declaration.SourceRef);
+            functions.Add(functionHandle, builtFunction);
         }
-        return functions;
+        foreach ((Declaration<CreateProcedure> declaration, int order) in _procedures)
+        {
+            PgStoredProcedure builtProcedure = BuildProcedure(declaration.Statement, declaration.Name, declaration.SourceRef, resolver);
+            ObjectHandle procedureHandle = builtProcedure.Identity;
+            RegisterRoutine(procedureHandle, order, declaration.SourceRef);
+            procedures.Add(procedureHandle, builtProcedure);
+        }
+        return (functions, procedures);
+
+        void RegisterRoutine(ObjectHandle handle, int order, SourceRef source)
+        {
+            if (!registered.TryAdd(handle, (order, source)))
+            {
+                (int Order, SourceRef Source) = registered[handle];
+                throw new SqlSyntaxException.DuplicateObject(handle.ToString(), order > Order ? source : Source);
+            }
+            SourceManager.RegisterObject(handle, source);
+        }
     }
 
-    private DatabaseObjectDict<PgStoredProcedure> GetProcedures(PgRoutineTypeResolver resolver)
+    private PgStoredFunction BuildFunction(CreateFunction statement, ObjectIdentifier name, SourceRef source,
+        PgRoutineTypeResolver resolver)
     {
-        var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
-        foreach ((ObjectHandle handle, Declaration<CreateProcedure> item) in _procedures)
+        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
+            Config.AttributeDefaults.FunctionParameterDirection);
+        FunctionReturn returnType = ResolveFunctionReturn(statement.ReturnType, parameters, name, source, resolver);
+        PgRoutineTypeValidator.Validate(parameters, returnType, name, source);
+
+        return new PgStoredFunction(name, parameters, returnType, statement.Body)
         {
-            SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(item.Statement.Parameters, item.Name, item.SourceRef, resolver,
-                Config.AttributeDefaults.ProcedureParameterDirection);
+            Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
+                statement.PgOptionsAfterBody, statement.Body, name, source, returnType),
+            RawBodyText = SourceManager.GetText(source,
+                statement.RoutineTailMeta.Start != null ? statement.RoutineTailMeta : statement.Body.Meta)
+        };
+    }
 
-            PgRoutineTypeValidator.Validate(parameters, null, item.Name, item.SourceRef);
+    private PgStoredProcedure BuildProcedure(CreateProcedure statement, ObjectIdentifier name, SourceRef source,
+        PgRoutineTypeResolver resolver)
+    {
+        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
+            Config.AttributeDefaults.ProcedureParameterDirection, isProcedure: true);
+        PgRoutineTypeValidator.Validate(parameters, null, name, source);
 
-            procedures.Add(handle, new PgStoredProcedure(item.Name, parameters, item.Statement.Body)
-            {
-                Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(item.Statement.PgOptionsBeforeBody,
-                    item.Statement.PgOptionsAfterBody, item.Statement.Body, item.Name, item.SourceRef, null),
-                RawBodyText = SourceManager.GetText(item.SourceRef,
-                    item.Statement.RoutineTailMeta.Start != null ? item.Statement.RoutineTailMeta : item.Statement.Body.Meta)
-            });
-        }
-        return procedures;
+        return new PgStoredProcedure(name, parameters, statement.Body)
+        {
+            Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
+                statement.PgOptionsAfterBody, statement.Body, name, source, null),
+            RawBodyText = SourceManager.GetText(source,
+                statement.RoutineTailMeta.Start != null ? statement.RoutineTailMeta : statement.Body.Meta)
+        };
     }
 
     private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
@@ -496,9 +528,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return triggers;
     }
 
-    private void ApplyComments(PgDefinition definition, PgTypeResolutionManager manager)
+    private void ApplyComments(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
     {
-        var commentResolver = new PgCommentResolutionManager(Config, definition, manager);
+        var commentResolver = new PgCommentResolutionManager(Config, definition, routineReferenceResolver);
         var commentTargets = new HashSet<PgCommentTarget>();
         foreach ((CommentOn Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingComments)
         {
@@ -545,22 +577,27 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private SqlValueList<RoutineParameter.Postgres> ResolveParameters(SqlValueList<StatementRoutineParameter> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection)
+        ObjectIdentifier routineId, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection,
+        bool isProcedure = false)
     {
+        var expressionNormalizer = new PgExpressionNormalizer(Config, ComponentNormalizer);
         var names = new HashSet<string>();
+        var seenNames = new BuilderDuplicateGuard("routine", routineId, null);
+
         SqlValueList<RoutineParameter.Postgres> result = [];
+
         bool hasInputDefault = false;
         bool hasVariadic = false;
+
         foreach (StatementRoutineParameter parameter in parameters)
         {
             Identifier? name = parameter.Name is { } parameterName
                 ? ComponentNormalizer.NormalizeSingleIdentifier(parameterName)
                 : null;
-            if (name != null && !names.Add(name.Name))
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce(name.Name, "routine", routine, sourceRef);
-            }
-            DataType dataType = resolver.Resolve(parameter.DataType, routine.Schema, sourceRef);
+
+            seenNames.AddGuarded(name?.Name, sourceRef);
+
+            DataType dataType = resolver.Resolve(parameter.DataType, routineId.Schema, sourceRef);
             switch (parameter)
             {
                 case StatementRoutineParameter.General { Options: not null }:
@@ -571,30 +608,34 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 default:
                     throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"routine parameter {parameter.GetType().Name}", sourceRef);
             }
+
             RoutineParameterDirection direction = parameter.Direction ?? defaultDirection ?? RoutineParameterDirection.In;
             Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault);
 
             bool isInput = direction != RoutineParameterDirection.Out;
+            DataType? variadicElementType = null;
             if (direction == RoutineParameterDirection.Variadic)
             {
                 if (hasVariadic)
                 {
-                    throw new SqlSyntaxException.SpecifiedMoreThanOnce("VARIADIC", "routine", routine, sourceRef);
+                    throw new SqlSyntaxException.SpecifiedMoreThanOnce("VARIADIC", "routine", routineId, sourceRef);
                 }
-                bool supportsVariadic = dataType is PgDataType.Array
-                    || (dataType is PgDataType.PseudoType pseudoType
-                        && (pseudoType.Type.Kind is PgPseudoType.ValueKind.Any or PgPseudoType.ValueKind.AnyArray
-                            or PgPseudoType.ValueKind.AnyCompatibleArray));
-                if (!supportsVariadic)
+                variadicElementType = dataType switch
                 {
-                    throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a non-array VARIADIC parameter", sourceRef);
-                }
+                    PgDataType.Array array => array.ElementType,
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.Any } => dataType,
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyArray } => new PgDataType.PseudoType(PgPseudoType.AnyElement),
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyCompatibleArray } => new PgDataType.PseudoType(PgPseudoType.AnyCompatible),
+                    _ => throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a non-array VARIADIC parameter", sourceRef)
+                };
                 hasVariadic = true;
             }
-            else if (hasVariadic && isInput)
+            else if (hasVariadic && (isInput || isProcedure))
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "input parameters after VARIADIC", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL",
+                    isInput ? "input parameters after VARIADIC" : "procedure OUT parameters after VARIADIC", sourceRef);
             }
+
             if (direction == RoutineParameterDirection.Out && defaultExpression != null)
             {
                 throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "defaults on OUT parameters", sourceRef);
@@ -607,7 +648,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 }
                 hasInputDefault |= defaultExpression != null;
             }
-            result.Add(new RoutineParameter.Postgres(name, dataType, direction, defaultExpression));
+            else if (isProcedure && hasInputDefault)
+            {
+                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "procedure OUT parameters after a parameter with a default", sourceRef);
+            }
+            result.Add(new RoutineParameter.Postgres(name, dataType, direction, defaultExpression)
+            {
+                VariadicElementType = variadicElementType,
+                NormalizedDefaultExpression = defaultExpression == null ? null : expressionNormalizer.NormalizeRoutineDefault(defaultExpression, dataType)
+            });
         }
         return result;
     }

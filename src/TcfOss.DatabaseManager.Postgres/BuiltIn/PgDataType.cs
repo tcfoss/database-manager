@@ -21,6 +21,7 @@ public abstract record PgDataType : DataType
     public record PgDoublePrecision() : PgSimpleType("DOUBLE PRECISION", DataTypeClass.ApproximateDecimal);
     public record PgMoney() : PgSimpleType("MONEY", DataTypeClass.ExactDecimal);
     public record PgBytea() : PgSimpleType("BYTEA", DataTypeClass.Binary);
+    public record PgOid() : PgSimpleType("pg_catalog.oid", DataTypeClass.System);
     public record PgDate() : PgSimpleType("DATE", DataTypeClass.Date);
     public record PgUuid() : PgSimpleType("UUID", DataTypeClass.Guid);
     public record PgXml() : PgSimpleType("XML", DataTypeClass.Xml);

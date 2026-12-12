@@ -25,6 +25,7 @@ public static class PgBuiltInTypes
             ["bpchar"] = new PgBpchar(),
             ["varchar"] = new PgVarchar(),
             ["bytea"] = new PgBytea(),
+            ["oid"] = new PgOid(),
             ["bit"] = new PgBit(),
             ["varbit"] = new PgVarbit(),
             ["date"] = new PgDate(),

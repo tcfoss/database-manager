@@ -22,6 +22,13 @@ public class PgDataTypeParser(Parser parser) : DataTypeParser(parser)
         Keyword.CHAR or Keyword.CHARACTER or Keyword.VARCHAR or Keyword.BPCHAR or Keyword.NUMERIC or Keyword.DECIMAL or
         Keyword.BIT or Keyword.VARBIT or Keyword.TIME or Keyword.TIMETZ or Keyword.TIMESTAMP or Keyword.TIMESTAMPTZ or Keyword.INTERVAL;
 
+    protected override bool IsNamedRoutineTypeKeyword(Keyword keyword)
+    {
+        // Catalog spellings follow the search path; SERIAL shorthand only applies to columns.
+        return keyword is Keyword.INT2 or Keyword.INT4 or Keyword.INT8 or Keyword.FLOAT4 or Keyword.FLOAT8
+            or Keyword.SMALLSERIAL or Keyword.SERIAL2 or Keyword.SERIAL or Keyword.SERIAL4 or Keyword.BIGSERIAL or Keyword.SERIAL8;
+    }
+
     public override DataType ParseDataType(ParserState state)
     {
         Token token = state.Next();

@@ -52,6 +52,23 @@ public abstract record RoutineParameter(DataType DataType)
         Expression? DefaultExpression) : RoutineParameter(DataType)
     {
         public override Identifier? Name => ParameterName;
+        public DataType? VariadicElementType { get; init; }
+        public Expression? NormalizedDefaultExpression { get; init; } = DefaultExpression;
+
+        public virtual bool Equals(Postgres? other)
+        {
+            return other is not null
+                && base.Equals(other)
+                && ParameterName == other.ParameterName
+                && Direction == other.Direction
+                && VariadicElementType == other.VariadicElementType
+                && NormalizedDefaultExpression == other.NormalizedDefaultExpression;
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(base.GetHashCode(), ParameterName, Direction, VariadicElementType, NormalizedDefaultExpression);
+        }
 
         public override StatementRoutineParameter.General ToStatementParameter()
         {

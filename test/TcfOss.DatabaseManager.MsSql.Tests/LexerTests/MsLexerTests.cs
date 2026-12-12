@@ -78,10 +78,12 @@ public class MsLexerTests : LexerTestBase<MsLexer>
         Compare(expected, tokens);
     }
 
-    [Fact]
-    public void Go_WithCount()
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("\t")]
+    public void Go_WithCount(string separator)
     {
-        var tokens = GetTokens("SELECT 1\nGO 5\nSELECT 2");
+        var tokens = GetTokens($"SELECT 1\nGO{separator}5\nSELECT 2");
 
         var expected = new List<Token>
         {

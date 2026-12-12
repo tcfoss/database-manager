@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -12,6 +13,8 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
     FunctionReturn ReturnType, Statement Body)
     : StoredFunction<RoutineParameter.Postgres>(Name, Parameters, ReturnType, Body)
 {
+    public ObjectHandle Identity => PgRoutineIdentityBuilder.Create(Name, Parameters);
+
     public PgRoutineOptions.Function? Options { get; init; }
 
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)

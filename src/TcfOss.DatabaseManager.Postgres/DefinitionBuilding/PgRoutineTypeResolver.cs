@@ -4,20 +4,20 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
-using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 public class PgRoutineTypeResolver(
     PgConfig config,
-    PgTypeResolutionManager types,
+    PgTypeResolutionManager typeResolver,
     DatabaseObjectDict<PgTable> tables,
     DatabaseObjectDict<PgCustomType> customTypes)
 {
     private readonly PgConfig _config = config;
-    private readonly PgTypeResolutionManager _types = types;
+    private readonly PgTypeResolutionManager _typeResolver = typeResolver;
     private readonly DatabaseObjectDict<PgTable> _tables = tables;
     private readonly DatabaseObjectDict<PgCustomType> _customTypes = customTypes;
 
@@ -33,7 +33,7 @@ public class PgRoutineTypeResolver(
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
         }
-        return _types.Resolve(reference, activeSchema, sourceRef);
+        return PgRoutineIdentityBuilder.NormalizeIdentityType(_typeResolver.Resolve(reference, activeSchema, sourceRef));
     }
 
     private DataType ResolveTypeOf(DataTypeReference.PgTypeOf reference, SchemaIdentifier activeSchema, SourceRef? sourceRef)
@@ -75,25 +75,8 @@ public class PgRoutineTypeResolver(
             {
                 throw new SqlSyntaxException.TypeOfColumnNotFound(reference.Name, relation, sourceRef);
             }
-            return NormalizeIdentityType(dataType);
+            return PgRoutineIdentityBuilder.NormalizeIdentityType(dataType);
         }
         throw new SqlSyntaxException.TypeOfRelationNotFound(reference.Name, sourceRef);
-    }
-
-    public static DataType NormalizeIdentityType(DataType dataType)
-    {
-        return PgDataType.GetSerialBaseType(dataType) ?? dataType switch
-        {
-            PgDataType.PgNumeric => new PgDataType.PgNumeric(),
-            PgDataType.PgChar or PgDataType.PgBpchar => new PgDataType.PgBpchar(),
-            PgDataType.PgVarchar => new PgDataType.PgVarchar(),
-            PgDataType.PgBit => new PgDataType.PgBit(),
-            PgDataType.PgVarbit => new PgDataType.PgVarbit(),
-            PgDataType.PgTime time => new PgDataType.PgTime(null, time.WithTimeZone ?? false),
-            PgDataType.PgTimestamp timestamp => new PgDataType.PgTimestamp(null, timestamp.WithTimeZone ?? false),
-            PgDataType.PgInterval => new PgDataType.PgInterval(),
-            PgDataType.Array array => new PgDataType.Array(NormalizeIdentityType(array.GetBaseDataType())),
-            _ => dataType
-        };
     }
 }

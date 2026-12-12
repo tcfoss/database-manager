@@ -4,7 +4,7 @@ This repository is a .NET/C# monorepo for a database management CLI and provider
 
 ## Code Style
 
-- Language: C# targeting .NET 10.
+- Language: C# targeting .NET 11.
 - Prefer primary constructor where possible.
 - Prefer collection expressions (e.g. `List<int> list = [1, 2, 3];`) where possible.
 - Use `var` when the type is obvious from the right-hand side (e.g. `var list = new List<int>();`), but use explicit types when the type is not clear (e.g. `List<int> list = GetList();`).
@@ -21,9 +21,10 @@ This repository is a .NET/C# monorepo for a database management CLI and provider
 - Core owns shared parsing, ASTs, and database-agnostic definition logic.
   MySQL, MariaDB, MSSQL, and PostgreSQL providers implement dialect-specific
   behavior in the corresponding layers. MariaDB reuses MySQL's lexer/parser.
-- Keep parsed syntax in `Statements/` and `Expressions/`, resolved database
+- Keep parsed syntax in `Statements/` and `Expressions/`, resolved (canonical) database
   objects in `DatabaseObjects/`, and the conversion between them in
   `DefinitionBuilding/`. Use provider folders matching Core where relevant.
+- If the same component/attribute can be used without modification as an element on both a `DatabaseObjects/` canonical representation and as an element on an AST `Statements/` node, store it in `DatabaseObjects/`.
 - Keep shared ASTs provider-agnostic. Optional dialect-specific additions on
   shared nodes must be nullable; required fields inside a dialect-specific
   component or variant should remain nonnullable. Dialect-specific AST
@@ -33,10 +34,7 @@ This repository is a .NET/C# monorepo for a database management CLI and provider
   parsers return null when the clause is absent, not simply because Core is
   dialect-agnostic. Choose hook signatures to fit the behavior rather than
   requiring every hook to return a nullable component.
-- For irreconcilable dialect grammars, use virtual dispatch with provider
-  implementations; Core may throw `NotSupportedException` where no shared
-  interpretation exists. Reuse existing hooks and sub-parsers before adding
-  new abstractions or near-empty dialect files.
+- For irreconcilable dialect grammars, expose a virtual parser method in Core. Its default implementation may use the available parser context and token stream to infer which dialect-specific model to return. This is best-effort: when the dialect is ambiguous, Core may choose the wrong model variant. A provider-specific parser should override the method and select the appropriate variant directly, and bypass Core’s inference. Keep shared parsing mechanics in Core helpers where practical, and reuse those helpers from provider overrides rather than duplicating grammar.
 
 See the [contributor folder guide](../docs/development/index.md)
 for the Core directory layout.
@@ -80,6 +78,8 @@ Different RDBMSs use different terminology; this project standardizes as follows
 Group simple related variants as nested records under their shared abstract
 base, following `Core/Common/Value.cs`.
 
+If all variants can live in the same file (usually true for Statement components, which all tend to live in Core, but false for things like data type models, which live in provider projects), make the base class `closed` so that switch-expression exhaustiveness checks can be compiler-enforced.
+
 ### StringEnumAttribute
 
 Use `StringEnumAttribute` on a partial class for fixed sets of SQL string values.
@@ -91,19 +91,21 @@ Use `StringEnumAttribute` on a partial class for fixed sets of SQL string values
 - Prefer generated `Parse`/`TryParse` over handwritten case-insensitive lookup.
   When a dialect supports most values, parse and post-filter; a custom switch
   is acceptable when it supports only a small subset.
+- The generated class contains a `public enum ValueKind` with the same members as the generated static members.
+- Each generated static member has a corresponding `public ValueKind Kind` property that can be used for structural pattern matching.
 
-See the [generator README](https://github.com/tcfoss/string-enum-generator#readme)
+See the [generator README](https://raw.githubusercontent.com/tcfoss/string-enum-generator/refs/heads/master/README.md)
 for its API and examples.
 
 ## Working Guidelines
 
 - **Providers**: Changes that affect SQL generation or communication must be validated against both `src/TcfOss.DatabaseManager.MySql` and `src/TcfOss.DatabaseManager.MariaDb`.
-- **Security**: Changes to `DatabaseComms` or any code that builds or executes SQL must be reviewed for injection risks—match existing escaping/parameterization patterns.
 - **NuGet**: The repository-level `nuget.config` controls feeds—do not hardcode external package sources.
-- **Human review**: Ask before making large refactors of `TcfOss.DatabaseManager.Core`, changes to CLI behavior in `Program.cs`/`CommandLineInterface.cs`, or changes to release/deployment scripts under `tools/`.
+- **Human review**: Ask before making large refactors of `TcfOss.DatabaseManager.Core`, changes to CLI behavior in `Program.cs`/`CommandLineInterface.cs`, or changes to documentation (under `docs/` or in `README.md` at any level).
 - **Build configuration**: Ask before overriding repository-wide settings or analyzers in `Directory.Build.props` and `Directory.Build.targets`.
-- **Errors**: Reuse resource-backed diagnostics in `Core/Resources/ErrorMessages.resx`.
+- **Errors**: Reuse resource-backed diagnostics in `Core/Resources/ErrorMessages.resx` or add new ones if none of the existing messages fit.
 - **git**: A human will execute all `git add` and `git commit` commands. Agents may suggest commits and commit messages but must not execute them directly.
+- **Security**: SQL injection is not truly part of this applications threat model: consumers will only apply it to trusted SQL. Escaping should still be done to ensure correctness.
 - **Package-local guidance**: This file is the workspace-wide default.
 
 

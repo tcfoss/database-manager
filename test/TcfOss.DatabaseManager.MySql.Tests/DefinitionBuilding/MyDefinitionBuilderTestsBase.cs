@@ -2390,17 +2390,19 @@ public abstract class MyDefinitionBuilderTestsBase
         }
     }
 
-    [Fact]
-    public void Validate_View_Definer_Implicit_Throws()
+    [Theory]
+    [InlineData("CURRENT_USER")]
+    [InlineData("CURRENT_ROLE")]
+    public void Validate_View_Definer_Implicit_Throws(string definer)
     {
-        var statementText = """
+        var statementText = $"""
         CREATE TABLE `schema1`.`table1` (
             `id` INT UNSIGNED NOT NULL,
             `val` VARCHAR(100) NULL,
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB;
 
-        CREATE DEFINER = CURRENT_USER VIEW `schema1`.`my_view` AS
+        CREATE DEFINER = {definer} VIEW `schema1`.`my_view` AS
         SELECT id, val FROM `schema1`.`table1`;
         """;
 
