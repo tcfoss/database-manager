@@ -333,9 +333,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 if (!names.Add(Handle.Create(column.Name, Config.NameHandling)))
                 {
-                    SourceRef location = column.Name.Source is { } columnSource
-                        ? columnSource with { SourceId = sourceRef.SourceId }
-                        : sourceRef;
+                    SourceRef location = column.Name.Source ?? sourceRef;
                     throw new SqlSyntaxException.SpecifiedMoreThanOnce("return column " + column.Name.Name, "function", routine, location);
                 }
                 columns.Add(new FunctionReturn.TableColumn(ComponentNormalizer.NormalizeSingleIdentifier(column.Name),

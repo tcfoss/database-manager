@@ -33,7 +33,7 @@ public class PgRoutineReferenceResolver(PgConfig config, PgDefinition definition
 
     public ObjectHandle Resolve(PgRoutineReference reference, DroppableObject kind, SchemaIdentifier schema, SourceRef source)
     {
-        SourceRef location = reference.Name.Source is { } nameSource ? nameSource with { SourceId = source.SourceId } : source;
+        SourceRef location = reference.Name.Source ?? source;
         ValueArray<string>? signature = reference.Parameters is { } parameters
             ? PgRoutineIdentityBuilder.GetSignature(parameters
                 .Where(parameter => parameter.Direction != RoutineParameterDirection.Out)

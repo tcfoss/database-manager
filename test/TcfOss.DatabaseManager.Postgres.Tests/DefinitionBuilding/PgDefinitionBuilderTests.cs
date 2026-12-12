@@ -650,8 +650,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE FUNCTION f() RETURNS INT RETURN 0;
             CREATE FUNCTION table_result(INT) RETURNS TABLE (result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(INT) LANGUAGE sql AS 'opaque'
-            """), GetSchema(), 0);
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 12);
+            """), GetSchema(), sourceId: 12);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 12), GetSchema(), 12);
 
         var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
 
@@ -671,7 +671,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE PROCEDURE f(INT, TEXT) LANGUAGE sql AS 'opaque';
             CREATE FUNCTION f() RETURNS INT RETURN 0
             """), GetSchema(), 0);
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 12);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 12), GetSchema(), 12);
 
         var error = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
 
@@ -687,7 +687,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(IN value INT, IN label TEXT, OUT result BOOLEAN) LANGUAGE sql AS 'opaque';
             ALTER PROCEDURE p(INT, TEXT) SECURITY DEFINER
-            """), GetSchema(), 3);
+            """, sourceId: 3), GetSchema(), 3);
 
         var error = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
 
@@ -2411,7 +2411,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         string sql = $"CREATE FUNCTION f() RETURNS TABLE ({columns}) LANGUAGE plpgsql AS 'opaque'";
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 7);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 7), GetSchema(), 7);
 
         var exception = Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(builder.ToDefinition);
 
@@ -2760,7 +2760,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         const string sql = "CREATE TABLE items (id INT); CREATE TRIGGER audit AFTER INSERT ON items EXECUTE FUNCTION missing()";
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 26);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 26), GetSchema(), 26);
 
         var exception = Assert.Throws<SqlSyntaxException.TriggerFunctionNotFound>(builder.ToDefinition);
 
@@ -2776,7 +2776,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         string sql = "CREATE TABLE items (id INT); CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'; " + trigger;
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 27);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 27), GetSchema(), 27);
 
         var exception = Assert.Throws<SqlSyntaxException.TriggerRelationNotFound>(builder.ToDefinition);
 
@@ -3069,8 +3069,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     public void ToDefinition_RejectsMissingCommentTargetsWithSource(string sql)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION f(arg INT) RETURNS INT RETURN arg;"), GetSchema(), 35);
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 36);
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION f(arg INT) RETURNS INT RETURN arg;", sourceId: 35), GetSchema(), 35);
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 36), GetSchema(), 36);
 
         var exception = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
 
@@ -3220,7 +3220,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE FUNCTION app.f(value INT) RETURNS INT LANGUAGE sql AS 'opaque';
             CREATE FUNCTION {secondSchema}.f(value TEXT) RETURNS INT LANGUAGE sql AS 'opaque'
             """), GetSchema(), 0);
-        builder.ProcessStatements(ParseStatements("COMMENT ON FUNCTION f IS 'ambiguous'"), GetSchema(), 39);
+        builder.ProcessStatements(ParseStatements("COMMENT ON FUNCTION f IS 'ambiguous'", sourceId: 39), GetSchema(), 39);
 
         var exception = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
 
@@ -5190,8 +5190,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         const string declaration = "CREATE TYPE scalar (INPUT = read_scalar, OUTPUT = write_scalar)";
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements(declaration), GetSchema(), 47);
-        builder.ProcessStatements(ParseStatements(functions), GetSchema(), 48);
+        builder.ProcessStatements(ParseStatements(declaration, sourceId: 47), GetSchema(), 47);
+        builder.ProcessStatements(ParseStatements(functions, sourceId: 48), GetSchema(), 48);
 
         var error = Assert.IsType<SqlSyntaxException>(Assert.Throws(diagnostic, () => builder.ToDefinition()), exactMatch: false);
 

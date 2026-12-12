@@ -222,7 +222,7 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
                 return table;
             }
         }
-        throw new SqlSyntaxException.TriggerRelationNotFound(name, name.Source is { } location ? location with { SourceId = source.SourceId } : source);
+        throw new SqlSyntaxException.TriggerRelationNotFound(name, name.Source ?? source);
     }
 
     private PgStoredFunction ResolveFunction(ObjectName name, SchemaIdentifier schema, ObjectIdentifier trigger, SourceRef source)
@@ -240,6 +240,6 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
         {
             throw new SqlSyntaxException.InvalidTrigger(trigger, "a function with parameters or a return type other than trigger", source);
         }
-        throw new SqlSyntaxException.TriggerFunctionNotFound(name, name.Source is { } location ? location with { SourceId = source.SourceId } : source);
+        throw new SqlSyntaxException.TriggerFunctionNotFound(name, name.Source ?? source);
     }
 }

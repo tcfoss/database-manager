@@ -101,9 +101,7 @@ internal sealed class PgTypeSupportFunctionBinder(PgConfig config, PgTypeDefault
     private PgTypeSupportFunction BindFunction(PgTypeSupportFunction reference, ObjectIdentifier owner, SourceRef? source,
         DataType resultType, DataType[] inputs, DataType[]? alternative = null)
     {
-        SourceRef? location = reference.Name.Source is { } nameSource && source is { } declarationSource
-            ? nameSource with { SourceId = declarationSource.SourceId }
-            : source;
+        SourceRef? location = reference.Name.Source ?? source;
 
         ValueArray<string> signature = PgRoutineIdentityBuilder.GetSignature(inputs);
         (ObjectHandle Handle, DataType? Result)? match = FindFunction(reference.Name, owner.Schema, signature);
