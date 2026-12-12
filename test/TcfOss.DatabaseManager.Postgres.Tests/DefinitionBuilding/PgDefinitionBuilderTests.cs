@@ -784,10 +784,15 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("INOUT result INT", "SETOF INT", true)]
     [InlineData("OUT first INT, OUT second TEXT", "RECORD", false)]
     [InlineData("OUT first INT, OUT second TEXT", "SETOF RECORD", true)]
+    [InlineData("OUT result CHAR(8)", "BPCHAR", false)]
+    [InlineData("INOUT result VARCHAR(8)[2][3]", "SETOF VARCHAR(20)[]", true)]
     public void ToDefinition_OutputParametersMatchScalarAndSetReturns(string parameters, string returnType, bool isSet)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements($"CREATE FUNCTION f({parameters}) RETURNS {returnType} LANGUAGE plpgsql AS 'opaque'"), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE FUNCTION f({parameters})
+                RETURNS {returnType} LANGUAGE plpgsql AS 'opaque'
+            """), GetSchema(), 0);
 
         PgStoredFunction function = Assert.Single(builder.ToDefinition().Functions).Value;
 
@@ -800,7 +805,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData("CREATE FUNCTION f(VARIADIC rest INT[]) RETURNS INT LANGUAGE plpgsql AS 'opaque'")]
+    [InlineData("CREATE FUNCTION f(VARIADIC rest INT[2][3]) RETURNS INT LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f(VARIADIC rest INT[], OUT result INT) LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE PROCEDURE p(VARIADIC rest INT[]) LANGUAGE plpgsql AS 'opaque'")]
     public void ToDefinition_AcceptsVariadicArrayParameters(string sql)
@@ -813,15 +818,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             ? definition.Functions.Values.Single().Parameters[0]
             : definition.Procedures.Values.Single().Parameters[0];
 
-        Assert.Equal(RoutineParameterDirection.Variadic, Assert.IsType<RoutineParameter.Postgres>(parameter).Direction);
-        Assert.IsType<PgDataType.Array>(parameter.DataType);
+        var variadic = Assert.IsType<RoutineParameter.Postgres>(parameter);
+        Assert.Equal(RoutineParameterDirection.Variadic, variadic.Direction);
+        Assert.Equal(new PgDataType.Array(new DataType.Int()), variadic.DataType);
+        Assert.IsType<DataType.Int>(variadic.VariadicElementType);
+        ObjectHandle identity = definition.Functions.Count > 0 ? definition.Functions.Keys.Single() : definition.Procedures.Keys.Single();
+        Assert.Equal("INT[]", Assert.Single(identity.Parameters!));
     }
 
     [Theory]
-    [InlineData("any")]
-    [InlineData("anyarray")]
-    [InlineData("anycompatiblearray")]
-    public void ToDefinition_VariadicPseudoTypesRoundTrip(string typeName)
+    [InlineData("any", "any")]
+    [InlineData("anyarray", "anyelement")]
+    [InlineData("anycompatiblearray", "anycompatible")]
+    public void ToDefinition_VariadicPseudoTypesRoundTrip(string typeName, string elementType)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(
@@ -831,10 +840,29 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         RoutineParameter.Postgres parameter = Assert.Single(function.Parameters);
         Assert.Equal(RoutineParameterDirection.Variadic, parameter.Direction);
         Assert.Equal(PgPseudoType.Parse(typeName), Assert.IsType<PgDataType.PseudoType>(parameter.DataType).Type);
+        Assert.Equal(PgPseudoType.Parse(elementType), Assert.IsType<PgDataType.PseudoType>(parameter.VariadicElementType).Type);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 1);
 
         Assert.Equal(function.Parameters, Assert.Single(rebuilt.ToDefinition().Functions).Value.Parameters);
+    }
+
+    [Fact]
+    public void ToDefinition_PreservesDomainAsVariadicElementType()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            """
+            CREATE DOMAIN label AS VARCHAR(12);
+            CREATE FUNCTION f(VARIADIC labels label[])
+                RETURNS INT LANGUAGE plpgsql AS 'opaque'
+            """), GetSchema(), 0);
+
+        RoutineParameter.Postgres parameter = Assert.Single(Assert.Single(builder.ToDefinition().Functions).Value.Parameters);
+
+        var element = Assert.IsType<PgDataType.Custom>(parameter.VariadicElementType);
+        Assert.Equal("label", element.Name.Name);
+        Assert.Equal(new PgDataType.Array(element), parameter.DataType);
     }
 
     [Theory]
@@ -845,6 +873,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("CREATE FUNCTION f(OUT first INT, OUT second TEXT) RETURNS VOID LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f(OUT result INT) RETURNS TABLE (result INT) LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f(value anyelement, OUT result anyelement) RETURNS anyarray LANGUAGE plpgsql AS 'opaque'")]
+    [InlineData("CREATE FUNCTION f(OUT result TIME(3)) RETURNS TIME WITH TIME ZONE LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f() LANGUAGE plpgsql AS 'opaque'")]
     public void ToDefinition_RejectsMissingOrConflictingOutputReturnTypes(string sql)
     {
@@ -863,12 +892,63 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("CREATE PROCEDURE p(VARIADIC rest TEXT) LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f(VARIADIC rest anyelement) RETURNS INT LANGUAGE plpgsql AS 'opaque'")]
     [InlineData("CREATE FUNCTION f(VARIADIC rest anynonarray) RETURNS INT LANGUAGE plpgsql AS 'opaque'")]
+    [InlineData("CREATE DOMAIN numbers AS INT[]; CREATE FUNCTION f(VARIADIC rest numbers) RETURNS INT LANGUAGE plpgsql AS 'opaque'")]
     public void ToDefinition_RejectsInvalidOutputAndDefaultParameterCombinations(string sql)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements(sql), GetSchema(), 0);
 
         Assert.ThrowsAny<SqlSyntaxException>(builder.ToDefinition);
+    }
+
+    [Theory]
+    [InlineData("VARIADIC rest INT[]", "procedure OUT parameters after VARIADIC")]
+    [InlineData("value INT DEFAULT 1", "procedure OUT parameters after a parameter with a default")]
+    public void ToDefinition_RejectsProcedureOutputAfterVariadicOrDefault(string input, string diagnostic)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE PROCEDURE p({input}, OUT result INT) LANGUAGE plpgsql AS 'opaque'"), GetSchema(), 3);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialect>(builder.ToDefinition);
+        Assert.Equal(diagnostic, error.Contents);
+        Assert.Equal(3, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("INT", "(01)", "1", true)]
+    [InlineData("TEXT", "$literal$it's$literal$", "'it''s'", true)]
+    [InlineData("INT", "(1)", "2", false)]
+    [InlineData("TEXT", "'abcdef'::VARCHAR(3)", "'abcdef'", false)]
+    [InlineData("NUMERIC", "1.00", "1.0", false)]
+    public void ToDefinition_ComparesNormalizedDefaultsButEmitsOriginalExpression(string type, string first, string second, bool equivalent)
+    {
+        string Declaration(string expression)
+        {
+            return $"CREATE FUNCTION f(value {type} DEFAULT {expression}) RETURNS INT LANGUAGE plpgsql AS 'opaque'";
+        }
+
+        PgStoredFunction Build(string sql)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(sql), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Functions).Value;
+        }
+
+        PgStoredFunction original = Build(Declaration(first));
+        PgStoredFunction comparison = Build(Declaration(second));
+        RoutineParameter.Postgres parameter = Assert.Single(original.Parameters);
+        RoutineParameter.Postgres other = Assert.Single(comparison.Parameters);
+        string emitted = original.ToCreateStatement(true).ToSql();
+
+        Assert.Equal(equivalent, parameter.Equals(other));
+        if (equivalent)
+        {
+            Assert.Equal(parameter.GetHashCode(), other.GetHashCode());
+        }
+        Assert.NotEqual(parameter.DefaultExpression, other.DefaultExpression);
+        PgStoredFunction rebuilt = Build(emitted);
+        Assert.Equal(parameter.DefaultExpression, Assert.Single(rebuilt.Parameters).DefaultExpression);
+        Assert.Equal(original.Parameters, rebuilt.Parameters);
     }
 
     [Theory]
@@ -2254,11 +2334,17 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     public void FunctionTableReturn_NormalizesNamesAndPreservesResolvedArrayElements()
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("CREATE DOMAIN label AS TEXT; CREATE FUNCTION f() RETURNS TABLE (Id INT, \"Label\" label[]) LANGUAGE plpgsql AS 'opaque'"), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE DOMAIN label AS TEXT;
+            CREATE FUNCTION f()
+                RETURNS TABLE (Id VARCHAR(12), "Label" label[2][3])
+                LANGUAGE plpgsql AS 'opaque'
+            """), GetSchema(), 0);
 
         var result = Assert.IsType<FunctionReturn.Table>(Assert.Single(builder.ToDefinition().Functions).Value.ReturnType);
 
         Assert.Equal(["id", "Label"], result.Columns.Select(column => column.Name.Name));
+        Assert.Equal(new PgDataType.PgVarchar(), result.Columns[0].DataType);
         Assert.Equal("label", Assert.IsType<PgDataType.Custom>(Assert.IsType<PgDataType.Array>(result.Columns[1].DataType).ElementType).Name.Name);
     }
 

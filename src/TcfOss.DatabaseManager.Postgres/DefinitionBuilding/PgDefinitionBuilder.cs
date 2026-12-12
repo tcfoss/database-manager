@@ -442,7 +442,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         PgRoutineTypeResolver resolver)
     {
         SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
-            Config.AttributeDefaults.ProcedureParameterDirection);
+            Config.AttributeDefaults.ProcedureParameterDirection, isProcedure: true);
         PgRoutineTypeValidator.Validate(parameters, null, name, source);
 
         return new PgStoredProcedure(name, parameters, statement.Body)
@@ -579,22 +579,27 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private SqlValueList<RoutineParameter.Postgres> ResolveParameters(SqlValueList<StatementRoutineParameter> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection)
+        ObjectIdentifier routineId, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection,
+        bool isProcedure = false)
     {
+        var expressionNormalizer = new PgExpressionNormalizer(Config, ComponentNormalizer);
         var names = new HashSet<string>();
+        var seenNames = new BuilderDuplicateGuard("routine", routineId, null);
+
         SqlValueList<RoutineParameter.Postgres> result = [];
+
         bool hasInputDefault = false;
         bool hasVariadic = false;
+
         foreach (StatementRoutineParameter parameter in parameters)
         {
             Identifier? name = parameter.Name is { } parameterName
                 ? ComponentNormalizer.NormalizeSingleIdentifier(parameterName)
                 : null;
-            if (name != null && !names.Add(name.Name))
-            {
-                throw new SqlSyntaxException.SpecifiedMoreThanOnce(name.Name, "routine", routine, sourceRef);
-            }
-            DataType dataType = resolver.Resolve(parameter.DataType, routine.Schema, sourceRef);
+
+            seenNames.AddGuarded(name?.Name, sourceRef);
+
+            DataType dataType = resolver.Resolve(parameter.DataType, routineId.Schema, sourceRef);
             switch (parameter)
             {
                 case StatementRoutineParameter.General { Options: not null }:
@@ -605,30 +610,34 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 default:
                     throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"routine parameter {parameter.GetType().Name}", sourceRef);
             }
+
             RoutineParameterDirection direction = parameter.Direction ?? defaultDirection ?? RoutineParameterDirection.In;
             Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault);
 
             bool isInput = direction != RoutineParameterDirection.Out;
+            DataType? variadicElementType = null;
             if (direction == RoutineParameterDirection.Variadic)
             {
                 if (hasVariadic)
                 {
-                    throw new SqlSyntaxException.SpecifiedMoreThanOnce("VARIADIC", "routine", routine, sourceRef);
+                    throw new SqlSyntaxException.SpecifiedMoreThanOnce("VARIADIC", "routine", routineId, sourceRef);
                 }
-                bool supportsVariadic = dataType is PgDataType.Array
-                    || (dataType is PgDataType.PseudoType pseudoType
-                        && (pseudoType.Type.Kind is PgPseudoType.ValueKind.Any or PgPseudoType.ValueKind.AnyArray
-                            or PgPseudoType.ValueKind.AnyCompatibleArray));
-                if (!supportsVariadic)
+                variadicElementType = dataType switch
                 {
-                    throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a non-array VARIADIC parameter", sourceRef);
-                }
+                    PgDataType.Array array => array.ElementType,
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.Any } => dataType,
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyArray } => new PgDataType.PseudoType(PgPseudoType.AnyElement),
+                    PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyCompatibleArray } => new PgDataType.PseudoType(PgPseudoType.AnyCompatible),
+                    _ => throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a non-array VARIADIC parameter", sourceRef)
+                };
                 hasVariadic = true;
             }
-            else if (hasVariadic && isInput)
+            else if (hasVariadic && (isInput || isProcedure))
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "input parameters after VARIADIC", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL",
+                    isInput ? "input parameters after VARIADIC" : "procedure OUT parameters after VARIADIC", sourceRef);
             }
+
             if (direction == RoutineParameterDirection.Out && defaultExpression != null)
             {
                 throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "defaults on OUT parameters", sourceRef);
@@ -641,7 +650,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 }
                 hasInputDefault |= defaultExpression != null;
             }
-            result.Add(new RoutineParameter.Postgres(name, dataType, direction, defaultExpression));
+            else if (isProcedure && hasInputDefault)
+            {
+                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "procedure OUT parameters after a parameter with a default", sourceRef);
+            }
+            result.Add(new RoutineParameter.Postgres(name, dataType, direction, defaultExpression)
+            {
+                VariadicElementType = variadicElementType,
+                NormalizedDefaultExpression = defaultExpression == null ? null : expressionNormalizer.NormalizeRoutineDefault(defaultExpression, dataType)
+            });
         }
         return result;
     }

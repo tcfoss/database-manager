@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Expressions;
@@ -9,6 +10,19 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 public class PgExpressionNormalizer(ConfigBase config, ComponentNormalizer componentNormalizer)
     : Normalizer(config, componentNormalizer)
 {
+    public Expression NormalizeRoutineDefault(Expression expression, DataType parameterType)
+    {
+        Expression normalized = NormalizeExpression(expression);
+        // Match ordinary text literals without assuming a standard_conforming_strings setting.
+        if (parameterType is DataType.Text
+            && normalized is LiteralValue { Value: Value.DollarQuotedString text } literal
+            && !text.Value.Contains('\\'))
+        {
+            return literal with { Value = Value.SingleQuotedString.FromDecoded(text.Value) };
+        }
+        return normalized;
+    }
+
     protected override INormalizeSql ConstructNewNormalizer()
     {
         return new PgExpressionNormalizer(Config, ComponentNormalizer);

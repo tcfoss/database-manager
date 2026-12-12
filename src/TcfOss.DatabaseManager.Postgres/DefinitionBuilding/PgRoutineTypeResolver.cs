@@ -12,12 +12,12 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 public class PgRoutineTypeResolver(
     PgConfig config,
-    PgTypeResolutionManager types,
+    PgTypeResolutionManager typeResolver,
     DatabaseObjectDict<PgTable> tables,
     DatabaseObjectDict<PgCustomType> customTypes)
 {
     private readonly PgConfig _config = config;
-    private readonly PgTypeResolutionManager _types = types;
+    private readonly PgTypeResolutionManager _typeResolver = typeResolver;
     private readonly DatabaseObjectDict<PgTable> _tables = tables;
     private readonly DatabaseObjectDict<PgCustomType> _customTypes = customTypes;
 
@@ -33,7 +33,7 @@ public class PgRoutineTypeResolver(
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
         }
-        return _types.Resolve(reference, activeSchema, sourceRef);
+        return PgRoutineIdentityBuilder.NormalizeIdentityType(_typeResolver.Resolve(reference, activeSchema, sourceRef));
     }
 
     private DataType ResolveTypeOf(DataTypeReference.PgTypeOf reference, SchemaIdentifier activeSchema, SourceRef? sourceRef)
