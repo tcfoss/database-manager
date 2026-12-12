@@ -89,12 +89,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALTER TABLE items ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
-    [InlineData("CREATE VIEW visible AS SELECT 1 WITH CHECK OPTION")]
-    [InlineData("CREATE TEMP VIEW visible AS SELECT 1")]
-    [InlineData("CREATE TEMPORARY VIEW visible AS SELECT 1")]
-    [InlineData("CREATE RECURSIVE VIEW walk (id) AS SELECT 1 UNION ALL SELECT id FROM walk")]
-    [InlineData("CREATE TEMP RECURSIVE VIEW walk (id) AS SELECT 1")]
-    [InlineData("CREATE VIEW visible WITH (security_barrier = TRUE) AS SELECT 1")]
     [InlineData("CREATE MATERIALIZED VIEW summary AS SELECT 1 WITH NO DATA")]
     [InlineData("CREATE SEQUENCE app.ids AS BIGINT OWNED BY app.items.id")]
     [InlineData("CREATE UNLOGGED SEQUENCE ids")]
@@ -7856,6 +7850,133 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             CREATE INDEX ix ON items (({expression})) WHERE ({expression}) > 0
             """), GetSchema(), 99);
         return Assert.Single(builder.ToDefinition().Tables.Values);
+    }
+
+    [Fact]
+    public void Views_BindForwardReferencesThroughTheSearchPathAndRespectOutputNames()
+    {
+        var config = PgTestConfig.GetTestConfig([new("preferred"), new("public")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW consumer AS SELECT Label FROM summary;
+            CREATE VIEW summary (label) AS SELECT ID + 1 FROM Things;
+            CREATE TABLE public.things (other INT);
+            CREATE TABLE preferred.things (id INT)
+            """), GetSchema(), 251);
+
+        var views = builder.ToDefinition().Views;
+        var summary = views.GetEntry("summary");
+        Assert.Equal("label", Assert.Single(summary.OutputColumns).Name);
+        Assert.Contains("\"preferred\".\"things\"", summary.NormalizedBody!.ToSql());
+        Assert.Contains("\"public\".\"summary\"", views.GetEntry("consumer").NormalizedBody!.ToSql());
+        Assert.Contains("FROM Things", summary.ToCreateStatement(false).ToSql());
+    }
+
+    [Fact]
+    public void Views_CompareCanonicalQueriesAndOptionsWithoutChangingEmission()
+    {
+        var first = CreateBuilder();
+        first.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE VIEW visible (output) WITH (security_invoker, check_option = 'local')
+                AS SELECT id AS internal_name FROM items ORDER BY internal_name
+            """), GetSchema(), 252);
+
+        var second = CreateBuilder();
+        second.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE VIEW visible WITH (security_invoker = TRUE)
+                AS SELECT items.id AS output FROM public.items ORDER BY output WITH LOCAL CHECK OPTION
+            """), GetSchema(), 253);
+
+        PgView left = first.ToDefinition().Views.GetEntry("visible");
+        PgView right = second.ToDefinition().Views.GetEntry("visible");
+        Assert.Equal(left, right);
+        Assert.Equal(left.GetHashCode(), right.GetHashCode());
+        Assert.Equal(ViewCheckOptionScope.Local, left.CheckOption);
+        Assert.Contains("ORDER BY internal_name", left.ToCreateStatement(false).ToSql());
+        Assert.IsType<ViewCheckOption.Specified>(right.ToCreateStatement(false).ViewCheckOption);
+    }
+
+    [Fact]
+    public void Views_PreserveRecursiveColumnsAndBindSelfReferences()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE RECURSIVE VIEW walk (step) AS SELECT 1 UNION ALL SELECT STEP + 1 FROM walk WHERE step < 3
+            """), GetSchema(), 254);
+        PgView view = builder.ToDefinition().Views.GetEntry("walk");
+
+        Assert.True(view.Recursive);
+        Assert.Equal("step", Assert.Single(view.OutputColumns).Name);
+        Assert.Contains("\"walk\".\"step\"", view.NormalizedBody!.ToSql());
+        Assert.Contains("RECURSIVE VIEW", view.ToCreateStatement(true).ToSql());
+        Assert.Equal("step", Assert.Single(view.ToCreateStatement(true).Columns!).Name);
+    }
+
+    [Fact]
+    public void Views_ResolveCtesBeforeRelationsAndNormalizeDistinctOn()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE seed (different INT);
+            CREATE VIEW visible AS WITH seed AS (SELECT 1 AS id)
+                SELECT DISTINCT ON (seed.id) ID FROM seed
+                WHERE EXISTS (SELECT * FROM seed)
+            """), GetSchema(), 256);
+
+        var body = builder.ToDefinition().Views.GetEntry("visible").NormalizedBody!.ToSql();
+        Assert.Contains("""DISTINCT ON ("seed"."id")""", body);
+        Assert.Contains("""FROM "seed" WHERE EXISTS""", body);
+    }
+
+    [Theory]
+    [InlineData("CREATE VIEW v (id) AS SELECT * FROM items", typeof(DefinitionException.ViewSelectWildcard))]
+    [InlineData("CREATE VIEW v AS SELECT items.* FROM items", typeof(DefinitionException.ViewSelectWildcard))]
+    [InlineData("CREATE VIEW v AS SELECT id + 1 FROM items", typeof(DefinitionException.ViewSelectWithoutAlias))]
+    [InlineData("CREATE VIEW v AS SELECT id, id AS ID FROM items", typeof(DefinitionException.ViewNonUniqueSelectionName))]
+    [InlineData("CREATE VIEW v (first, second) AS SELECT id FROM items", typeof(DefinitionException.ViewOutputColumnCount))]
+    [InlineData("CREATE VIEW v AS SELECT id FROM items UNION ALL SELECT 1, 2", typeof(DefinitionException.ViewQueryColumnCount))]
+    [InlineData("CREATE VIEW v AS SELECT nope FROM items", typeof(SqlSyntaxException.SelectIdentifierNotFound))]
+    [InlineData("CREATE VIEW v AS SELECT id FROM missing", typeof(SqlSyntaxException.SelectSourceNotFound))]
+    public void Views_RejectUnstableOutputAndUnresolvedReferencesWithSources(string sql, Type errorType)
+    {
+        var builder = CreateBuilder();
+        var statements = ParseStatements("CREATE TABLE items (id INT); " + sql);
+        var view = Assert.IsType<CreateView>(statements.Last());
+        builder.ProcessStatements(statements, GetSchema(), 255);
+
+        var error = Assert.IsType<SourcedException>(Assert.Throws(errorType, () => builder.ToDefinition()), exactMatch: false);
+        Assert.Equal(255, error.ObjectSourceRef?.SourceId);
+        var source = Assert.IsType<SourceRef>(error.ObjectSourceRef);
+        Assert.InRange(source.Start, view.Meta.Start!.Value, view.Meta.End!.Value);
+    }
+
+    [Theory]
+    [InlineData("CREATE TEMP VIEW visible AS SELECT 1 AS id")]
+    [InlineData("CREATE TEMPORARY RECURSIVE VIEW visible (id) AS SELECT 1 UNION ALL SELECT id FROM visible")]
+    public void Views_RejectTemporaryDeclarationsBeforeRegisteringNames(string sql)
+    {
+        var builder = CreateBuilder();
+        var error = Assert.Throws<DefinitionException.TempView>(() => builder.ProcessStatements(ParseStatements(sql), GetSchema(), 257));
+        Assert.Equal(257, error.ObjectSourceRef?.SourceId);
+
+        builder.ProcessStatements(ParseStatements("CREATE VIEW visible AS SELECT 1 AS id"), GetSchema(), 258);
+        Assert.Single(builder.ToDefinition().Views);
+    }
+
+    [Fact]
+    public void Views_LookupPreservesQuotedPostgresNames()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE "Items" ("ID" INT, id INT);
+            CREATE VIEW visible AS SELECT t."ID", T.ID FROM "Items" AS t
+            """), GetSchema(), 259);
+
+        var view = builder.ToDefinition().Views.GetEntry("visible");
+        Assert.Equal(["ID", "id"], view.OutputColumns.Select(column => column.Name));
+        Assert.Contains("""SELECT "t"."ID" AS "ID", "t"."id" AS "id" """.TrimEnd(), view.NormalizedBody!.ToSql());
     }
 
     private static SchemaIdentifier GetSchema()

@@ -2356,6 +2356,53 @@ public abstract class MyDefinitionBuilderTestsBase
     }
 
     [Fact]
+    public void Views_ResolveMixedCaseNamesAndUseOnlyTheLeftSetOutputNames()
+    {
+        var statements = TextParser.ParseText("""
+            CREATE TABLE `schema1`.`items` (`ItemId` INT);
+
+            CREATE DEFINER = 'user'@'host' SQL SECURITY DEFINER VIEW `schema1`.`mixed_view` AS
+                SELECT IteMs.ItEmId AS ResultId FROM `ScHeMa1`.`ITEMS`
+                UNION ALL SELECT 2;
+
+            CREATE DEFINER = 'user'@'host' SQL SECURITY DEFINER VIEW `schema1`.`consumer` AS
+                SELECT v.RESULTID FROM `schema1`.`MIXED_VIEW` AS V;
+            """);
+        DefinitionBuilder.ProcessStatements(statements, Schema, 0);
+
+        var views = DefinitionBuilder.ToDefinition().Views;
+        Assert.Contains("UNION ALL SELECT 2", views.Single(entry => entry.Key.Name == "mixed_view").Value.NormalizedBody!.ToSql());
+        Assert.Contains("`V`.`ResultId`", views.Single(entry => entry.Key.Name == "consumer").Value.NormalizedBody!.ToSql());
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("i.*")]
+    public void Views_AllowWildcardsInsideExists(string projection)
+    {
+        var statements = TextParser.ParseText($"""
+            CREATE TABLE `schema1`.`items` (`id` INT);
+            CREATE DEFINER = 'user'@'host' SQL SECURITY DEFINER VIEW `schema1`.`visible` AS
+                SELECT EXISTS (SELECT {projection} FROM items AS i) AS present;
+            """);
+        DefinitionBuilder.ProcessStatements(statements, Schema, 0);
+
+        var view = Assert.Single(DefinitionBuilder.ToDefinition().Views).Value;
+        Assert.Contains($"EXISTS (SELECT {projection}", view.NormalizedBody!.ToSql());
+    }
+
+    [Fact]
+    public void Views_DoNotUseRightSetOutputNamesWhenTheLeftSideIsUnnamed()
+    {
+        var statements = TextParser.ParseText("""
+            CREATE DEFINER = 'user'@'host' SQL SECURITY DEFINER VIEW `schema1`.`mixed_view` AS
+                SELECT 1 UNION ALL SELECT 2 AS result;
+            """);
+
+        Assert.Throws<DefinitionException.ViewSelectUnexpectedItem>(() => DefinitionBuilder.ProcessStatements(statements, Schema, 0));
+    }
+
+    [Fact]
     public void Validate_View_Definer_Missing_Throws()
     {
         var statementText = """

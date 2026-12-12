@@ -27,10 +27,14 @@ public class PseudoTableSet
     private SchemaIdentifier? ActiveSchema { get; }
     private readonly List<PseudoTable> _externalSources;
     private readonly List<List<PseudoTable>> _localSources;
+    private readonly IReadOnlyList<string>? _searchPath;
+    private NameHandling LookupNameHandling { get; init; }
 
-    public PseudoTableSet(SchemaIdentifier? activeSchema, IEnumerable<PseudoTable> externalSources, IEnumerable<IEnumerable<PseudoTable>>? localSources = null)
+    public PseudoTableSet(SchemaIdentifier? activeSchema, IEnumerable<PseudoTable> externalSources,
+        IEnumerable<IEnumerable<PseudoTable>>? localSources = null, IReadOnlyList<string>? searchPath = null)
     {
         ActiveSchema = activeSchema;
+        _searchPath = searchPath;
         _externalSources = [.. externalSources];
         _localSources = [];
         if (localSources != null)
@@ -57,6 +61,26 @@ public class PseudoTableSet
     {
         PseudoTable[] matches = GetPseudoTables(tableName, schemaName, catalogName);
 
+        if (schemaName == null && _searchPath != null)
+        {
+            // Unqualified query-local sources shadow even the first schema in the search path.
+            PseudoTable? scoped = matches.LastOrDefault(source => source.Identifier!.Schema.Name.Length == 0);
+            if (scoped != null)
+            {
+                return scoped;
+            }
+            foreach (string schema in _searchPath)
+            {
+                PseudoTable? match = matches.FirstOrDefault(source => Matches(source.Identifier!.Schema.Name, schema)
+                    && ActiveSchema != null && Matches(source.Identifier.Schema.Catalog.Name, LookupKey(ActiveSchema.Catalog.Name)));
+                if (match != null)
+                {
+                    return match;
+                }
+            }
+            throw new SqlSyntaxException.SelectSourceNotFound([catalogName, schemaName, tableName], sourceRef);
+        }
+
         int num = matches.Length;
         if (num == 0)
         {
@@ -66,7 +90,7 @@ public class PseudoTableSet
         {
             if (schemaName == null && ActiveSchema != null)
             {
-                PseudoTable[] disambiguation = [.. matches.Where(x => x.Identifier!.Schema.Name == ActiveSchema.Name)];
+                PseudoTable[] disambiguation = [.. matches.Where(x => Matches(x.Identifier!.Schema.Name, LookupKey(ActiveSchema.Name)))];
                 if (disambiguation.Length == 1)
                 {
                     return disambiguation[0];
@@ -96,14 +120,14 @@ public class PseudoTableSet
 
     public PseudoTable[] GetPseudoTables(string tableName, string? schemaName = null, string? catalogName = null)
     {
-        IEnumerable<PseudoTable> matches = _externalSources.Where(x => x.Identifier!.Name == tableName);
+        IEnumerable<PseudoTable> matches = _externalSources.Where(x => Matches(x.Identifier!.Name, tableName));
         if (schemaName != null)
         {
-            matches = matches.Where(x => x.Identifier!.Schema.Name == schemaName);
+            matches = matches.Where(x => Matches(x.Identifier!.Schema.Name, schemaName));
         }
         if (catalogName != null)
         {
-            matches = matches.Where(x => x.Identifier!.Schema.Catalog.Name == catalogName);
+            matches = matches.Where(x => Matches(x.Identifier!.Schema.Catalog.Name, catalogName));
         }
 
         return [.. matches];
@@ -138,28 +162,37 @@ public class PseudoTableSet
     private SelectableItem[] GetSelectableItems(int depth, string name, string? sourceName = null, string? sourceParentName = null)
     {
         List<PseudoTable> currentSources = _localSources[^(depth + 1)];
-        IEnumerable<PseudoTable> matches = currentSources.Where(x => x.SelectableItems.Contains(name));
-        if (sourceName != null)
+        var matches = new List<SelectableItem>();
+        foreach (PseudoTable source in currentSources)
         {
-            matches = matches.Where(x => x.Name == sourceName);
+            if (sourceName != null && !Matches(source.Name, sourceName)
+                || sourceParentName != null && (source.Identifier is not { } parent || !Matches(parent.Schema.Name, sourceParentName)))
+            {
+                continue;
+            }
+            string? column = source.SelectableItems.FirstOrDefault(column => Matches(column, name));
+            if (column != null)
+            {
+                matches.Add(new SelectableItem(column, source.Alias ?? source.Identifier?.Name ?? source.Name,
+                    source.Alias == null ? source.Identifier?.Schema.Name : null)
+                {
+                    SourceType = source.Type,
+                    SourceIdentifier = source.Identifier
+                });
+            }
         }
-        if (sourceParentName != null)
-        {
-            matches = matches.Where(x => x.Identifier!.Schema.Name == sourceParentName);
-        }
+        return [.. matches];
+    }
 
-        return [.. matches.Select(x =>
-        {
-            if (x.Alias != null)
-            {
-                return new SelectableItem(name, x.Alias) { SourceType = x.Type, SourceIdentifier = x.Identifier };
-            }
-            if (x.Identifier != null)
-            {
-                return new SelectableItem(name, x.Identifier.Name, x.Identifier.Schema.Name) { SourceType = x.Type, SourceIdentifier = x.Identifier };
-            }
-            return new SelectableItem(name, x.Name) { SourceType = x.Type, SourceIdentifier = x.Identifier };
-        })];
+    private string LookupKey(string storedName)
+    {
+        // Stored names have already interpreted declaration quoting. In particular, do not fold a PostgreSQL "MixedCase" name.
+        return Handle.GetNamePart(storedName, QuoteStyle.Ansi, LookupNameHandling);
+    }
+
+    private bool Matches(string storedName, string lookupName)
+    {
+        return LookupKey(storedName) == lookupName;
     }
 
     public SelectableItem[] GetSelectableElements(string name, string? sourceName = null, string? sourceParentName = null)
@@ -203,12 +236,17 @@ public class PseudoTableSet
 
     public PseudoTableSet Clone()
     {
-        return new PseudoTableSet(ActiveSchema, [.. _externalSources], [.. _localSources]);
+        return CloneForLookup(LookupNameHandling);
+    }
+
+    internal PseudoTableSet CloneForLookup(NameHandling nameHandling)
+    {
+        return new PseudoTableSet(ActiveSchema, _externalSources, _localSources, _searchPath) { LookupNameHandling = nameHandling };
     }
 
     public PseudoTableSet CloneExternalOnly()
     {
-        return new PseudoTableSet(ActiveSchema, [.. _externalSources]);
+        return new PseudoTableSet(ActiveSchema, _externalSources, searchPath: _searchPath) { LookupNameHandling = LookupNameHandling };
     }
 
     /// <summary>

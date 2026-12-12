@@ -1,6 +1,5 @@
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
-using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
@@ -154,26 +153,12 @@ public abstract record SelectBody() : IWriteSql, IHaveMeta, IAddTablesToContext
 
         public override PseudoTable ToPseudoTable(string name, ObjectIdentifier? identifier, SourceRef? sourceRef, PseudoTableType type)
         {
-            try
-            {
-                return Left.ToPseudoTable(name, identifier, sourceRef, type);
-            }
-            catch (SourcedException)
-            {
-                return Right.ToPseudoTable(name, identifier, sourceRef, type);
-            }
+            return Left.ToPseudoTable(name, identifier, sourceRef, type);
         }
 
         public override PseudoTable ToPseudoTableRelaxed(string name, ObjectIdentifier? identifier, SourceRef? sourceRef, PseudoTableType type)
         {
-            try
-            {
-                return Left.ToPseudoTableRelaxed(name, identifier, sourceRef, type);
-            }
-            catch (SourcedException)
-            {
-                return Right.ToPseudoTableRelaxed(name, identifier, sourceRef, type);
-            }
+            return Left.ToPseudoTableRelaxed(name, identifier, sourceRef, type);
         }
 
         public override void AddTablesToContext(PseudoTableSet pseudoTableSet, SourceRef? sourceRef = null)

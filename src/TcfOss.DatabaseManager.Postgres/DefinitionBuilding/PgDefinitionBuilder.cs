@@ -30,6 +30,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly List<(Declaration<CreateProcedure> Declaration, int Order)> _procedures = [];
     private int _nextRoutineOrder;
     private readonly Dictionary<ObjectHandle, PgTableBuilder> _tableBuilders = [];
+    private readonly Dictionary<ObjectHandle, Declaration<CreateView>> _views = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
@@ -63,6 +64,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     break;
                 case CreateType type:
                     AddTypeDeclaration(type, activeSchemaId, sourceRef);
+                    break;
+                case CreateView view:
+                    if (view.TemporaryLabel != null)
+                    {
+                        throw new DefinitionException.TempView(view.Name.ToString(), sourceRef);
+                    }
+                    AddDeclaration(view, activeSchemaId, sourceRef, _views);
+                    ObjectNameAndHandle viewRowType = GetAndValidateName(view, activeSchemaId, sourceRef, PgNameScopes.Type);
+                    SourceManager.RegisterObject(viewRowType.Key, sourceRef);
                     break;
                 case CreateDomain domain:
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
@@ -362,6 +372,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var definition = new PgDefinition
         {
             Tables = tables,
+            Views = GetViews(tables),
             CustomTypes = types,
             TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
@@ -386,6 +397,32 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
 
         return definition;
+    }
+
+    private DatabaseObjectDict<PgView> GetViews(DatabaseObjectDict<PgTable> tables)
+    {
+        if (_views.Count == 0)
+        {
+            return [];
+        }
+
+        var builder = new PgViewBuilder(Config, ComponentNormalizer);
+        var views = new Dictionary<ObjectHandle, (PgView View, Select Query, SourceRef Source)>();
+        foreach ((ObjectHandle handle, Declaration<CreateView> declaration) in _views)
+        {
+            PgView view = builder.Prepare(declaration.Statement, declaration.Name, declaration.SourceRef, out Select query);
+            views.Add(handle, (view, query, declaration.SourceRef));
+        }
+
+        List<PseudoTable> tableSources = [.. tables.Values.Select(table => table.ToPseudoTable())];
+        var viewSources = views.ToDictionary(entry => entry.Key, entry => entry.Value.View.ToPseudoTable());
+        var result = new DatabaseObjectDict<PgView>(Config.NameHandling);
+        foreach ((ObjectHandle handle, (PgView? view, Select? query, SourceRef source)) in views)
+        {
+            IEnumerable<PseudoTable> sources = tableSources.Concat(viewSources.Where(entry => entry.Key != handle).Select(entry => entry.Value));
+            result.Add(handle, builder.Normalize(view, query, sources, source));
+        }
+        return result;
     }
 
     private (DatabaseObjectDict<PgStoredFunction> Functions, DatabaseObjectDict<PgStoredProcedure> Procedures) GetRoutines(PgRoutineTypeResolver resolver)

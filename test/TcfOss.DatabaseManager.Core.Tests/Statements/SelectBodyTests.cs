@@ -133,14 +133,13 @@ public class SelectBodyTests
     }
 
     [Fact]
-    public void SetOperation_StrictPseudoTable_FallsBackToRightSide()
+    public void SetOperation_PseudoTableNeverTakesNamesFromTheRightSide()
     {
         var operation = new SelectBody.SetOperation(ParseSelect("SELECT 1").Body, SetOperator.Union, ParseSelect("SELECT 2 AS col2").Body);
 
-        var actual = operation.ToPseudoTable("derived", null, null, PseudoTableType.DerivedTable);
-
-        var actualItem = Assert.Single(actual.SelectableItems);
-        Assert.Equal("col2", actualItem);
+        Assert.Throws<DefinitionException.ViewSelectUnexpectedItem>(() =>
+            operation.ToPseudoTable("derived", null, null, PseudoTableType.DerivedTable));
+        Assert.Empty(operation.ToPseudoTableRelaxed("derived", null, null, PseudoTableType.DerivedTable).SelectableItems);
     }
 
     [Fact]

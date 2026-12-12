@@ -300,6 +300,9 @@
     <data name="Err_Def_View_UnexpectedSelectItem" xml:space="preserve">
         <value>The definition of VIEW '{0}' contains an unexpected selected item '{1}'.</value>
     </data>
+    <data name="Err_Def_TempView" xml:space="preserve">
+        <value>Temporary view '{0}' cannot be part of a database definition.</value>
+    </data>
     <data name="Err_Def_View_SelectWildcard" xml:space="preserve">
         <value>The definition of VIEW '{0}' contains a wildcard in the top-level SELECT list, which is not supported.</value>
     </data>
@@ -308,6 +311,15 @@
     </data>
     <data name="Err_Def_View_SelectWithoutAlias" xml:space="preserve">
         <value>Expressions and literal values in the definition of VIEW '{0}' must be aliased.</value>
+    </data>
+    <data name="Err_Def_View_OutputColumnCount" xml:space="preserve">
+        <value>View '{0}' declares {1} column names but its query returns {2} columns.</value>
+    </data>
+    <data name="Err_Def_View_QueryColumnCount" xml:space="preserve">
+        <value>View '{0}' has query terms with different numbers of columns.</value>
+    </data>
+    <data name="Err_Def_View_InvalidOptionValue" xml:space="preserve">
+        <value>View '{0}' has an invalid value for option '{1}'.</value>
     </data>
     <data name="Err_Def_Event_NonLiteralDate" xml:space="preserve">
         <value>The event '{0}' references non-literal date value '{1}'.</value>
