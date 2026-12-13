@@ -86,9 +86,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     _procedures.Add((new Declaration<CreateProcedure>(GetName(procedure, activeSchemaId).Id, procedure, sourceRef), _nextRoutineOrder++));
                     break;
                 case CreateIndex index:
-                    if (index.PgOptions is { Concurrently: true } or { Only: true } or { NullsDistinct: not null }
-                        || index.Columns.Any(key => key.OperatorClass != null || key.NullsOrder != null)
-                        || index is CreateIndex.Standard { Options: not null } or CreateIndex.Unique { Options: not null })
+                    if (index.PgOptions is { Concurrently: true } or { Only: true })
                     {
                         throw new DefinitionException($"{index.GetType().Name} PostgreSQL index options", sourceRef);
                     }

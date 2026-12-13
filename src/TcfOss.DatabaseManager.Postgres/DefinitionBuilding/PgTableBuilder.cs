@@ -33,6 +33,7 @@ public class PgTableBuilder(
     private readonly SqlValueList<PreColumn> _columns = [];
     private readonly PgPartitionNormalizer _partitionNormalizer = new(componentNormalizer, sqlNormalizer);
     private readonly PgExclusionNormalizer _exclusionNormalizer = new(componentNormalizer, sqlNormalizer);
+    private readonly PgIndexNormalizer _indexNormalizer = new(componentNormalizer, sqlNormalizer);
     private readonly PgTableBuildingHelper _helper = new(componentNormalizer, sqlNormalizer);
     private readonly Func<Identifier, SchemaIdentifier, SourceRef, ObjectNameAndHandle> _registerRelationName = registerRelationName;
 
@@ -509,15 +510,15 @@ public class PgTableBuilder(
         {
             case CreateIndex.Standard standard:
                 ValidateConstraintIndexOptions(standard.Comment, actualSource, organization: standard.IndexOrganization,
-                    options: standard.Options, storageLocation: standard.StorageLocation);
+                    storageLocation: standard.StorageLocation);
                 AddIndexDeclaration(name, standard.Columns, unique: false, standard.IndexMethod, standard.Filter,
-                    standard.IncludedColumns, standard.PgOptions?.Tablespace, actualSource);
+                    standard.IncludedColumns, standard.PgOptions, standard.Options, actualSource);
                 break;
             case CreateIndex.Unique unique:
                 ValidateConstraintIndexOptions(unique.Comment, actualSource, organization: unique.IndexOrganization,
-                    options: unique.Options, storageLocation: unique.StorageLocation);
+                    storageLocation: unique.StorageLocation);
                 AddIndexDeclaration(name, unique.Columns, unique: true, unique.IndexMethod, unique.Filter,
-                    unique.IncludedColumns, unique.PgOptions?.Tablespace, actualSource);
+                    unique.IncludedColumns, unique.PgOptions, unique.Options, actualSource);
                 break;
             default:
                 throw new NotSupportedException("Only basic PostgreSQL standard and unique indexes are supported.");
@@ -540,15 +541,18 @@ public class PgTableBuilder(
     }
 
     private void AddIndexDeclaration(Identifier name, SqlValueList<StatementKeyPart> columns, bool unique, IndexMethod? method,
-        Expression? predicate, IncludedColumns? includedColumns, Identifier? tablespace, SourceRef sourceRef)
+        Expression? predicate, IncludedColumns? includedColumns, PgCreateIndexOptions? pgOptions,
+        SqlValueList<StatementIndexOption>? storageParameters, SourceRef sourceRef)
     {
         method ??= new IndexMethod.BuiltIn(attributeDefaults.IndexMethod);
-        ObjectNameAndHandle nameAndHandle = _registerRelationName(name, Name.Schema, sourceRef);
-        name = nameAndHandle.Id.ToSimpleIdentifier();
+        if (pgOptions is { Concurrently: true } or { Only: true })
+        {
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY or ON ONLY in a definition", sourceRef);
+        }
         if (!IndexMethod.IsBtree(method) && columns.Any(part => part switch
             {
-                StatementKeyPart.Column column => column.Direction != null,
-                StatementKeyPart.IndexExpression expression => expression.Direction != null,
+                StatementKeyPart.Column column => column.Direction != null || column.NullsOrder != null,
+                StatementKeyPart.IndexExpression expression => expression.Direction != null || expression.NullsOrder != null,
             }))
         {
             throw new SqlSyntaxException.IndexDirectionNotSupported(name.Name, method.ToSql(), Name.ToString(), sourceRef);
@@ -557,23 +561,50 @@ public class PgTableBuilder(
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"UNIQUE USING {method.ToSql()}", sourceRef);
         }
+        if (!unique && pgOptions?.NullsDistinct != null)
+        {
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "NULLS DISTINCT on a nonunique index", sourceRef);
+        }
         ValidateIncludedColumnMethod(method, includedColumns, sourceRef);
-        SqlValueList<PgKeyPart> parts = NormalizeIndexParts(columns, sourceRef);
+        if (columns.Count == 0)
+        {
+            throw new SqlSyntaxException.EmptyIndexColumnList("An index", sourceRef);
+        }
+        SqlValueList<PgKeyPart> parts = columns.Map(part => _indexNormalizer.NormalizeKeyPart(part, method, sourceRef));
+        PgBackingIndex storage = PgIndexNormalizer.ApplyStorageParameters(new PgBackingIndex(), storageParameters, name, sourceRef, "index");
+        uint? fillFactor = PgIndexNormalizer.GetFillFactor(method, storage.FillFactor, sourceRef);
+
+        if (method is IndexMethod.BuiltIn known
+            && (storage.Buffering != null && known.Method != BuiltInIndexMethod.Gist
+                || storage.DeduplicateItems != null && known.Method != BuiltInIndexMethod.Btree))
+        {
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", sourceRef);
+        }
+
         foreach (PgKeyPart.IndexExpression part in parts.OfType<PgKeyPart.IndexExpression>())
         {
             ValidateExpressionScope(part.Expression, sourceRef);
         }
+
         Expression? normalizedPredicate = predicate != null ? _helper.GetNormalizedExpression(predicate) : null;
         if (normalizedPredicate != null)
         {
             ValidateExpressionScope(normalizedPredicate, sourceRef);
         }
+
+        name = _registerRelationName(name, Name.Schema, sourceRef).Id.ToSimpleIdentifier();
         _indexes.Add(name, new IndexDeclaration(new PgIndex(parts)
         {
             Name = name,
             Unique = unique,
             Method = method,
-            Tablespace = GetIndexTablespace(tablespace),
+            Tablespace = GetIndexTablespace(pgOptions?.Tablespace),
+            NullsNotDistinct = pgOptions?.NullsDistinct == false,
+            FillFactor = fillFactor,
+            Buffering = storage.Buffering == PgIndexBufferingMode.Auto && method is IndexMethod.BuiltIn { Method: var builtInMethod }
+                && builtInMethod == BuiltInIndexMethod.Gist
+                ? null : storage.Buffering,
+            DeduplicateItems = storage.DeduplicateItems == true && IndexMethod.IsBtree(method) ? null : storage.DeduplicateItems,
             Predicate = normalizedPredicate,
             NormalizedPredicate = predicate == null ? null : sqlNormalizer.NormalizeExpression(predicate),
             IncludedColumns = NormalizeIncludedColumns(includedColumns,
@@ -917,49 +948,6 @@ public class PgTableBuilder(
             result.Add(actual);
         }
         return result;
-    }
-
-    private SqlValueList<PgKeyPart> NormalizeIndexParts(SqlValueList<StatementKeyPart> keyParts, SourceRef? sourceRef)
-    {
-        if (keyParts.Count == 0)
-        {
-            throw new SqlSyntaxException.EmptyIndexColumnList("An index", sourceRef);
-        }
-        SqlValueList<PgKeyPart> result = [];
-        foreach (StatementKeyPart part in keyParts)
-        {
-            if (part.OperatorClass != null || part.NullsOrder != null)
-            {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "standalone index key options", sourceRef);
-            }
-            result.Add(part switch
-            {
-                StatementKeyPart.Column column => GetColumnKeyPart(column),
-                StatementKeyPart.IndexExpression expression => GetIndexExpressionKeyPart(expression)
-            });
-        }
-        return result;
-
-        PgKeyPart.Column GetColumnKeyPart(StatementKeyPart.Column column)
-        {
-            if (column.Length != null)
-            {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "index column prefix lengths", sourceRef);
-            }
-            return new PgKeyPart.Column(ComponentNormalizer.NormalizeSingleIdentifier(column.Name))
-            {
-                Direction = column.Direction == Direction.Descending ? Direction.Descending : null
-            };
-        }
-
-        PgKeyPart.IndexExpression GetIndexExpressionKeyPart(StatementKeyPart.IndexExpression expression)
-        {
-            return new PgKeyPart.IndexExpression(_helper.GetNormalizedExpression(expression.Expression))
-            {
-                NormalizedExpression = sqlNormalizer.NormalizeExpression(expression.Expression),
-                Direction = expression.Direction == Direction.Descending ? Direction.Descending : null
-            };
-        }
     }
 
 #pragma warning disable IDE0060 // Remove unused parameter

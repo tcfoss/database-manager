@@ -1167,18 +1167,15 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(source, error.ObjectSourceRef);
     }
 
-    [Theory]
-    [InlineData("id NULLS FIRST")]
-    [InlineData("id int4_ops")]
-    public void AddIndex_RejectsKeyOptionsPendingIndexFinalization(string key)
+    [Fact]
+    public void AddIndex_RejectsNullsOrderingOnHashIndexes()
     {
         var builder = CreateBuilder();
-        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement($"CREATE INDEX ix ON items ({key})"));
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items USING hash (id NULLS FIRST)"));
         var source = new SourceRef(102, 10, 80);
 
-        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddIndex(index, source));
+        var error = Assert.Throws<SqlSyntaxException.IndexDirectionNotSupported>(() => builder.AddIndex(index, source));
 
-        Assert.Equal("standalone index key options", error.Clause);
         Assert.Equal(source, error.ObjectSourceRef);
     }
 
@@ -1200,12 +1197,15 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
-    public void AddIndex_RejectsFillFactorPendingStorageOptionConstruction()
+    public void AddIndex_RejectsDuplicateStorageOptions()
     {
         var builder = CreateBuilder();
-        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items (id) WITH (fillfactor = 70)"));
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items (id)"));
 
-        Assert.Throws<NotImplementedException>(() => builder.AddIndex(index, null));
+        Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(() => builder.AddIndex(index with
+        {
+            Options = [new StatementIndexOption.FillFactor(70), new StatementIndexOption.FillFactor(80)]
+        }, null));
     }
 
     [Fact]

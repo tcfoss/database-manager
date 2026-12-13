@@ -1151,11 +1151,6 @@ while parsing. Manually supplied legacy constraint/index components retain
 resource-backed `SqlSyntaxException.UnsupportedDialectClause` checks, carrying
 the dialect, offending clause, and statement source. Legacy constraint
 `Options` containing FILLFACTOR still raise `NotImplementedException`.
-Parsed constraint and standalone index storage parameters share typed
-`StatementIndexOption` variants and a generic extension-parameter variant.
-Their construction support remains deferred: unrepresented parameters,
-including FILLFACTOR, raise a sourced `DefinitionException` rather than being
-silently dropped. Syntactic eligibility and construction support remain separate.
 
 Foreign keys resolve referenced tables after all declarations have been collected,
 including forward references. Final validation checks referenced tables/columns,

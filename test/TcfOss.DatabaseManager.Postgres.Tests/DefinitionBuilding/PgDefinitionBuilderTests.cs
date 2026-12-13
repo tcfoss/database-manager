@@ -103,9 +103,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("DROP TRIGGER IF EXISTS audit ON app.items CASCADE")]
     [InlineData("ALTER TABLE items ALTER id ADD GENERATED ALWAYS AS IDENTITY")]
     [InlineData("CREATE INDEX CONCURRENTLY ON ONLY items (id)")]
-    [InlineData("CREATE INDEX items_idx ON items (id NULLS LAST)")]
-    [InlineData("CREATE INDEX items_idx ON items USING bloom (id app.int_ops (bits = 4) DESC NULLS FIRST)")]
-    [InlineData("CREATE UNIQUE INDEX items_idx ON items (id) INCLUDE (label) NULLS NOT DISTINCT WITH (fillfactor = 80) TABLESPACE fast WHERE id > 0")]
+    [InlineData("CREATE INDEX ix ON ONLY items (id)")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child DEFAULT")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child FOR VALUES IN (1)")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child FOR VALUES FROM (1) TO (2)")]
@@ -2072,6 +2070,67 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(definition.Tables, rebuilt.ToDefinition().Tables);
     }
 
+    [Theory]
+    [InlineData("UNIQUE", "(id)", "USING btree (id ASC NULLS LAST) NULLS DISTINCT WITH (fillfactor = 90, deduplicate_items = on)")]
+    [InlineData("", "(id DESC)", "(id DESC NULLS FIRST)")]
+    [InlineData("", "USING hash (id)", "USING hash (id) WITH (fillfactor = 75)")]
+    [InlineData("", "USING gist (label)", "USING gist (label) WITH (fillfactor = 90, buffering = auto)")]
+    public void Indexes_CompareOmittedAndExplicitDefaultsEqually(string kind, string omitted, string explicitDefaults)
+    {
+        var left = CreateBuilder();
+        var right = CreateBuilder();
+        const string table = "CREATE TABLE items (id INT, label BOX)";
+        left.ProcessStatements(ParseStatements($"{table}; CREATE {kind} INDEX ix ON items {omitted}"), GetSchema(), 0);
+        right.ProcessStatements(ParseStatements($"CREATE {kind} INDEX ix ON items {explicitDefaults}; {table}"), GetSchema(), 1);
+
+        Assert.Equal(left.ToDefinition().Tables, right.ToDefinition().Tables);
+    }
+
+    [Theory]
+    [InlineData("CREATE UNIQUE INDEX ix ON items ((id + 1) DESC NULLS LAST) INCLUDE (label) NULLS NOT DISTINCT WITH (fillfactor = 80, deduplicate_items = off) TABLESPACE fast WHERE id > 0",
+        "DESC NULLS LAST", "NULLS NOT DISTINCT", "TABLESPACE \"fast\"")]
+    [InlineData("CREATE INDEX ix ON items (id) WITH (fillfactor = 80) WHERE id > 0",
+        "(\"id\")", "FILLFACTOR", "80")]
+    [InlineData("CREATE INDEX ix ON items USING gist (label pg_catalog.tsvector_ops (siglen = 32)) WITH (buffering = off)",
+        "\"pg_catalog\".\"tsvector_ops\"", "siglen", "BUFFERING")]
+    public void Indexes_PreserveNondefaultOptionsAndRoundTrip(string createIndex, string firstOption, string secondOption, string thirdOption)
+    {
+        const string createTable = "CREATE TABLE items (id INT, label TSVECTOR)";
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"{createIndex}; {createTable}"), GetSchema(), 0);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable table = Assert.Single(definition.Tables).Value;
+        string emitted = Assert.Single(table.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql();
+        Assert.Contains(firstOption, emitted, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(secondOption, emitted, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(thirdOption, emitted, StringComparison.OrdinalIgnoreCase);
+        if (createIndex.Contains("WHERE", StringComparison.Ordinal))
+        {
+            int storagePosition = emitted.IndexOf("WITH (", StringComparison.Ordinal);
+            Assert.True(storagePosition >= 0 && storagePosition < emitted.IndexOf("WHERE", StringComparison.Ordinal), emitted);
+        }
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements($"{createTable}; {emitted}"), GetSchema(), 1);
+        Assert.Equal(definition.Tables, rebuilt.ToDefinition().Tables);
+    }
+
+    [Theory]
+    [InlineData("(id) WITH (fillfactor = 9)", "fillfactor")]
+    [InlineData("USING bloom (id app.int_ops (bits = 4))", "bits")]
+    public void Indexes_RejectInvalidOrUnrepresentedOptionsWithSource(string declaration, string clause)
+    {
+        var builder = CreateBuilder();
+        CreateIndex index = Assert.IsType<CreateIndex.Standard>(ParseStatement($"CREATE INDEX ix ON items {declaration}"));
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT)"), GetSchema(), 0);
+        builder.ProcessStatements([index], GetSchema(), 1);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Contains(clause, error.Clause);
+        Assert.Equal(new SourceRef(1, index.Meta.Start!.Value, index.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
     [Fact]
     public void ForeignKeys_AreStoredSeparatelyFromChecksAndRoundTrip()
     {
@@ -2280,9 +2339,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData("", "FILLFACTOR = 70")]
-    [InlineData("", "deduplicate_items = ON")]
-    [InlineData(" USING GIST", "buffering = AUTO")]
     [InlineData(" USING GIN", "fastupdate = OFF")]
     [InlineData(" USING GIN", "gin_pending_list_limit = 4096")]
     [InlineData(" USING BRIN", "autosummarize = ON")]
@@ -2293,9 +2349,10 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         var statements = ParseStatements($"CREATE TABLE items (id INT); CREATE INDEX ix ON items{method} (id) WITH ({option})");
 
-        var exception = Assert.Throws<DefinitionException>(() => builder.ProcessStatements(statements, GetSchema(), 7));
+        builder.ProcessStatements(statements, GetSchema(), 7);
+        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
 
-        Assert.Contains("PostgreSQL index options", exception.Message);
+        Assert.Contains("index option", exception.Clause);
         Assert.Equal(new SourceRef(7, statements[1].Meta.Start!.Value, statements[1].Meta.End!.Value), exception.ObjectSourceRef);
     }
 
