@@ -10,4 +10,5 @@ public enum ObjectType
     Event,
     Type,
     MaterializedView,
+    Sequence,
 }

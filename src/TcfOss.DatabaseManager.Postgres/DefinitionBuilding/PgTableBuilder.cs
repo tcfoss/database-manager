@@ -686,32 +686,8 @@ public class PgTableBuilder(
             }
         }
 
-        if (increment == 0)
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "zero identity sequence increment", sourceRef);
-        }
-        if (cache <= 0)
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "nonpositive identity sequence cache", sourceRef);
-        }
-
-        long effectiveMinimum = minimum ?? (increment > 0 ? 1 : typeMinimum);
-        long effectiveMaximum = maximum ?? (increment > 0 ? typeMaximum : -1);
-
-        if (effectiveMinimum < typeMinimum || effectiveMinimum > typeMaximum
-            || effectiveMaximum < typeMinimum || effectiveMaximum > typeMaximum)
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "identity sequence bounds outside the integer type range", sourceRef);
-        }
-        if (effectiveMinimum >= effectiveMaximum)
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "identity sequence MINVALUE not less than MAXVALUE", sourceRef);
-        }
-        long effectiveStart = start ?? (increment > 0 ? effectiveMinimum : effectiveMaximum);
-        if (effectiveStart < effectiveMinimum || effectiveStart > effectiveMaximum)
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "identity sequence start outside its bounds", sourceRef);
-        }
+        (long effectiveMinimum, long effectiveMaximum, long effectiveStart) = PgSequenceBuilder.ResolveBounds(
+            typeMinimum, typeMaximum, increment, minimum, maximum, start, cache, "identity sequence", sourceRef);
         if (seenOptions.Count == 0 || (seenOptions.Count == 1 && seenOptions.Contains("SEQUENCE NAME")))
         {
             return null;

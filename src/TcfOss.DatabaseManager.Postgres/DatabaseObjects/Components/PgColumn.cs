@@ -14,6 +14,7 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
     public ColumnOption.Nullability? Nullability { get; init; }
     public PgConstraintOptions NullabilityOptions { get; init; } = new();
     public ColumnOption.ColumnDefault? Default { get; init; }
+    public ObjectIdentifier? DefaultSequence { get; init; }
     public ColumnOption.Generated.AsExpression? Generated { get; init; }
     public PgIdentity? Identity { get; init; }
     public PgColumnStorageMode? Storage { get; init; }

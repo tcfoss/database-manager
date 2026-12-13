@@ -89,8 +89,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALTER TABLE items ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
-    [InlineData("CREATE SEQUENCE app.ids AS BIGINT OWNED BY app.items.id")]
-    [InlineData("CREATE UNLOGGED SEQUENCE ids")]
     [InlineData("ALTER SEQUENCE app.ids RESTART WITH 10")]
     [InlineData("ALTER SEQUENCE ids OWNER TO CURRENT_USER")]
     [InlineData("DROP SEQUENCE IF EXISTS ids CASCADE")]
@@ -2131,6 +2129,100 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(new SourceRef(1, index.Meta.Start!.Value, index.Meta.End!.Value), error.ObjectSourceRef);
     }
 
+    [Theory]
+    [InlineData("", "AS BIGINT INCREMENT 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 1 CACHE 1 NO CYCLE OWNED BY NONE", 1, 1, long.MaxValue)]
+    [InlineData("AS SMALLINT INCREMENT -2", "AS SMALLINT INCREMENT -2 NO MINVALUE NO MAXVALUE START -1 CACHE 1 NO CYCLE", -1, short.MinValue, -1)]
+    public void Sequences_NormalizeDefaultsAndRoundTrip(string omitted, string explicitOptions, long start, long min, long max)
+    {
+        var left = CreateBuilder();
+        var right = CreateBuilder();
+        left.ProcessStatements(ParseStatements($"CREATE SEQUENCE ids {omitted}"), GetSchema(), 0);
+        right.ProcessStatements(ParseStatements($"CREATE SEQUENCE ids {explicitOptions}"), GetSchema(), 1);
+
+        PgSequence sequence = Assert.Single(left.ToDefinition().Sequences.Values);
+        Assert.Equal((start, min, max), (sequence.Start, sequence.MinValue, sequence.MaxValue));
+        Assert.Equal(sequence, Assert.Single(right.ToDefinition().Sequences.Values));
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(sequence.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 2);
+        Assert.Equal(sequence, Assert.Single(rebuilt.ToDefinition().Sequences.Values));
+    }
+
+    [Fact]
+    public void Sequences_BindOwnershipAndDefaultUseIndependently()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT, other INT DEFAULT nextval('"Used"'), dynamic INT DEFAULT nextval('external'::text));
+            CREATE UNLOGGED SEQUENCE owned OWNED BY items.id;
+            CREATE SEQUENCE "Used" CACHE 5 CYCLE;
+            COMMENT ON SEQUENCE "Used" IS 'used by a column default';
+            """), GetSchema(), 0);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable table = Assert.Single(definition.Tables.Values);
+        PgSequence owned = Assert.Single(definition.Sequences.Values, sequence => sequence.Name.Name == "owned");
+        PgSequence used = Assert.Single(definition.Sequences.Values, sequence => sequence.Name.Name == "Used");
+        Assert.True(owned.Unlogged);
+        Assert.Equal(table.Columns[0].Name, owned.OwnedBy);
+        Assert.Null(table.Columns[0].DefaultSequence);
+        Assert.Null(used.OwnedBy);
+        Assert.Equal(used.Name, table.Columns[1].DefaultSequence);
+        Assert.Null(table.Columns[2].DefaultSequence);
+        Assert.Equal(used.Name, Assert.IsType<PgCommentTarget.DatabaseObject>(Assert.Single(definition.Comments).Key).Name);
+
+        var equivalent = CreateBuilder();
+        equivalent.ProcessStatements(ParseStatements($"""
+            {owned.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()};
+            {used.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()};
+            CREATE TABLE items (id INT, other INT DEFAULT pg_catalog.nextval('public."Used"'::pg_catalog.regclass),
+                dynamic INT DEFAULT nextval('external'::text));
+            """), GetSchema(), 1);
+        PgDefinition rebuilt = equivalent.ToDefinition();
+        Assert.Equal(definition.Sequences, rebuilt.Sequences);
+        Assert.Equal(definition.Tables, rebuilt.Tables);
+    }
+
+    [Theory]
+    [InlineData("AS SMALLINT MAXVALUE 32768", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("INCREMENT 0", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("START -1", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("OWNED BY items.missing", typeof(SqlSyntaxException.TypeOfColumnNotFound))]
+    public void Sequences_RejectInvalidOptionsWithSource(string options, Type expected)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT)"), GetSchema(), 0);
+        CreateSequence sequence = Assert.IsType<CreateSequence>(ParseStatement($"CREATE SEQUENCE ids {options}"));
+        builder.ProcessStatements([sequence], GetSchema(), 1);
+
+        var error = Assert.ThrowsAny<SqlSyntaxException>(builder.ToDefinition);
+        Assert.Equal(expected, error.GetType());
+        Assert.Equal(new SourceRef(1, sequence.Meta.Start!.Value, sequence.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void Sequences_DoNotAdoptAnExistingSequenceForIdentity()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME ids));
+            CREATE SEQUENCE ids;
+            """), GetSchema(), 0);
+
+        Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+    }
+
+    [Fact]
+    public void Sequences_ReportUnresolvedLiteralDefaultWithSource()
+    {
+        var builder = CreateBuilder();
+        var table = Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items (id INT DEFAULT nextval('missing'))"));
+        builder.ProcessStatements([table], GetSchema(), 1);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(1, table.Meta.Start!.Value, table.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
     [Fact]
     public void ForeignKeys_AreStoredSeparatelyFromChecksAndRoundTrip()
     {
@@ -3305,13 +3397,11 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.All(definition.Comments, comment => Assert.Equal(comment.Value, Assert.IsType<PgCommentTarget.Trigger>(comment.Key).Table.Name));
     }
 
-    [Theory]
-    [InlineData("VIEW")]
-    [InlineData("SEQUENCE")]
-    public void ToDefinition_UnsupportedCommentTargetsAreDiagnosed(string kind)
+    [Fact]
+    public void ToDefinition_UnsupportedViewCommentTargetsAreDiagnosed()
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements($"COMMENT ON {kind} object_name IS 'text'"), GetSchema(), 42);
+        builder.ProcessStatements(ParseStatements("COMMENT ON VIEW object_name IS 'text'"), GetSchema(), 42);
 
         var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
 

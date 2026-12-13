@@ -56,12 +56,16 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.DatabaseObject ResolveObject(PgStatementCommentTarget.DatabaseObject target, SchemaIdentifier schema, SourceRef source)
     {
-        if (target.ObjectType == PgCommentObjectType.View || target.ObjectType == PgCommentObjectType.Sequence)
+        if (target.ObjectType == PgCommentObjectType.View)
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "definition construction for COMMENT ON " + target.ObjectType.ToString(), source);
         }
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
         {
+            if (target.ObjectType == PgCommentObjectType.Sequence && _definition.Sequences.TryGetValue(candidate, out PgSequence? sequence))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Sequence, sequence.Name);
+            }
             if (target.ObjectType == PgCommentObjectType.Table && _definition.Tables.TryGetValue(candidate, out PgTable? table))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table, table.Name);

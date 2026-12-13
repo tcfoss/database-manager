@@ -32,6 +32,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly Dictionary<ObjectHandle, PgTableBuilder> _tableBuilders = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateView>> _views = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateMaterializedView>> _materializedViews = [];
+    private readonly Dictionary<ObjectHandle, Declaration<CreateSequence>> _sequences = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
@@ -78,6 +79,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     break;
                 case CreateDomain domain:
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
+                    break;
+                case CreateSequence sequence:
+                    if (sequence.TemporaryLabel != null)
+                    {
+                        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "temporary sequences in a definition", sourceRef);
+                    }
+                    AddDeclaration(sequence, activeSchemaId, sourceRef, _sequences);
                     break;
                 case CreateFunction function:
                     _functions.Add((new Declaration<CreateFunction>(GetName(function, activeSchemaId).Id, function, sourceRef), _nextRoutineOrder++));
@@ -370,6 +378,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
         var typeDefaultResolver = new PgTypeDefaultsResolver(Config, manager, declaredTypes, ComponentNormalizer, SourceManager);
         DatabaseObjectDict<PgTable> tables = GetTables(manager, typeDefaultResolver);
+        var sequenceBuilder = new PgSequenceBuilder(Config, ComponentNormalizer, tables, SourceManager);
+        var sequences = new DatabaseObjectDict<PgSequence>(Config.NameHandling);
+        foreach ((ObjectHandle handle, Declaration<CreateSequence> declaration) in _sequences)
+        {
+            sequences.Add(handle, sequenceBuilder.Build(declaration));
+        }
+        sequenceBuilder.BindDefaults(sequences);
         manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
         DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
@@ -384,6 +399,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Tables = tables,
             Views = views,
             MaterializedViews = materializedViews,
+            Sequences = sequences,
             CustomTypes = types,
             TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
@@ -533,6 +549,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private void ValidateBackingSequenceNames(DatabaseObjectDict<PgTable> tables)
     {
         var names = tables.Keys.ToHashSet();
+        names.UnionWith(_sequences.Keys);
+        names.UnionWith(_views.Keys);
+        names.UnionWith(_materializedViews.Keys);
         foreach (PgTable table in tables.Values)
         {
             foreach (Identifier index in table.Indexes.Values.Select(index => index.Name)
