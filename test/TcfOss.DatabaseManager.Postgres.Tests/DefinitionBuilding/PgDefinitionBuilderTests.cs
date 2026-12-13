@@ -89,7 +89,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALTER TABLE items ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
-    [InlineData("CREATE MATERIALIZED VIEW summary AS SELECT 1 WITH NO DATA")]
     [InlineData("CREATE SEQUENCE app.ids AS BIGINT OWNED BY app.items.id")]
     [InlineData("CREATE UNLOGGED SEQUENCE ids")]
     [InlineData("ALTER SEQUENCE app.ids RESTART WITH 10")]
@@ -7977,6 +7976,97 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var view = builder.ToDefinition().Views.GetEntry("visible");
         Assert.Equal(["ID", "id"], view.OutputColumns.Select(column => column.Name));
         Assert.Contains("""SELECT "t"."ID" AS "ID", "t"."id" AS "id" """.TrimEnd(), view.NormalizedBody!.ToSql());
+    }
+
+    [Fact]
+    public void MaterializedViews_BindForwardReferencesBetweenViewsEvenWithoutData()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW consumer AS SELECT total FROM summary;
+            CREATE MATERIALIZED VIEW summary (total) AS SELECT amount + 1 FROM source_view WITH NO DATA;
+            CREATE VIEW source_view AS SELECT amount FROM items;
+            CREATE TABLE items (amount INT)
+            """), GetSchema(), 260);
+
+        var definition = builder.ToDefinition();
+        var summary = definition.MaterializedViews.GetEntry("summary");
+        Assert.False(summary.WithData);
+        Assert.Equal("total", Assert.Single(summary.OutputColumns).Name);
+        Assert.Contains("\"public\".\"source_view\"", summary.NormalizedBody!.ToSql());
+        Assert.Contains("\"public\".\"summary\"", definition.Views.GetEntry("consumer").NormalizedBody!.ToSql());
+        CreateMaterializedView statement = summary.ToCreateStatement(includeSchema: true);
+        Assert.Equal("total", Assert.Single(statement.Columns!).Name);
+        Assert.Contains("SELECT amount + 1 FROM source_view WITH NO DATA", statement.ToSql());
+    }
+
+    [Theory]
+    [InlineData(null, "catalog_space")]
+    [InlineData("session_space", "session_space")]
+    public void MaterializedViews_CompareImplicitDefaultsAndUnorderedStorageParameters(string? sessionTablespace, string expectedTablespace)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        config = config with
+        {
+            ServerDefaults = config.ServerDefaults with
+            {
+                TableAccessMethod = new Identifier("custom_am"),
+                CatalogTablespace = new Identifier("catalog_space"),
+                Tablespace = sessionTablespace == null ? null : new Identifier(sessionTablespace)
+            }
+        };
+        PgMaterializedView implicitDefaults = Build("""
+            CREATE MATERIALIZED VIEW summary (id) WITH (fillfactor = 80, autovacuum_enabled) AS SELECT 1
+            """);
+        PgMaterializedView explicitDefaults = Build($"""
+            CREATE MATERIALIZED VIEW summary USING custom_am WITH (autovacuum_enabled = TRUE, FILLFACTOR = 80)
+                TABLESPACE {expectedTablespace} AS SELECT 1 AS id WITH DATA
+            """);
+        PgMaterializedView unpopulated = Build("""
+            CREATE MATERIALIZED VIEW summary (id) WITH (fillfactor = 80, autovacuum_enabled) AS SELECT 1 WITH NO DATA
+            """);
+
+        Assert.Equal(explicitDefaults, implicitDefaults);
+        Assert.Equal(explicitDefaults.GetHashCode(), implicitDefaults.GetHashCode());
+        Assert.NotEqual(implicitDefaults, unpopulated);
+        Assert.Equal("custom_am", implicitDefaults.ToCreateStatement(false).AccessMethod!.Name);
+        Assert.Equal(expectedTablespace, implicitDefaults.ToCreateStatement(false).Tablespace!.Name);
+        Assert.True(implicitDefaults.ToCreateStatement(false).WithData);
+
+        PgMaterializedView Build(string sql)
+        {
+            var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+            builder.ProcessStatements(ParseStatements(sql), GetSchema(), 261);
+            return builder.ToDefinition().MaterializedViews.GetEntry("summary");
+        }
+    }
+
+    [Theory]
+    [InlineData("AS SELECT * FROM items", typeof(DefinitionException.ViewSelectWildcard))]
+    [InlineData("AS SELECT id + 1 FROM items", typeof(DefinitionException.ViewSelectWithoutAlias))]
+    [InlineData("(a, A) AS SELECT 1, 2", typeof(DefinitionException.ViewNonUniqueSelectionName))]
+    [InlineData("WITH (fillfactor = 80, FILLFACTOR = 90) AS SELECT id FROM items", typeof(SqlSyntaxException.SpecifiedMoreThanOnce))]
+    public void MaterializedViews_RejectUnstableOutputAndDuplicateStorageParameters(string suffix, Type errorType)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TABLE items (id INT); CREATE MATERIALIZED VIEW summary {suffix}"), GetSchema(), 262);
+
+        var error = Assert.IsType<SourcedException>(Assert.Throws(errorType, () => builder.ToDefinition()), exactMatch: false);
+        Assert.Equal(262, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE VIEW summary AS SELECT 1 AS id")]
+    [InlineData("CREATE TABLE summary (id INT)")]
+    [InlineData("CREATE TYPE summary AS ENUM ('value')")]
+    public void MaterializedViews_ShareRelationAndRowTypeNamespaces(string declaration)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(declaration), GetSchema(), 263);
+        var error = Assert.Throws<SqlSyntaxException.DuplicateObject>(() => builder.ProcessStatements(
+            ParseStatements("CREATE MATERIALIZED VIEW summary AS SELECT 1 AS id"), GetSchema(), 264));
+
+        Assert.Equal(264, error.ObjectSourceRef?.SourceId);
     }
 
     private static SchemaIdentifier GetSchema()

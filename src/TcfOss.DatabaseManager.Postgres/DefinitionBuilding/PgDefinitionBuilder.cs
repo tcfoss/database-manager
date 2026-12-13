@@ -31,6 +31,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private int _nextRoutineOrder;
     private readonly Dictionary<ObjectHandle, PgTableBuilder> _tableBuilders = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateView>> _views = [];
+    private readonly Dictionary<ObjectHandle, Declaration<CreateMaterializedView>> _materializedViews = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
@@ -70,9 +71,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     {
                         throw new DefinitionException.TempView(view.Name.ToString(), sourceRef);
                     }
-                    AddDeclaration(view, activeSchemaId, sourceRef, _views);
-                    ObjectNameAndHandle viewRowType = GetAndValidateName(view, activeSchemaId, sourceRef, PgNameScopes.Type);
-                    SourceManager.RegisterObject(viewRowType.Key, sourceRef);
+                    AddViewDeclaration(view, activeSchemaId, sourceRef, _views);
+                    break;
+                case CreateMaterializedView materializedView:
+                    AddViewDeclaration(materializedView, activeSchemaId, sourceRef, _materializedViews);
                     break;
                 case CreateDomain domain:
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
@@ -144,6 +146,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
         declarations.Add(nameAndHandle.Key, new Declaration<TStatement>(nameAndHandle.Id, statement, sourceRef));
         SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
+    }
+
+    private void AddViewDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchema, SourceRef source,
+        Dictionary<ObjectHandle, Declaration<TStatement>> declarations)
+        where TStatement : Statement, ICreateStatement
+    {
+        AddDeclaration(statement, activeSchema, source, declarations);
+        ObjectNameAndHandle rowType = GetAndValidateName(statement, activeSchema, source, PgNameScopes.Type);
+        SourceManager.RegisterObject(rowType.Key, source);
     }
 
     protected ObjectNameAndHandle RegisterRelationName(Identifier name, SchemaIdentifier activeSchemaId, SourceRef sourceRef)
@@ -369,10 +380,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         new PgPartitionFinalizer(Config, typeDefaultResolver, functions, procedures, types,
             new PgExpressionNormalizer(Config, ComponentNormalizer)).FinalizePartitions(tables);
 
+        (DatabaseObjectDict<PgView> views, DatabaseObjectDict<PgMaterializedView> materializedViews) = GetViews(tables);
         var definition = new PgDefinition
         {
             Tables = tables,
-            Views = GetViews(tables),
+            Views = views,
+            MaterializedViews = materializedViews,
             CustomTypes = types,
             TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
@@ -399,11 +412,11 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return definition;
     }
 
-    private DatabaseObjectDict<PgView> GetViews(DatabaseObjectDict<PgTable> tables)
+    private (DatabaseObjectDict<PgView> Views, DatabaseObjectDict<PgMaterializedView> MaterializedViews) GetViews(DatabaseObjectDict<PgTable> tables)
     {
-        if (_views.Count == 0)
+        if (_views.Count == 0 && _materializedViews.Count == 0)
         {
-            return [];
+            return ([], []);
         }
 
         var builder = new PgViewBuilder(Config, ComponentNormalizer);
@@ -413,16 +426,35 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             PgView view = builder.Prepare(declaration.Statement, declaration.Name, declaration.SourceRef, out Select query);
             views.Add(handle, (view, query, declaration.SourceRef));
         }
+        var materializedViews = new Dictionary<ObjectHandle, (PgMaterializedView View, Select Query, SourceRef Source)>();
+        foreach ((ObjectHandle handle, Declaration<CreateMaterializedView> declaration) in _materializedViews)
+        {
+            PgMaterializedView view = builder.Prepare(declaration.Statement, declaration.Name, declaration.SourceRef, out Select query);
+            materializedViews.Add(handle, (view, query, declaration.SourceRef));
+        }
 
         List<PseudoTable> tableSources = [.. tables.Values.Select(table => table.ToPseudoTable())];
-        var viewSources = views.ToDictionary(entry => entry.Key, entry => entry.Value.View.ToPseudoTable());
+        (ObjectHandle Key, PseudoTable Source)[] viewSources =
+        [
+            .. views.Select(entry => (entry.Key, Source: entry.Value.View.ToPseudoTable())),
+            .. materializedViews.Select(entry => (entry.Key, Source: entry.Value.View.ToPseudoTable())),
+        ];
         var result = new DatabaseObjectDict<PgView>(Config.NameHandling);
-        foreach ((ObjectHandle handle, (PgView? view, Select? query, SourceRef source)) in views)
+        foreach ((ObjectHandle handle, (PgView view, Select query, SourceRef source)) in views)
         {
-            IEnumerable<PseudoTable> sources = tableSources.Concat(viewSources.Where(entry => entry.Key != handle).Select(entry => entry.Value));
-            result.Add(handle, builder.Normalize(view, query, sources, source));
+            result.Add(handle, builder.Normalize(view, query, GetSources(handle), source));
         }
-        return result;
+        var materializedResult = new DatabaseObjectDict<PgMaterializedView>(Config.NameHandling);
+        foreach ((ObjectHandle handle, (PgMaterializedView view, Select query, SourceRef source)) in materializedViews)
+        {
+            materializedResult.Add(handle, builder.Normalize(view, query, GetSources(handle), source));
+        }
+        return (result, materializedResult);
+
+        IEnumerable<PseudoTable> GetSources(ObjectHandle handle)
+        {
+            return tableSources.Concat(viewSources.Where(entry => entry.Key != handle).Select(entry => entry.Source));
+        }
     }
 
     private (DatabaseObjectDict<PgStoredFunction> Functions, DatabaseObjectDict<PgStoredProcedure> Procedures) GetRoutines(PgRoutineTypeResolver resolver)
