@@ -275,13 +275,11 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"index fillfactor {givenFillFactor} (expected 10-100)", sourceRef);
         }
 
-        if (method is IndexMethod.BuiltIn
-                && givenFillFactor != null
-                && defaultFillFactor == null)
+        if (method is IndexMethod.BuiltIn && defaultFillFactor == null)
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", sourceRef);
         }
 
-        return givenFillFactor ?? defaultFillFactor;
+        return givenFillFactor;
     }
 }

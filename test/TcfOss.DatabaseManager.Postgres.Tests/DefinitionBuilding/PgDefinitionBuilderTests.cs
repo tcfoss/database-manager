@@ -2119,6 +2119,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
     [Theory]
     [InlineData("(id) WITH (fillfactor = 9)", "fillfactor")]
+    [InlineData("(id) WITH (fillfactor = 101)", "fillfactor")]
     [InlineData("USING bloom (id app.int_ops (bits = 4))", "bits")]
     public void Indexes_RejectInvalidOrUnrepresentedOptionsWithSource(string declaration, string clause)
     {
@@ -2130,6 +2131,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
         Assert.Contains(clause, error.Clause);
         Assert.Equal(new SourceRef(1, index.Meta.Start!.Value, index.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void Indexes_PreserveExplicitFillFactorForCustomMethods()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE INDEX ix ON items USING custom_method (id) WITH (fillfactor = 70);
+            """), GetSchema(), 1);
+
+        var index = Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Indexes.Values);
+        Assert.Equal(70u, index.FillFactor);
     }
 
     [Theory]
@@ -2244,6 +2258,31 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
+    public void Sequences_RejectUnqualifiedOwnerColumnsOnSuppliedAsts()
+    {
+        var sequence = Assert.IsType<CreateSequence>(ParseStatement("CREATE SEQUENCE ids"));
+        sequence = sequence with { Options = [new PgStatementSequenceOption.OwnedBy(new ObjectName([new Identifier("id")]))] };
+        var builder = CreateBuilder();
+        builder.ProcessStatements([sequence], GetSchema(), 1);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Contains("OWNED BY target", error.Clause);
+        Assert.Equal(new SourceRef(1, sequence.Meta.Start!.Value, sequence.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void Sequences_RejectTemporaryDeclarationsBeforeRegisteringNames()
+    {
+        var builder = CreateBuilder();
+        var sequence = Assert.IsType<CreateSequence>(ParseStatement("CREATE TEMPORARY SEQUENCE ids"));
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ProcessStatements([sequence], GetSchema(), 1));
+        Assert.Equal(new SourceRef(1, sequence.Meta.Start!.Value, sequence.Meta.End!.Value), error.ObjectSourceRef);
+        builder.ProcessStatements(ParseStatements("CREATE SEQUENCE ids"), GetSchema(), 2);
+        Assert.Equal("ids", Assert.Single(builder.ToDefinition().Sequences.Values).Name.Name);
+    }
+
+    [Fact]
     public void Sequences_LeaveNoncanonicalNextvalArgumentsUnbound()
     {
         var config = PgTestConfig.GetTestConfig([new("public"), new("pg_catalog")]);
@@ -2274,6 +2313,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             """), GetSchema(), 0);
 
         Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+    }
+
+    [Fact]
+    public void Sequences_BindLiteralDefaultsToNamedIdentityBackingSequences()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE consumer (id INT DEFAULT nextval('ids'::regclass));
+            CREATE TABLE owner (id INT GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME ids));
+            """), GetSchema(), 1);
+
+        PgDefinition definition = builder.ToDefinition();
+        Assert.Empty(definition.Sequences);
+        var owner = Assert.Single(definition.Tables.GetEntry("owner").Columns);
+        Assert.NotNull(owner.Identity!.BackingSequence.Name);
+        Assert.Equal(owner.Identity.BackingSequence.Name, Assert.Single(definition.Tables.GetEntry("consumer").Columns).DefaultSequence);
     }
 
     [Fact]
@@ -2959,6 +3014,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("BEFORE INSERT ON items FOR ROW WHEN (NEW IS NOT NULL)")]
     [InlineData("AFTER INSERT ON items FOR ROW WHEN (TRUE IN (SELECT TRUE))")]
     [InlineData("AFTER UPDATE ON items FOR ROW WHEN (sum(NEW.id) OVER () > 0)")]
+    [InlineData("AFTER UPDATE ON items FOR ROW WHEN (sum(NEW.id) FILTER (WHERE NEW.id > 0) > 0)")]
+    [InlineData("AFTER UPDATE ON items FOR ROW WHEN (percentile_cont(0.5) WITHIN GROUP (ORDER BY NEW.id) > 0)")]
     public void ToDefinition_RejectsInvalidTriggerCombinations(string clauses)
     {
         var builder = CreateBuilder();
@@ -3102,6 +3159,23 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal("missing", exception.Relation.ToSql());
         Assert.Equal(27, exception.ObjectSourceRef?.SourceId);
         Assert.Equal(sql.IndexOf("missing", StringComparison.Ordinal), exception.ObjectSourceRef?.Start);
+    }
+
+    [Fact]
+    public void ToDefinition_RejectsAViewAsTheReferencedRelationOfAConstraintTrigger()
+    {
+        const string sql = """
+            CREATE TABLE items (id INT);
+            CREATE VIEW visible AS SELECT id FROM items;
+            CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            CREATE CONSTRAINT TRIGGER audit AFTER INSERT ON items FROM visible FOR ROW EXECUTE FUNCTION audit_fn()
+            """;
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 27), GetSchema(), 27);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Contains("trigger FROM target", error.Clause);
+        Assert.Equal(sql.LastIndexOf("visible", StringComparison.Ordinal), error.ObjectSourceRef?.Start);
     }
 
     [Fact]
@@ -3722,6 +3796,19 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
 
         Assert.Equal("COMMENT ON routine kind TABLE", error.Clause);
+        Assert.Equal(48, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void ToDefinition_RejectsRoutineCommentsSuppliedWithoutARoutineTarget()
+    {
+        var parsed = Assert.IsType<CommentOn>(ParseStatement("COMMENT ON FUNCTION f() IS 'routine'"));
+        var target = new PgStatementCommentTarget.DatabaseObject(PgCommentObjectType.Function, new ObjectName([new Identifier("f")]));
+        var builder = CreateBuilder();
+        builder.ProcessStatements([parsed with { Target = target }], GetSchema(), 48);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Contains("COMMENT ON FUNCTION", error.Clause);
         Assert.Equal(48, error.ObjectSourceRef?.SourceId);
     }
 
@@ -7657,6 +7744,45 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
+    public void Partitions_UseCatalogArrayIdentityAndSkipIncompatibleExplicitClasses()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var pair = new PgOperatorClassCatalog.SchemaQualifiedName("public", "pair");
+        var pairArray = new PgOperatorClassCatalog.SchemaQualifiedName("public", "_pair");
+        var int4 = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "int4");
+        var catalog = new PgOperatorClassCatalog(
+            [
+                new("btree", new("public", "pair_array_ops"), pairArray, false),
+                new("btree", new("public", "integer_ops"), int4, false)
+            ],
+            [
+                new(pair, TypeKind.Composite, "C", false, ArrayType: pairArray),
+                new(pairArray, TypeKind.Base, TypeCategory.Array, false, ArrayElement: pair)
+            ], []);
+        config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE pair AS (first INT, second INT);
+            CREATE DOMAIN number AS INT;
+            CREATE TABLE by_array (id pair[]) PARTITION BY LIST (id public.pair_array_ops);
+            CREATE TABLE by_domain (id number) PARTITION BY LIST (id public.integer_ops);
+            CREATE TABLE by_wrong_type (id pair[]) PARTITION BY LIST (id public.integer_ops);
+            CREATE TABLE by_unknown_class (id INT) PARTITION BY LIST (id missing_ops);
+            """), GetSchema(), 220);
+
+        var tables = builder.ToDefinition().Tables;
+        Assert.Equal(["public", "pair_array_ops"], GetClass("by_array")!.Values.Select(part => part.Name));
+        Assert.Equal(["public", "integer_ops"], GetClass("by_domain")!.Values.Select(part => part.Name));
+        Assert.Null(GetClass("by_wrong_type"));
+        Assert.Null(GetClass("by_unknown_class"));
+
+        ObjectName? GetClass(string table)
+        {
+            return Assert.Single(tables.GetEntry(table).PartitionBy!.KeyBindings)!.OperatorClass;
+        }
+    }
+
+    [Fact]
     public void Partitions_ResolveQualifiedOperatorClassesAndSkipTheTemporarySchemaForUnqualifiedNames()
     {
         var config = PgTestConfig.GetTestConfig([new("pg_temp"), new("public"), new("pg_catalog")]);
@@ -7724,6 +7850,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("public.key_for(id + 1)", "")]
     [InlineData("key_for(id)", "")]
     [InlineData("public.text_key(id)", "CREATE FUNCTION public.text_key(INT) RETURNS TEXT IMMUTABLE RETURN $1::TEXT;")]
+    [InlineData("public.procedure_key(id)", "CREATE PROCEDURE public.procedure_key(INT) LANGUAGE SQL AS 'SELECT 1';")]
     [InlineData("pg_catalog.abs(id)", "")]
     [InlineData("public.key_for(id)", "CREATE FUNCTION public.key_for(INT, INT DEFAULT 0) RETURNS BIGINT IMMUTABLE RETURN $1::BIGINT;")]
     public void Partitions_KeepUnverifiedFunctionCallsAndBoundsPending(string call, string overload)
@@ -7748,6 +7875,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("BOOLEAN", "'yes'")]
     [InlineData("INT", "2147483648")]
     [InlineData("INT", "(1 + 2)")]
+    [InlineData("INT", "'7'::BIGINT")]
+    [InlineData("TEXT", "LOWER('ABC')")]
     public void Partitions_PreserveListBoundsThatCannotBeVerifiedOffline(string type, string bound)
     {
         var builder = CreateBuilder();
@@ -7762,6 +7891,23 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var list = Assert.IsType<PgPartitionBounds.List>(tables.GetEntry("leaf").PartitionOf!.Bound);
         Assert.Null(Assert.Single(list.NormalizedValues!));
         Assert.Equal(bound, Assert.Single(list.Values).ToSql());
+    }
+
+    [Fact]
+    public void Partitions_BindQualifiedColumnKeysWithAnExplicitCollation()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (label TEXT) PARTITION BY LIST ((root.label COLLATE "C"));
+            CREATE TABLE leaf PARTITION OF root FOR VALUES IN ($q$label$q$);
+            """), GetSchema(), 220);
+
+        var tables = builder.ToDefinition().Tables;
+        var key = Assert.Single(tables.GetEntry("root").PartitionBy!.KeyBindings);
+        Assert.IsType<DataType.Text>(key?.DataType);
+        Assert.Equal("C", key!.Collation!.Values[^1].Name);
+        var list = Assert.IsType<PgPartitionBounds.List>(tables.GetEntry("leaf").PartitionOf!.Bound);
+        Assert.Equal("'label'", Assert.Single(list.NormalizedValues!)!.ToSql());
     }
 
     [Fact]
@@ -8507,6 +8653,20 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Fact]
+    public void Views_UseLeftmostOutputNamesAcrossMixedSetOperands()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW visible (first) AS SELECT 1, 2 AS second UNION ALL VALUES (3, 4);
+            CREATE VIEW consumer AS SELECT first, second FROM visible;
+            """), GetSchema(), 253);
+
+        var views = builder.ToDefinition().Views;
+        Assert.Equal(["first", "second"], views.GetEntry("visible").OutputColumns.Select(column => column.Name));
+        Assert.Equal(["first", "second"], views.GetEntry("consumer").OutputColumns.Select(column => column.Name));
+    }
+
+    [Fact]
     public void Views_PreserveNestedQueriesAndResolveImplicitCascadedCheckOption()
     {
         var builder = CreateBuilder();
@@ -8532,6 +8692,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("check_option = 'invalid'", typeof(DefinitionException.ViewInvalidOptionValue))]
     [InlineData("security_barrier = 2", typeof(DefinitionException.ViewInvalidOptionValue))]
     [InlineData("unknown_option = TRUE", typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData("custom.security_barrier = TRUE", typeof(SqlSyntaxException.UnsupportedDialectClause))]
     public void Views_RejectInvalidOptionsAtTheirSource(string option, Type errorType)
     {
         var builder = CreateBuilder();
@@ -8543,6 +8704,61 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var optionSpan = SourceRef.FromIdentifiers(Assert.Single(statement.PgOptions!).Name.Values);
         Assert.NotNull(optionSpan);
         Assert.Equal(new SourceRef(254, optionSpan.Value.Start, optionSpan.Value.End), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void Views_RejectInvalidBooleanOptionWithoutAnOptionSource()
+    {
+        var statement = Assert.IsType<CreateView>(ParseStatement("CREATE VIEW visible AS SELECT 1 AS id"));
+        statement = statement with { PgOptions = [new(new ObjectName([new Identifier("security_invoker")]), new Value.Null())] };
+        var builder = CreateBuilder();
+        builder.ProcessStatements([statement], GetSchema(), 254);
+
+        var error = Assert.Throws<DefinitionException.ViewInvalidOptionValue>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(254, statement.Meta.Start!.Value, statement.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void Views_RejectWildcardWrappedInASuppliedSelection()
+    {
+        var statement = Assert.IsType<CreateView>(ParseStatement("CREATE VIEW visible AS SELECT 1 AS id"));
+        var body = Assert.IsType<SelectBody.SimpleSelectQuery>(statement.Body.Body);
+        body = body with { Query = body.Query with { Selections = [new SimpleSelectItem.ExpressionWithAlias(new Wildcard(), new Identifier("id"))] } };
+        statement = statement with { Body = statement.Body with { Body = body } };
+        var builder = CreateBuilder();
+        builder.ProcessStatements([statement], GetSchema(), 254);
+
+        var error = Assert.Throws<DefinitionException.ViewSelectWildcard>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(254, statement.Meta.Start!.Value, statement.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("algorithm")]
+    [InlineData("definer")]
+    [InlineData("security")]
+    [InlineData("if-not-exists")]
+    [InlineData("sql-server-options")]
+    [InlineData("recursive-without-columns")]
+    [InlineData("recursive-check-option")]
+    public void Views_RejectForeignOrIncompatibleOptionsOnSuppliedAsts(string option)
+    {
+        var statement = Assert.IsType<CreateView>(ParseStatement("CREATE VIEW visible (id) AS SELECT 1"));
+        statement = option switch
+        {
+            "algorithm" => statement with { ViewAlgorithm = ViewAlgorithm.Merge },
+            "definer" => statement with { Definer = new Definer(new Account.CurrentUser()) },
+            "security" => statement with { SecurityContext = SecurityContext.Invoker },
+            "if-not-exists" => statement with { IfNotExists = true },
+            "sql-server-options" => statement with { MsOptions = new MsViewWithOptions() },
+            "recursive-without-columns" => statement with { Recursive = true, Columns = null },
+            "recursive-check-option" => statement with { Recursive = true, ViewCheckOption = new ViewCheckOption.Unspecified() },
+            _ => throw new ArgumentOutOfRangeException(nameof(option))
+        };
+        var builder = CreateBuilder();
+        builder.ProcessStatements([statement], GetSchema(), 254);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(254, statement.Meta.Start!.Value, statement.Meta.End!.Value), error.ObjectSourceRef);
     }
 
     [Theory]
