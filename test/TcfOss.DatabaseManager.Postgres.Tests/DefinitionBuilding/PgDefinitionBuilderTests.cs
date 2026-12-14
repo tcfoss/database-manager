@@ -3292,6 +3292,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [Theory]
     [InlineData("COMMENT ON TABLE items IS 'one'", "COMMENT ON TABLE public.items IS 'two'")]
     [InlineData("COMMENT ON COLUMN items.id IS 'one'", "COMMENT ON COLUMN public.items.id IS 'one'")]
+    [InlineData("COMMENT ON VIEW visible IS 'one'", "COMMENT ON VIEW public.visible IS NULL")]
     [InlineData("COMMENT ON TABLE items IS NULL", "COMMENT ON TABLE items IS 'two'")]
     [InlineData("COMMENT ON TABLE items IS NULL", "COMMENT ON TABLE public.items IS NULL")]
     [InlineData("COMMENT ON TABLE items IS ''", "COMMENT ON TABLE public.items IS NULL")]
@@ -3301,7 +3302,13 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     public void ToDefinition_RejectsDuplicateResolvedCommentTargets(string first, string second)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION f(arg INT) RETURNS INT RETURN arg; CREATE DOMAIN label AS TEXT; " + first), GetSchema(), 33);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            CREATE VIEW visible AS SELECT 1 AS id;
+            CREATE FUNCTION f(arg INT) RETURNS INT RETURN arg;
+            CREATE DOMAIN label AS TEXT;
+            {first}
+            """), GetSchema(), 33);
         builder.ProcessStatements(ParseStatements(second), GetSchema(), 34);
 
         var exception = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
@@ -3314,6 +3321,8 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("COMMENT ON TABLE absent IS ''")]
     [InlineData("COMMENT ON COLUMN items.absent IS 'missing'")]
     [InlineData("COMMENT ON COLUMN absent.id IS 'missing'")]
+    [InlineData("COMMENT ON VIEW absent IS 'missing'")]
+    [InlineData("COMMENT ON VIEW items IS 'wrong kind'")]
     [InlineData("COMMENT ON FUNCTION absent() IS 'missing'")]
     [InlineData("COMMENT ON FUNCTION f(TEXT) IS 'wrong signature'")]
     [InlineData("COMMENT ON PROCEDURE f(INT) IS 'wrong kind'")]
@@ -3510,15 +3519,40 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.All(definition.Comments, comment => Assert.Equal(comment.Value, Assert.IsType<PgCommentTarget.Trigger>(comment.Key).Table.Name));
     }
 
-    [Fact]
-    public void ToDefinition_UnsupportedViewCommentTargetsAreDiagnosed()
+    [Theory]
+    [InlineData("VIEW app.\"Visible\"", "VIEW \"app\".\"Visible\"", "CREATE VIEW app.\"Visible\" AS SELECT 1 AS id")]
+    [InlineData("COLUMN app.\"Visible\".\"Id\"", "COLUMN \"app\".\"Visible\".\"Id\"", "CREATE VIEW app.\"Visible\" (\"Id\") AS SELECT 1")]
+    [InlineData("COLUMN app.summary.total", "COLUMN \"app\".\"summary\".\"total\"", "CREATE MATERIALIZED VIEW app.summary AS SELECT 1 AS total")]
+    [InlineData("COLUMN app.pair.\"Right\"", "COLUMN \"app\".\"pair\".\"Right\"", "CREATE TYPE app.pair AS (\"Right\" INT)")]
+    public void ToDefinition_ResolvesViewAndCompositeCommentsBeforeDeclarations(string target, string canonicalTarget, string declaration)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("COMMENT ON VIEW object_name IS 'text'"), GetSchema(), 42);
+        builder.ProcessStatements(ParseStatements($"COMMENT ON {target} IS 'it''s documented'"), GetSchema(), 42);
+        builder.ProcessStatements(ParseStatements(declaration), GetSchema(), 43);
 
-        var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        PgDefinition definition = builder.ToDefinition();
+        KeyValuePair<PgCommentTarget, string> comment = Assert.Single(definition.Comments);
+        string emitted = new CommentOn(comment.Key.ToStatementTarget(), Value.SingleQuotedString.FromDecoded(comment.Value)).ToSql();
+        Assert.Equal($"COMMENT ON {canonicalTarget} IS 'it''s documented'", emitted);
 
-        Assert.Equal(42, exception.ObjectSourceRef?.SourceId);
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements($"{declaration}; {emitted}"), GetSchema(), 44);
+        Assert.Equal(definition.Comments, rebuilt.ToDefinition().Comments);
+    }
+
+    [Theory]
+    [InlineData("COMMENT ON VIEW item IS 'wrong kind'", "CREATE TABLE item (id INT); CREATE VIEW app.item AS SELECT 1 AS id")]
+    [InlineData("COMMENT ON COLUMN item.id IS 'wrong relation'", "CREATE VIEW item AS SELECT 1 AS other; CREATE TABLE app.item (id INT)")]
+    [InlineData("COMMENT ON DOMAIN item IS 'wrong kind'", "CREATE TYPE item AS ENUM ('other'); CREATE DOMAIN app.item AS INT")]
+    public void ToDefinition_CommentTargetsDoNotSkipEarlierSearchPathMatches(string comment, string declarations)
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("public"), new Identifier("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements(comment), GetSchema(), 42);
+        builder.ProcessStatements(ParseStatements(declarations), GetSchema(), 43);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+        Assert.Equal(42, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -3604,10 +3638,10 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0"), GetSchema(), 47);
         builder.ProcessStatements([parsed with { Target = target with { ObjectType = PgCommentObjectType.Table } }], GetSchema(), 48);
 
-        var error = Assert.Throws<InvalidOperationException>(builder.ToDefinition);
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
 
-        Assert.Contains("Expected function or procedure", error.Message);
-        Assert.Contains("Got Table", error.Message);
+        Assert.Equal("COMMENT ON routine kind TABLE", error.Clause);
+        Assert.Equal(48, error.ObjectSourceRef?.SourceId);
     }
 
     [Fact]
