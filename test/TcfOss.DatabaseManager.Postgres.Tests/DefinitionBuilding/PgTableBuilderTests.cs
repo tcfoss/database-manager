@@ -1230,6 +1230,37 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Contains("PAD_INDEX", error.Clause);
     }
 
+    [Theory]
+    [InlineData("CREATE INDEX CONCURRENTLY ix ON items (id)", "CONCURRENTLY")]
+    [InlineData("CREATE INDEX ix ON ONLY items (id)", "ON ONLY")]
+    public void AddIndex_RejectsExecutionModifiers(string sql, string clause)
+    {
+        var builder = CreateBuilder();
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement(sql));
+        var source = new SourceRef(104, 10, 80);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddIndex(index, source));
+        Assert.Contains(clause, error.Clause);
+        Assert.Equal(source, error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("CREATE INDEX ix ON items (id)", "(id) NULLS NOT DISTINCT", "nonunique index")]
+    [InlineData("CREATE INDEX ix ON items USING HASH (id)", "(id) WITH (deduplicate_items = OFF)", "storage parameters")]
+    [InlineData("CREATE INDEX ix ON items USING GIN (id)", "(id) WITH (fillfactor = 70)", "storage parameters")]
+    public void AddIndex_RejectsIncompatibleOptionsOnSuppliedAsts(string sql, string options, string clause)
+    {
+        var builder = CreateBuilder();
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement(sql));
+        var template = Assert.IsType<CreateIndex.Unique>(ParseStatement($"CREATE UNIQUE INDEX template ON items {options}"));
+        var source = new SourceRef(105, 10, 80);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
+            builder.AddIndex(index with { PgOptions = template.PgOptions, Options = template.Options }, source));
+        Assert.Contains(clause, error.Clause);
+        Assert.Equal(source, error.ObjectSourceRef);
+    }
+
     [Fact]
     public void PendingPartitions_RejectUnsupportedTableOptions()
     {
