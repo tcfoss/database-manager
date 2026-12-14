@@ -2918,8 +2918,12 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         PgTrigger different = BuildTrigger("NEW.id >= 0");
 
         Assert.NotEqual(bare.When, nested.When);
+        Expression comparisonWhen = Assert.IsType<Expression>(nested.NormalizedWhen, exactMatch: false);
+        PgTrigger fallback = nested with { When = comparisonWhen, NormalizedWhen = null };
         Assert.Equal(bare, nested);
         Assert.Equal(bare.GetHashCode(), nested.GetHashCode());
+        Assert.Equal(nested, fallback);
+        Assert.Equal(nested.GetHashCode(), fallback.GetHashCode());
         Assert.NotEqual(bare, different);
         Assert.Contains("(\"new\".\"id\") > 0", nested.ToCreateStatement(true).ToSql());
 
@@ -8636,6 +8640,22 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.True(view.SecurityBarrier);
         Assert.False(view.SecurityInvoker);
         Assert.Equal(ViewCheckOptionScope.Cascaded, view.CheckOption);
+    }
+
+    [Theory]
+    [InlineData("SELECT 0 AS unused, 1 AS id ORDER BY id", "2")]
+    [InlineData("(SELECT 0 AS unused, 1 AS id LIMIT 1) ORDER BY id", "2")]
+    [InlineData("SELECT 1 AS id FROM items ORDER BY other_id", "\"other_id\"")]
+    [InlineData("VALUES (2), (1) ORDER BY 1", "1")]
+    public void QueryOrderBy_UsesOrdinalsOnlyForMatchingOutputNames(string sql, string expected)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+        var statement = Assert.IsType<Select>(ParseStatement(sql));
+
+        Select normalized = normalizer.NormalizeSelect(statement);
+
+        Assert.Equal(expected, Assert.Single(normalized.OrderBy!).Expression.ToSql());
     }
 
     [Fact]

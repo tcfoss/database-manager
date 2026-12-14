@@ -5,6 +5,21 @@ namespace TcfOss.DatabaseManager.Core.Tests;
 
 public class DatabaseComponentDictTests
 {
+    [Fact]
+    public void ToString_ShowsScopedKeysAndTheirValues()
+    {
+        var dict = new DatabaseComponentDict<int>
+        {
+            { Handle.Create(MakeId("id"), MakeId("left"), NameHandling.None), 10 },
+            { Handle.Create(MakeId("id"), MakeId("right"), NameHandling.None), 20 }
+        };
+
+        string display = dict.ToString();
+
+        Assert.Contains("Name = id, NameScope = left }: 10", display);
+        Assert.Contains("Name = id, NameScope = right }: 20", display);
+    }
+
     private static Identifier MakeId(string name)
     {
         return new Identifier(name);

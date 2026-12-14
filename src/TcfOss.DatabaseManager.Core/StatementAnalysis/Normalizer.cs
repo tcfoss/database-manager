@@ -397,7 +397,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             itemSourceRef = new SourceRef(_sourceRef.Value.SourceId, item.Meta.Start.Value, item.Meta.End.Value);
         }
 
-        SimpleSelectItem result = item switch
+        return item switch
         {
             SimpleSelectItem.ExpressionWithAlias expr => new SimpleSelectItem.ExpressionWithAlias(NormalizeExpression(expr.Expression, inSelect: true, flatten: flatten), ComponentNormalizer.NormalizeSingleIdentifier(expr.Alias)),
             SimpleSelectItem.UnnamedExpression expr => expr.Expression switch
@@ -412,9 +412,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard when !returnsValues => item,
             SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
             _ => throw new NotImplementedException()
-        } ?? throw new DefensiveGuardException(true, "select item type", item.GetType());
-
-        return result;
+        };
     }
 
 

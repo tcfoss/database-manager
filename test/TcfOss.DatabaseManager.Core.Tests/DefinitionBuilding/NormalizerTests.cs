@@ -1018,7 +1018,7 @@ public class NormalizerTests
     }
 
     [Fact]
-    public void PseudoTableWithoutObjectIdentifier_IsNormalized()
+    public void PseudoTableWithoutSchema_IsNormalized()
     {
         _selectableSources.AddExternalSource("temporary", new PseudoTable("temporary", null, ["id"], PseudoTableType.CommonTableExpression));
 
@@ -1239,6 +1239,7 @@ public class NormalizerTests
 
     [Theory]
     [InlineData("WITH changed (id) AS (INSERT INTO items DEFAULT VALUES ON CONFLICT ON CONSTRAINT unique_key DO NOTHING RETURNING items.*) SELECT 1 AS result", "ON CONSTRAINT `unique_key` DO NOTHING RETURNING `items`.*")]
+    [InlineData("WITH changed (id) AS (INSERT INTO items VALUES (1) ON CONFLICT DO NOTHING RETURNING id) SELECT 1 AS result", "ON CONFLICT DO NOTHING RETURNING `id`")]
     [InlineData("WITH changed (id) AS (UPDATE items SET (left_id, right_id) = (source_left, source_right) RETURNING id AS result) SELECT 1 AS result", "SET (`left_id`, `right_id`) = (`source_left`, `source_right`)")]
     [InlineData("WITH changed (id) AS (WITH seed AS (SELECT 1 AS id) INSERT INTO items SELECT id FROM seed RETURNING *) SELECT 1 AS result", "INSERT INTO `items`")]
     [InlineData("WITH changed (id) AS (WITH seed AS (SELECT 1 AS id) UPDATE items SET id = 1 RETURNING id) SELECT 1 AS result", "UPDATE `items` SET `id` = 1")]
@@ -1283,15 +1284,21 @@ public class NormalizerTests
     }
 
     [Theory]
-    [InlineData(false, "LIMIT `row_count`")]
-    [InlineData(true, "LIMIT `row_offset`, `row_count`")]
-    public void LegacyLimits_NormalizeExpressionAndCommaSeparatedOffset(bool commaSeparated, string expected)
+    [InlineData("expression", "LIMIT `row_count`")]
+    [InlineData("comma", "LIMIT `row_offset`, `row_count`")]
+    [InlineData("offset", "LIMIT `row_count` OFFSET `row_offset`")]
+    public void MySqlLimits_NormalizeCountAndOffset(string syntax, string expected)
     {
         Select select = GetNormalizedSelect("SELECT 1 AS result", usePseudoTables: false);
         var count = new Nested(new SingleIdentifier(new Identifier("row_count")));
-        Limit limit = commaSeparated
-            ? new Limit.MyCommaSeparated(count, new Nested(new SingleIdentifier(new Identifier("row_offset"))))
-            : new Limit.ExpressionLimit(count);
+        var offset = new Nested(new SingleIdentifier(new Identifier("row_offset")));
+        Limit limit = syntax switch
+        {
+            "expression" => new Limit.ExpressionLimit(count),
+            "comma" => new Limit.MyCommaSeparated(count, offset),
+            "offset" => new Limit.MyLimitOffset(count, offset),
+            _ => throw new ArgumentOutOfRangeException(nameof(syntax))
+        };
 
         Select normalized = GetNormalizedSelect(select with { Limit = limit }, usePseudoTables: false);
 
@@ -1326,6 +1333,71 @@ public class NormalizerTests
 
         Assert.Contains("OVER (`base` ROWS BETWEEN 1 PRECEDING AND 2 FOLLOWING)", sql);
         Assert.Contains("WINDOW `base` AS (ORDER BY `library_catalog`.`book`.`publication_year`)", sql);
+    }
+
+    [Fact]
+    public void NamedWindowReference_IsNormalizedWithoutBecomingAnInlineWindow()
+    {
+        string sql = GetActualSelectText("SELECT SUM(book_id) OVER w AS total FROM book WINDOW w AS (ORDER BY publication_year)");
+
+        Assert.Contains("OVER `w` AS `total`", sql);
+        Assert.Contains("WINDOW `w` AS (ORDER BY `library_catalog`.`book`.`publication_year`)", sql);
+    }
+
+    [Fact]
+    public void VariadicFunctionArgument_NormalizesItsExpression()
+    {
+        string sql = GetActualSelectText("SELECT combine(VARIADIC (book_id)) AS result FROM book");
+
+        Assert.Contains("VARIADIC `library_catalog`.`book`.`book_id`", sql);
+    }
+
+    [Fact]
+    public void TableAliasColumns_AreUsedToResolveReferences()
+    {
+        string sql = GetActualSelectText("SELECT b.id FROM book AS b (id)");
+
+        Assert.Equal("SELECT `b`.`id` AS `id` FROM `library_catalog`.`book` AS `b` (`id`)", sql);
+    }
+
+    [Fact]
+    public void JoinWithoutRelation_NormalizesItsConditionOnASuppliedAst()
+    {
+        var parser = new TextParser(new GenericLexer(), new Parser());
+        var query = Assert.IsType<Select>(Assert.Single(parser.ParseText(
+            "SELECT book_id FROM book JOIN other ON (book_id) > 0")));
+        var body = Assert.IsType<SelectBody.SimpleSelectQuery>(query.Body);
+        SqlValueList<Join> joins = Assert.Single(body.Query.From!).Joins!;
+        joins[0] = Assert.Single(joins) with { Relation = null };
+
+        var normalized = Assert.IsType<SelectBody.SimpleSelectQuery>(GetNormalizedSelect(query).Body);
+        Join join = Assert.Single(Assert.Single(normalized.Query.From!).Joins!);
+        var inner = Assert.IsType<Core.Statements.Attributes.JoinOperator.Inner>(join.JoinOperator);
+        var condition = Assert.IsType<JoinConstraint.On>(inner.JoinConstraint);
+
+        Assert.Null(join.Relation);
+        Assert.Equal("`library_catalog`.`book`.`book_id` > 0", condition.Expression.ToSql());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExistsSubquery_PreservesWildcardExpressionsOnSuppliedAsts(bool qualified)
+    {
+        var parser = new TextParser(new GenericLexer(), new Parser());
+        var query = Assert.IsType<Select>(Assert.Single(parser.ParseText("SELECT 1 FROM book")));
+        var body = Assert.IsType<SelectBody.SimpleSelectQuery>(query.Body);
+        Expression wildcard = qualified
+            ? new QualifiedWildcard(new ObjectName([new Identifier("book")]))
+            : new Wildcard();
+        body.Query.Selections[0] = new SimpleSelectItem.UnnamedExpression(wildcard);
+        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database",
+            TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
+
+        var normalized = Assert.IsType<Exists>(normalizer.NormalizeExpression(new Exists(query, false)));
+
+        Assert.Contains($"SELECT {wildcard.ToSql()} FROM `book`", normalized.ToSql());
     }
 
     [Theory]
