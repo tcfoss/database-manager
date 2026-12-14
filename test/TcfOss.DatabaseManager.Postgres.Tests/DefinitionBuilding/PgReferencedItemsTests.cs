@@ -56,6 +56,34 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void SqlStandardReturnBodies_BindRoutineParameters()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            "CREATE FUNCTION f(p INT) RETURNS INT RETURN p"), GetSchema(), 0);
+        PgDefinition definition = builder.ToDefinition();
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        ItemRef reference = Assert.Single(function.GetReferencedItems(CreateProceduralContext(definition)));
+
+        AssertReference(reference, ItemType.Parameter, "p");
+    }
+
+    [Fact]
+    public void SqlStandardReturnBodies_BindOutputParameters()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(
+            "CREATE FUNCTION f(OUT result INT) RETURNS INT RETURN result"), GetSchema(), 0);
+        PgDefinition definition = builder.ToDefinition();
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        ItemRef reference = Assert.Single(function.GetReferencedItems(CreateProceduralContext(definition)));
+
+        AssertReference(reference, ItemType.Parameter, "result");
+    }
+
+    [Fact]
     public void ProceduralNames_ResolveDeclarationInitializersAndRestoreShadowedParameters()
     {
         PgDefinition definition = BuildProceduralDefinition("""
@@ -308,6 +336,58 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void ProceduralNames_BindTriggerVariablesWithoutAnAttachedTrigger()
+    {
+        PgDefinition definition = BuildTriggerFunctionDefinition(attachToTables: false);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        ItemRef[] references = [.. function.GetReferencedItems(CreateProceduralContext(definition))];
+
+        Assert.Collection(references,
+            reference => AssertReference(reference, ItemType.RecordField, "NEW.id"),
+            reference => AssertReference(reference, ItemType.RecordField, "OLD.label"),
+            reference => AssertReference(reference, ItemType.Variable, "TG_OP"),
+            reference => AssertReference(reference, ItemType.Variable, "NEW"),
+            reference => AssertReference(reference, ItemType.Variable, "OLD"),
+            reference => AssertReference(reference, ItemType.Variable, "NEW"));
+        Assert.All(references, reference =>
+        {
+            Assert.NotNull(reference.LocalBinding);
+            Assert.Null(reference.ObjectHandle);
+            Assert.Null(reference.ColumnIdentifier);
+        });
+        Assert.Empty(function.GetReferencedItems(CreateProceduralContext(definition, ObjectNameFilters.AnyObject)));
+    }
+
+    [Fact]
+    public void ProceduralNames_DoNotBindTriggerVariablesForOrdinaryFunctions()
+    {
+        PgDefinition definition = BuildProceduralDefinition("BEGIN SELECT NEW.id, OLD.label, TG_OP; END");
+
+        Assert.Collection(Assert.Single(definition.Functions.Values)
+                .GetReferencedItems(CreateProceduralContext(definition)),
+            reference => AssertReference(reference, ItemType.Unknown, "NEW.id"),
+            reference => AssertReference(reference, ItemType.Unknown, "OLD.label"),
+            reference => AssertReference(reference, ItemType.Unknown, "TG_OP"));
+    }
+
+    [Fact]
+    public void ProceduralNames_KeepTriggerRecordsGenericWhenFunctionIsSharedAcrossTables()
+    {
+        PgDefinition definition = BuildTriggerFunctionDefinition(attachToTables: true);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        Assert.Equal(2, definition.Triggers.Count);
+        Assert.Collection(function.GetReferencedItems(CreateProceduralContext(definition)),
+            reference => AssertReference(reference, ItemType.RecordField, "NEW.id"),
+            reference => AssertReference(reference, ItemType.RecordField, "OLD.label"),
+            reference => AssertReference(reference, ItemType.Variable, "TG_OP"),
+            reference => AssertReference(reference, ItemType.Variable, "NEW"),
+            reference => AssertReference(reference, ItemType.Variable, "OLD"),
+            reference => AssertReference(reference, ItemType.Variable, "NEW"));
+    }
+
+    [Fact]
     public void ProceduralNames_LeaveQuotedBodiesOpaque()
     {
         var builder = CreateBuilder();
@@ -362,6 +442,33 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         };
         var builder = CreateBuilder();
         builder.ProcessStatements([declaration, .. ParseStatements("""CREATE TABLE items (id INT, "P" INT)""")], GetSchema(), 0);
+        return builder.ToDefinition();
+    }
+
+    private static PgDefinition BuildTriggerFunctionDefinition(bool attachToTables)
+    {
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'"));
+        Statement body = Assert.IsType<BeginEnd>(ParseStatement("""
+            BEGIN
+                SELECT NEW.id, OLD.label, TG_OP, NEW, OLD;
+                RETURN NEW;
+            END
+            """, sourceId: 272));
+        function = function with { Body = body };
+
+        List<Statement> statements = [function];
+        if (attachToTables)
+        {
+            statements.Insert(0, Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE new_rows (id INT)")));
+            statements.Insert(1, Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE old_rows (label TEXT)")));
+            statements.Add(Assert.IsType<CreateTrigger>(ParseStatement(
+                "CREATE TRIGGER new_rows_audit AFTER UPDATE ON new_rows FOR EACH ROW EXECUTE FUNCTION audit_fn()")));
+            statements.Add(Assert.IsType<CreateTrigger>(ParseStatement(
+                "CREATE TRIGGER old_rows_audit AFTER UPDATE ON old_rows FOR EACH ROW EXECUTE FUNCTION audit_fn()")));
+        }
+        var builder = CreateBuilder();
+        builder.ProcessStatements(statements, GetSchema(), 0);
         return builder.ToDefinition();
     }
 

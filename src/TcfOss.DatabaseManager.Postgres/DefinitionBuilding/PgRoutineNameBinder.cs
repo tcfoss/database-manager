@@ -8,9 +8,10 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 internal static class PgRoutineNameBinder
 {
     public static IEnumerable<ItemRef> GetReferencedItems(ObjectIdentifier name,
-        IEnumerable<RoutineParameter.Postgres> parameters, Statement body, ReferencedItemsManager context)
+        IEnumerable<RoutineParameter.Postgres> parameters, Statement body, ReferencedItemsManager context,
+        bool isTriggerFunction = false)
     {
-        if (body is BeginAtomic or Return or RoutineBodyLiteral or PgRoutineBody.Literal)
+        if (body is RoutineBodyLiteral or PgRoutineBody.Literal)
         {
             foreach (ItemRef item in body.GetReferencedItems(context))
             {
@@ -25,6 +26,12 @@ internal static class PgRoutineNameBinder
         {
             ordinal++;
             context.AddScopedParameter(parameter.Name, ordinal);
+        }
+        if (isTriggerFunction)
+        {
+            context.AddScopedLocal(new Identifier("NEW"));
+            context.AddScopedLocal(new Identifier("OLD"));
+            context.AddScopedLocal(new Identifier("TG_OP"));
         }
 
         foreach (ItemRef item in body.GetReferencedItems(context))

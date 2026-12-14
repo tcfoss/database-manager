@@ -2767,6 +2767,96 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void SqlStandardReturnBodies_CompareUsingNormalizedExpressions()
+    {
+        static PgStoredFunction BuildFunction(string body)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(
+                $"CREATE FUNCTION f(p INT) RETURNS INT {body}"), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Functions).Value;
+        }
+
+        PgStoredFunction parenthesized = BuildFunction("RETURN (p)");
+        PgStoredFunction unparenthesized = BuildFunction("RETURN p");
+        PgStoredFunction different = BuildFunction("RETURN p + 1");
+
+        Assert.IsType<Return>(parenthesized.NormalizedBody);
+        Assert.Equal(parenthesized, unparenthesized);
+        Assert.Equal(parenthesized.GetHashCode(), unparenthesized.GetHashCode());
+        Assert.NotEqual(parenthesized, different);
+    }
+
+    [Fact]
+    public void SqlStandardAtomicBodies_CompareUsingNormalizedRelationsAndColumns()
+    {
+        static PgStoredFunction BuildFunction(string body)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(
+                $"CREATE TABLE items (id INT); CREATE FUNCTION f() RETURNS INT {body}"), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Functions).Value;
+        }
+
+        PgStoredFunction unqualified = BuildFunction("BEGIN ATOMIC SELECT id FROM items; END");
+        PgStoredFunction qualified = BuildFunction("BEGIN ATOMIC SELECT items.id FROM public.items; END");
+
+        Assert.IsType<BeginAtomic>(unqualified.NormalizedBody);
+        Assert.Equal(unqualified, qualified);
+    }
+
+    [Fact]
+    public void SqlStandardAtomicBodies_KeepRoutineParametersBoundInsideCtes()
+    {
+        static PgStoredFunction BuildFunction(string body)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(
+                $"CREATE FUNCTION f(p INT) RETURNS INT BEGIN ATOMIC {body}; END"), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Functions).Value;
+        }
+
+        PgStoredFunction withParameter = BuildFunction("WITH q AS (SELECT p) SELECT p FROM q");
+
+        Assert.IsType<BeginAtomic>(withParameter.NormalizedBody);
+    }
+
+    [Fact]
+    public void SqlStandardProcedureBodies_UseNormalizedComparisonForms()
+    {
+        static PgStoredProcedure BuildProcedure(string body)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements($"CREATE PROCEDURE p() {body}"), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Procedures).Value;
+        }
+
+        PgStoredProcedure unparenthesized = BuildProcedure("BEGIN ATOMIC SELECT 1; END");
+        PgStoredProcedure parenthesized = BuildProcedure("BEGIN ATOMIC SELECT (1); END");
+
+        Assert.IsType<BeginAtomic>(unparenthesized.NormalizedBody);
+        Assert.Equal(unparenthesized, parenthesized);
+    }
+
+    [Fact]
+    public void OpaqueRoutineBodies_ContinueComparingAsSupplied()
+    {
+        static PgStoredFunction BuildFunction(string body)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(
+                $"CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS $$ {body} $$"), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Functions).Value;
+        }
+
+        PgStoredFunction first = BuildFunction("RETURN 1");
+        PgStoredFunction second = BuildFunction("RETURN (1)");
+
+        Assert.Null(first.NormalizedBody);
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
     public void FunctionTableReturn_NormalizesNamesAndPreservesResolvedArrayElements()
     {
         var builder = CreateBuilder();

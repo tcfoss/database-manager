@@ -18,6 +18,8 @@ public abstract record StoredFunction<TParam>(
 
     public string? RawBodyText { get; init; }
 
+    public Statement? NormalizedBody { get; init; }
+
     public virtual bool Equals(StoredFunction<TParam>? other)
     {
         if (other == null)
@@ -29,12 +31,12 @@ public abstract record StoredFunction<TParam>(
         return Name == other.Name
             && Parameters.Equals(other.Parameters)
             && ReturnType == other.ReturnType
-            && Body == other.Body;
+            && (NormalizedBody ?? Body) == (other.NormalizedBody ?? other.Body);
     }
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, Parameters, ReturnType, Body);
+        return HashCode.Combine(Name, Parameters, ReturnType, NormalizedBody ?? Body);
     }
 
     public abstract CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);

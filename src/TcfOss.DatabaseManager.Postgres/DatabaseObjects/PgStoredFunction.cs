@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -22,7 +23,8 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, Body, context);
+        bool isTriggerFunction = ReturnType is FunctionReturn.PseudoType { Type.Kind: PgPseudoType.ValueKind.Trigger };
+        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, Body, context, isTriggerFunction);
     }
 
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)

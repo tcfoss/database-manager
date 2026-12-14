@@ -301,7 +301,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturn(StatementFunctionReturn? returnType, SqlValueList<RoutineParameter.Postgres> parameters,
-        ObjectIdentifier routine, SourceRef sourceRef, PgRoutineTypeResolver manager)
+        ObjectIdentifier routine, PgRoutineTypeResolver manager, SourceRef sourceRef)
     {
         RoutineParameter.Postgres[] outputParameters = [.. parameters.Where(parameter => parameter.Direction == RoutineParameterDirection.Out || parameter.Direction == RoutineParameterDirection.InOut)];
 
@@ -315,7 +315,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             };
         }
 
-        FunctionReturn resolved = ResolveFunctionReturnShape(returnType, routine, sourceRef, manager);
+        FunctionReturn resolved = ResolveFunctionReturnShape(returnType, routine, manager, sourceRef);
         if (outputParameters.Length == 0)
         {
             return resolved;
@@ -344,12 +344,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private FunctionReturn ResolveFunctionReturnShape(StatementFunctionReturn returnType, ObjectIdentifier routine,
-        SourceRef sourceRef, PgRoutineTypeResolver manager)
+        PgRoutineTypeResolver manager, SourceRef sourceRef)
     {
         return returnType switch
         {
             StatementFunctionReturn.DataTypeReturn scalar => ToFunctionReturnElement(manager.Resolve(scalar.DataType, routine.Schema, sourceRef)),
-            StatementFunctionReturn.SetOf set => new FunctionReturn.SetOf((FunctionReturn.Element)ResolveFunctionReturnShape(set.ReturnType, routine, sourceRef, manager)),
+            StatementFunctionReturn.SetOf set => new FunctionReturn.SetOf((FunctionReturn.Element)ResolveFunctionReturnShape(set.ReturnType, routine, manager, sourceRef)),
             StatementFunctionReturn.Table table => ResolveTableReturn(table)
         };
 
@@ -392,12 +392,16 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
         DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
-        (DatabaseObjectDict<PgStoredFunction> functions, DatabaseObjectDict<PgStoredProcedure> procedures) = GetRoutines(routineTypeResolver);
+        (DatabaseObjectDict<PgView> views, DatabaseObjectDict<PgMaterializedView> materializedViews) = GetViews(tables);
+        IEnumerable<PseudoTable> routineRelations = tables.Values.Select(table => table.ToPseudoTable())
+            .Concat(views.Values.Select(view => view.ToPseudoTable()))
+            .Concat(materializedViews.Values.Select(view => view.ToPseudoTable()));
+        (DatabaseObjectDict<PgStoredFunction> functions, DatabaseObjectDict<PgStoredProcedure> procedures) =
+            GetRoutines(routineTypeResolver, routineRelations);
         new PgTypeSupportFunctionBinder(Config, typeDefaultResolver, SourceManager, functions, procedures).Bind(types);
         new PgPartitionFinalizer(Config, typeDefaultResolver, functions, procedures, types,
             new PgExpressionNormalizer(Config, ComponentNormalizer)).FinalizePartitions(tables);
 
-        (DatabaseObjectDict<PgView> views, DatabaseObjectDict<PgMaterializedView> materializedViews) = GetViews(tables);
         var definition = new PgDefinition
         {
             Tables = tables,
@@ -491,22 +495,30 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
     }
 
-    private (DatabaseObjectDict<PgStoredFunction> Functions, DatabaseObjectDict<PgStoredProcedure> Procedures) GetRoutines(PgRoutineTypeResolver resolver)
+    private (DatabaseObjectDict<PgStoredFunction> Functions, DatabaseObjectDict<PgStoredProcedure> Procedures) GetRoutines(
+        PgRoutineTypeResolver resolver, IEnumerable<PseudoTable> relations)
     {
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
+        string[] searchPath = [.. Config.SearchPath.Select(schema => Handle.GetNamePart(schema, Config.NameHandling))];
+        if (!searchPath.Contains("pg_catalog", StringComparer.Ordinal))
+        {
+            searchPath = ["pg_catalog", .. searchPath];
+        }
 
         foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {
-            PgStoredFunction builtFunction = BuildFunction(declaration.Statement, declaration.Name, declaration.SourceRef, resolver);
+            PgStoredFunction builtFunction = BuildFunction(declaration.Statement, declaration.Name, resolver,
+                relations, searchPath, declaration.SourceRef);
             ObjectHandle functionHandle = builtFunction.Identity;
             RegisterRoutine(functionHandle, order, declaration.SourceRef);
             functions.Add(functionHandle, builtFunction);
         }
         foreach ((Declaration<CreateProcedure> declaration, int order) in _procedures)
         {
-            PgStoredProcedure builtProcedure = BuildProcedure(declaration.Statement, declaration.Name, declaration.SourceRef, resolver);
+            PgStoredProcedure builtProcedure = BuildProcedure(declaration.Statement, declaration.Name, resolver,
+                relations, searchPath, declaration.SourceRef);
             ObjectHandle procedureHandle = builtProcedure.Identity;
             RegisterRoutine(procedureHandle, order, declaration.SourceRef);
             procedures.Add(procedureHandle, builtProcedure);
@@ -524,38 +536,86 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
     }
 
-    private PgStoredFunction BuildFunction(CreateFunction statement, ObjectIdentifier name, SourceRef source,
-        PgRoutineTypeResolver resolver)
+    private PgStoredFunction BuildFunction(CreateFunction statement, ObjectIdentifier name,
+        PgRoutineTypeResolver resolver, IEnumerable<PseudoTable> relations, IReadOnlyList<string> searchPath, SourceRef sourceRef)
     {
-        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
-            Config.AttributeDefaults.FunctionParameterDirection);
-        FunctionReturn returnType = ResolveFunctionReturn(statement.ReturnType, parameters, name, source, resolver);
-        PgRoutineTypeValidator.Validate(parameters, returnType, name, source);
-        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, returnType, source);
+        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, resolver,
+            Config.AttributeDefaults.FunctionParameterDirection, isProcedure: false, sourceRef: sourceRef);
+        FunctionReturn returnType = ResolveFunctionReturn(statement.ReturnType, parameters, name, resolver, sourceRef);
+        PgRoutineTypeValidator.Validate(parameters, returnType, name, sourceRef);
+        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, returnType, sourceRef);
+        Statement? normalizedBody = NormalizeRoutineBody(body, name, parameters, relations, searchPath, sourceRef);
 
         return new PgStoredFunction(name, parameters, returnType, body)
         {
             Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
-                statement.PgOptionsAfterBody, statement.Body, name, source, returnType),
-            RawBodyText = SourceManager.GetText(source,
+                statement.PgOptionsAfterBody, statement.Body, name, sourceRef, returnType),
+            NormalizedBody = normalizedBody,
+            RawBodyText = SourceManager.GetText(sourceRef,
                 statement.RoutineTailMeta.Start != null ? statement.RoutineTailMeta : statement.Body.Meta)
         };
     }
 
-    private PgStoredProcedure BuildProcedure(CreateProcedure statement, ObjectIdentifier name, SourceRef source,
-        PgRoutineTypeResolver resolver)
+    private PgStoredProcedure BuildProcedure(CreateProcedure statement, ObjectIdentifier name,
+        PgRoutineTypeResolver resolver, IEnumerable<PseudoTable> relations, IReadOnlyList<string> searchPath, SourceRef sourceRef)
     {
-        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
-            Config.AttributeDefaults.ProcedureParameterDirection, isProcedure: true);
-        PgRoutineTypeValidator.Validate(parameters, null, name, source);
-        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, null, source);
+        SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, resolver,
+            Config.AttributeDefaults.ProcedureParameterDirection, isProcedure: true, sourceRef: sourceRef);
+        PgRoutineTypeValidator.Validate(parameters, null, name, sourceRef);
+        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, null, sourceRef);
+        Statement? normalizedBody = NormalizeRoutineBody(body, name, parameters, relations, searchPath, sourceRef);
 
         return new PgStoredProcedure(name, parameters, body)
         {
             Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
-                statement.PgOptionsAfterBody, statement.Body, name, source, null),
-            RawBodyText = SourceManager.GetText(source,
+                statement.PgOptionsAfterBody, statement.Body, name, sourceRef, null),
+            NormalizedBody = normalizedBody,
+            RawBodyText = SourceManager.GetText(sourceRef,
                 statement.RoutineTailMeta.Start != null ? statement.RoutineTailMeta : statement.Body.Meta)
+        };
+    }
+
+    private Statement? NormalizeRoutineBody(Statement body, ObjectIdentifier name,
+        SqlValueList<RoutineParameter.Postgres> parameters, IEnumerable<PseudoTable> relations,
+        IReadOnlyList<string> searchPath, SourceRef source)
+    {
+        if (body is not (BeginAtomic or Return))
+        {
+            return null;
+        }
+        if (body is BeginAtomic atomicBody
+            && atomicBody.Statements.Any(statement => statement is not (InertOnly or Select or SimpleSelect or Insert or Update or Delete)))
+        {
+            return null;
+        }
+
+        List<Identifier> routineParameters = [];
+        for (int i = 0; i < parameters.Count; i++)
+        {
+            Identifier? parameterName = parameters[i].Name;
+            if (parameterName != null)
+            {
+                routineParameters.Add(parameterName);
+            }
+            routineParameters.Add(new Identifier(FormattableString.Invariant($"${i + 1}")));
+        }
+
+        var context = new PseudoTableSet(name.Schema, relations, searchPath: searchPath);
+        var normalizer = new PgExpressionNormalizer(Config, ComponentNormalizer);
+        return body switch
+        {
+            Return { Body: not null } result => result with
+            {
+                Body = normalizer.NormalizeExpression(result.Body, name.Schema, context, name, source)
+            },
+            BeginAtomic atomic => atomic with
+            {
+                Statements = atomic.Statements.Map(statement =>
+                    statement is InertOnly
+                        ? statement
+                        : normalizer.NormalizeStatement(statement, name.Schema, context, name, source, routineParameters))
+            },
+            _ => body
         };
     }
 
@@ -698,8 +758,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private SqlValueList<RoutineParameter.Postgres> ResolveParameters(SqlValueList<StatementRoutineParameter> parameters,
-        ObjectIdentifier routineId, SourceRef sourceRef, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection,
-        bool isProcedure = false)
+        ObjectIdentifier routineId, PgRoutineTypeResolver resolver, RoutineParameterDirection? defaultDirection,
+        bool isProcedure, SourceRef sourceRef)
     {
         var expressionNormalizer = new PgExpressionNormalizer(Config, ComponentNormalizer);
         var names = new HashSet<string>();
