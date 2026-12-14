@@ -16,6 +16,7 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DatabaseManager.Core.Statements.PgDeclarations;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
@@ -785,6 +786,128 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(function.Parameters, rebuiltFunction.Parameters);
         Assert.Equal(function.ReturnType, rebuiltFunction.ReturnType);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ToDefinition_BindsProceduralAnchoredTypesInLocalLabelParameterAndRelationScopes(bool tableFirst)
+    {
+        var builder = CreateBuilder();
+
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored(p INT) RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        var body = Assert.IsType<BeginEnd>(ParseStatement("""
+            DECLARE
+                by_name p%TYPE;
+                by_position $1%TYPE;
+                by_routine_label anchored.p%TYPE;
+                by_relation app.items.id%TYPE;
+                row_type app.items%ROWTYPE;
+                cursor_value CURSOR (by_parameter p%TYPE, by_position $1%TYPE) FOR SELECT 1;
+            BEGIN
+                <<inner>>
+                DECLARE
+                    p TEXT;
+                    by_label inner.p%TYPE;
+                    by_shadow p%TYPE;
+                BEGIN
+                    NULL;
+                END inner;
+            END
+            """));
+        function = function with { Body = new PgRoutineBody.StatementBody(body, new Identifier("plpgsql")) };
+        if (tableFirst)
+        {
+            builder.ProcessStatements(ParseStatements("CREATE TABLE app.items (id INT)"), GetSchema(), 0);
+        }
+        builder.ProcessStatements([function], GetSchema(), 1);
+        if (!tableFirst)
+        {
+            builder.ProcessStatements(ParseStatements("CREATE TABLE app.items (id INT)"), GetSchema(), 0);
+        }
+
+        PgStoredFunction resolved = Assert.Single(builder.ToDefinition().Functions).Value;
+        var sourceBody = Assert.IsType<BeginEnd>(Assert.IsType<PgRoutineBody.StatementBody>(function.Body).Body);
+        var resolvedBody = Assert.IsType<BeginEnd>(Assert.IsType<PgRoutineBody.StatementBody>(resolved.Body).Body);
+        Assert.All(sourceBody.PgOptions!.Declarations!.OfType<SubVariableDeclaration>(),
+            variable => Assert.Null(variable.PgResolvedDataType));
+        SubVariableDeclaration[] declarations = [.. resolvedBody.PgOptions!.Declarations!.OfType<SubVariableDeclaration>()];
+        Assert.Collection(declarations,
+            variable => Assert.IsType<DataType.Int>(variable.PgResolvedDataType),
+            variable => Assert.IsType<DataType.Int>(variable.PgResolvedDataType),
+            variable => Assert.IsType<DataType.Int>(variable.PgResolvedDataType),
+            variable => Assert.IsType<DataType.Int>(variable.PgResolvedDataType),
+            variable =>
+            {
+                var type = Assert.IsType<PgDataType.Custom>(variable.PgResolvedDataType);
+                Assert.Equal("app", type.Name.Schema.Name);
+                Assert.Equal("items", type.Name.Name);
+            });
+        PgCursorParameter[] cursorParameters = [.. Assert.Single(resolvedBody.PgOptions!.Declarations!.OfType<SubCursorDeclaration>()).Parameters!];
+        Assert.Collection(cursorParameters,
+            parameter => Assert.IsType<DataType.Int>(parameter.PgResolvedDataType),
+            parameter => Assert.IsType<DataType.Int>(parameter.PgResolvedDataType));
+
+        var inner = Assert.Single(resolvedBody.Statements.OfType<LabeledStatement.Pg>());
+        var innerBlock = Assert.IsType<BeginEnd>(inner.SubStatement);
+        Assert.Collection(innerBlock.PgOptions!.Declarations!.OfType<SubVariableDeclaration>(),
+            variable => Assert.IsType<DataType.Text>(variable.PgResolvedDataType),
+            variable => Assert.IsType<DataType.Text>(variable.PgResolvedDataType),
+            variable => Assert.IsType<DataType.Text>(variable.PgResolvedDataType));
+    }
+
+    [Fact]
+    public void ToDefinition_BindsZeroParameterTypeOnlyForPolymorphicReturns()
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored(p anyelement) RETURNS anyelement LANGUAGE plpgsql AS 'opaque'"));
+        var body = Assert.IsType<BeginEnd>(ParseStatement("DECLARE result $0%TYPE; BEGIN NULL; END"));
+        function = function with { Body = new PgRoutineBody.StatementBody(body, new Identifier("plpgsql")) };
+        builder.ProcessStatements([function], GetSchema(), 0);
+
+        PgStoredFunction resolved = Assert.Single(builder.ToDefinition().Functions).Value;
+        var resolvedBody = Assert.IsType<BeginEnd>(Assert.IsType<PgRoutineBody.StatementBody>(resolved.Body).Body);
+        var result = Assert.Single(resolvedBody.PgOptions!.Declarations!.OfType<SubVariableDeclaration>());
+
+        Assert.Equal(PgPseudoType.AnyElement, Assert.IsType<PgDataType.PseudoType>(result.PgResolvedDataType).Type);
+    }
+
+    [Fact]
+    public void ToDefinition_RejectsDuplicateProceduralLocalsWithSource()
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored() RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        const string bodySql = "DECLARE value INT; VALUE INT; BEGIN NULL; END";
+        var body = Assert.IsType<BeginEnd>(ParseStatement(bodySql, sourceId: 271));
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 0);
+
+        var error = Assert.Throws<SqlSyntaxException.DuplicateProceduralName>(builder.ToDefinition);
+
+        int start = bodySql.IndexOf("VALUE", StringComparison.Ordinal);
+        Assert.Equal(new SourceRef(271, start, start + "VALUE".Length), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("$0")]
+    [InlineData("$2")]
+    public void ToDefinition_ReportsUnboundPositionalTypeReferences(string parameter)
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored(p INT) RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        string bodySql = $"DECLARE result {parameter}%TYPE; BEGIN NULL; END";
+        var body = Assert.IsType<BeginEnd>(ParseStatement(bodySql, sourceId: 271));
+        function = function with { Body = new PgRoutineBody.StatementBody(body, new Identifier("plpgsql")) };
+        builder.ProcessStatements([function], GetSchema(), 0);
+
+        var exception = Assert.Throws<SqlSyntaxException.TypeOfParameterNotFound>(builder.ToDefinition);
+
+        Assert.Contains(parameter, exception.Message, StringComparison.Ordinal);
+        int start = bodySql.IndexOf(parameter, StringComparison.Ordinal);
+        Assert.Equal(new SourceRef(271, start, start + parameter.Length), exception.ObjectSourceRef);
     }
 
     [Theory]
@@ -6646,7 +6769,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     public void RoutineTypeOf_RejectsMissingRelationsWithReferenceSource(string reference)
     {
         var statement = Assert.IsType<CreateFunction>(ParseStatement(
-            $"CREATE FUNCTION f(value {reference}%TYPE) RETURNS INT LANGUAGE C AS 'opaque'"));
+            $"CREATE FUNCTION f(value {reference}%TYPE) RETURNS INT LANGUAGE C AS 'opaque'", sourceId: 158));
         var anchored = Assert.IsType<DataTypeReference.PgTypeOf>(Assert.Single(statement.Parameters).DataType);
         var builder = CreateBuilder();
         builder.ProcessStatements([statement], GetSchema(), 158);
@@ -6655,7 +6778,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var exception = Assert.Throws<SqlSyntaxException.TypeOfRelationNotFound>(builder.ToDefinition);
 
         Assert.Equal(anchored.Name, exception.Reference);
-        Assert.Equal(anchored.Name.Source!.Value with { SourceId = 158 }, exception.ObjectSourceRef);
+        Assert.NotNull(anchored.Name.Source);
+        Assert.Equal(anchored.Name.Source, exception.ObjectSourceRef);
     }
 
     [Theory]
@@ -6665,7 +6789,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     public void RoutineTypeOf_RejectsMissingColumnsWithReferenceSource(string reference)
     {
         var statement = Assert.IsType<CreateFunction>(ParseStatement(
-            $"CREATE FUNCTION f() RETURNS {reference}%TYPE LANGUAGE C AS 'opaque'"));
+            $"CREATE FUNCTION f() RETURNS {reference}%TYPE LANGUAGE C AS 'opaque'", sourceId: 160));
         var anchored = Assert.IsType<DataTypeReference.PgTypeOf>(
             Assert.IsType<StatementFunctionReturn.DataTypeReturn>(statement.ReturnType).DataType);
         var builder = CreateBuilder();
@@ -6676,7 +6800,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(anchored.Name, exception.Reference);
         Assert.Equal(reference.Contains("pair", StringComparison.Ordinal) ? "pair" : "items", exception.Relation.Name);
-        Assert.Equal(anchored.Name.Source!.Value with { SourceId = 160 }, exception.ObjectSourceRef);
+        Assert.NotNull(anchored.Name.Source);
+        Assert.Equal(anchored.Name.Source, exception.ObjectSourceRef);
     }
 
     [Fact]
@@ -6711,7 +6836,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION f(value {reference})
                 RETURNS INT LANGUAGE C AS 'opaque';
             CREATE TABLE app.items (id INT)
-            """), GetSchema(), 163);
+            """, sourceId: 163), GetSchema(), 163);
 
         var exception = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
 

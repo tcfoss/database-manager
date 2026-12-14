@@ -214,7 +214,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
             }
             return column.Name;
         }
-        throw new SqlSyntaxException.TypeOfRelationNotFound(relation, source);
+        throw new SqlSyntaxException.TypeOfRelationNotFound(relation, sourceRef: source);
     }
 
     public static (long Min, long Max, long Start) ResolveBounds(long typeMin, long typeMax, long increment,

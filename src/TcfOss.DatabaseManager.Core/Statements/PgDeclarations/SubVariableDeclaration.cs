@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
@@ -9,6 +10,7 @@ namespace TcfOss.DatabaseManager.Core.Statements.PgDeclarations;
 public record SubVariableDeclaration(Identifier Name, DataTypeReference DataType)
     : Statement
 {
+    public DataType? PgResolvedDataType { get; init; }
     public bool Constant { get; init; }
     public ObjectName? Collation { get; init; }
     public bool NotNull { get; init; }

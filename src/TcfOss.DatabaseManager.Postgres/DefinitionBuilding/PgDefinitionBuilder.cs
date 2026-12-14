@@ -531,8 +531,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Config.AttributeDefaults.FunctionParameterDirection);
         FunctionReturn returnType = ResolveFunctionReturn(statement.ReturnType, parameters, name, source, resolver);
         PgRoutineTypeValidator.Validate(parameters, returnType, name, source);
+        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, returnType, source);
 
-        return new PgStoredFunction(name, parameters, returnType, statement.Body)
+        return new PgStoredFunction(name, parameters, returnType, body)
         {
             Options = (PgRoutineOptions.Function?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
                 statement.PgOptionsAfterBody, statement.Body, name, source, returnType),
@@ -547,8 +548,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         SqlValueList<RoutineParameter.Postgres> parameters = ResolveParameters(statement.Parameters, name, source, resolver,
             Config.AttributeDefaults.ProcedureParameterDirection, isProcedure: true);
         PgRoutineTypeValidator.Validate(parameters, null, name, source);
+        Statement body = PgRoutineDeclarationTypeBinder.Bind(statement.Body, Config, resolver, name, parameters, null, source);
 
-        return new PgStoredProcedure(name, parameters, statement.Body)
+        return new PgStoredProcedure(name, parameters, body)
         {
             Options = (PgRoutineOptions.Procedure?)NormalizeRoutineOptions(statement.PgOptionsBeforeBody,
                 statement.PgOptionsAfterBody, statement.Body, name, source, null),

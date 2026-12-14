@@ -308,19 +308,6 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void ProceduralNames_RejectDuplicateLocalsWithSource()
-    {
-        PgDefinition definition = BuildProceduralDefinition("DECLARE value INT; VALUE INT; BEGIN NULL; END");
-        ReferencedItemsManager context = CreateProceduralContext(definition);
-
-        var error = Assert.Throws<SqlSyntaxException.DuplicateProceduralName>(() =>
-            Assert.Single(definition.Functions.Values).GetReferencedItems(context).ToArray());
-
-        Assert.Equal(271, error.ObjectSourceRef?.SourceId);
-        Assert.False(context.HasLocalScope);
-    }
-
-    [Fact]
     public void ProceduralNames_LeaveQuotedBodiesOpaque()
     {
         var builder = CreateBuilder();
