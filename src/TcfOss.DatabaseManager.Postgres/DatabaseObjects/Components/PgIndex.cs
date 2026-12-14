@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 
@@ -14,6 +15,7 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
     public required Identifier Name { get; init; }
     public Identifier? Tablespace { get; init; }
     public bool Unique { get; init; }
+    public bool NullsNotDistinct { get; init; }
     public IndexMethod Method { get; init; } = IndexMethod.Default;
     public Expression? Predicate { get; init; }
     public Expression? NormalizedPredicate { get; init; }
@@ -24,12 +26,18 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
 
     public virtual bool Equals(PgIndex? other)
     {
-        return other is not null && EqualityContract == other.EqualityContract
-            && Name == other.Name && Tablespace == other.Tablespace
-            && Unique == other.Unique && Method == other.Method
+        return other is not null
+            && EqualityContract == other.EqualityContract
+            && Name == other.Name
+            && Tablespace == other.Tablespace
+            && Unique == other.Unique
+            && NullsNotDistinct == other.NullsNotDistinct
+            && Method == other.Method
             && (NormalizedPredicate ?? Predicate) == (other.NormalizedPredicate ?? other.Predicate)
-            && IncludedColumns == other.IncludedColumns && Columns.Equals(other.Columns)
-            && FillFactor == other.FillFactor && Buffering == other.Buffering
+            && IncludedColumns == other.IncludedColumns
+            && Columns.Equals(other.Columns)
+            && FillFactor == other.FillFactor
+            && Buffering == other.Buffering
             && DeduplicateItems == other.DeduplicateItems;
     }
 
@@ -37,7 +45,7 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
     {
         return HashCode.Combine(
             HashCode.Combine(EqualityContract, Name, Tablespace, Unique, Method, NormalizedPredicate ?? Predicate, IncludedColumns, Columns),
-            FillFactor, Buffering, DeduplicateItems);
+            FillFactor, Buffering, DeduplicateItems, NullsNotDistinct);
     }
 
     public SqlValueList<StatementIndexOption>? ToStatementIndexOptions()
@@ -64,6 +72,30 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
         return options.Count == 0 ? null : options;
     }
 
+    internal IEnumerable<ItemRef> GetReferencedItems(ObjectIdentifier target, ReferencedItemsManager context)
+    {
+        using (context.Enter(ReferencedItemsContext.CreateIndexTable))
+        {
+            ItemRef? relation = context.CreateObjectRef(target.ToObjectName(2));
+            if (relation != null)
+            {
+                yield return relation;
+            }
+        }
+        using (context.Enter(ReferencedItemsContext.CreateIndexExpression))
+        {
+            IEnumerable<Expression> expressions = Columns.OfType<PgKeyPart.IndexExpression>().Select(key => key.Expression);
+            if (Predicate != null)
+            {
+                expressions = expressions.Append(Predicate);
+            }
+            foreach (ItemRef item in expressions.SelectMany(expression => expression.GetReferencedItems(context)).OfType<ItemRef.ObjectNameRef>())
+            {
+                yield return item;
+            }
+        }
+    }
+
     public CreateIndex ToCreateStatement(ObjectIdentifier table, bool includeSchema, DifferFormatManager manager)
     {
         ObjectName tableName = table.ToObjectName(includeSchema ? 2 : 1);
@@ -74,8 +106,15 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
                 IndexMethodAfterTableName = true,
                 IncludedColumns = IncludedColumns,
                 Filter = Predicate,
+                FilterAfterOptions = Predicate != null,
                 Options = ToStatementIndexOptions(),
-                PgOptions = Tablespace == null ? null : new PgCreateIndexOptions(false, false) { Tablespace = Tablespace }
+                PgOptions = Tablespace == null && !NullsNotDistinct
+                    ? null
+                    : new PgCreateIndexOptions(false, false)
+                    {
+                        Tablespace = Tablespace,
+                        NullsDistinct = NullsNotDistinct ? false : null
+                    }
             }
             : new CreateIndex.Standard(Columns.Map(column => column.ToStatementKeyPart(manager.Formatting.OmitModifiersIfDefault)), Name, tableName)
             {
@@ -83,6 +122,7 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
                 IndexMethodAfterTableName = true,
                 IncludedColumns = IncludedColumns,
                 Filter = Predicate,
+                FilterAfterOptions = Predicate != null,
                 Options = ToStatementIndexOptions(),
                 PgOptions = Tablespace == null ? null : new PgCreateIndexOptions(false, false) { Tablespace = Tablespace }
             };

@@ -10,6 +10,8 @@ namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 public class PgExpressionNormalizer(ConfigBase config, ComponentNormalizer componentNormalizer)
     : Normalizer(config, componentNormalizer)
 {
+    protected override bool ResolveOrderByOutputNames => true;
+
     public Expression NormalizeRoutineDefault(Expression expression, DataType parameterType)
     {
         Expression normalized = NormalizeExpression(expression);

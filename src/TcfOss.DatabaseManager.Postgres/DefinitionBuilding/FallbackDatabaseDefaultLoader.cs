@@ -1,11 +1,15 @@
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
+using static TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 public partial class FallbackDatabaseDefaultLoader(ILogger logger)
 {
+    private static readonly PgOperatorClassCatalog s_operatorClasses = CreateOperatorClasses();
+
     public PgServerDefaults GetServerDefaults()
     {
         s_logUsingFallbackDatabaseDefaults(logger);
@@ -14,10 +18,43 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
             Float8PassByValue = true,
             TableAccessMethod = new Identifier("heap"),
             CatalogTablespace = new Identifier("pg_default"),
-            Tablespace = null
+            Tablespace = null,
+            OperatorClasses = s_operatorClasses
         };
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (64-bit values passed by value, heap table access method, pg_default catalog tablespace, no default_tablespace override). These may not match the actual server defaults.")]
+    private static PgOperatorClassCatalog CreateOperatorClasses()
+    {
+        string[] methods = ["btree", "hash"];
+        (string Input, string Name)[] defaults =
+        [
+            ("int2", "int2_ops"), ("int4", "int4_ops"), ("int8", "int8_ops"), ("oid", "oid_ops"),
+            ("bool", "bool_ops"), ("text", "text_ops"), ("bpchar", "bpchar_ops"),
+            ("numeric", "numeric_ops"), ("float4", "float4_ops"), ("float8", "float8_ops"),
+            ("bytea", "bytea_ops"), ("date", "date_ops"), ("timestamp", "timestamp_ops"),
+            ("timestamptz", "timestamptz_ops"), ("uuid", "uuid_ops"), ("interval", "interval_ops"),
+            ("time", "time_ops"), ("anyarray", "array_ops"), ("anyenum", "enum_ops")
+        ];
+
+        return new PgOperatorClassCatalog(
+            [.. defaults.SelectMany(entry => methods.Select(method =>
+                new OperatorClass(method, SystemName(entry.Name), SystemName(entry.Input), true)))],
+            [
+                new CatalogType(SystemName("varchar"), TypeKind.Base, TypeCategory.StringTypes, false),
+                new CatalogType(SystemName("bpchar"), TypeKind.Base, TypeCategory.StringTypes, false),
+                new CatalogType(SystemName("text"), TypeKind.Base, TypeCategory.StringTypes, true)
+            ],
+            [
+                new BinaryCast(SystemName("varchar"), SystemName("text")),
+                new BinaryCast(SystemName("varchar"), SystemName("bpchar"))
+            ]);
+
+        static SchemaQualifiedName SystemName(string name)
+        {
+            return new("pg_catalog", name);
+        }
+    }
+
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (64-bit values passed by value, heap table access method, pg_default catalog tablespace, no default_tablespace override, and a subset of built-in operator classes). These may not match the actual server defaults.")]
     private static partial void s_logUsingFallbackDatabaseDefaults(ILogger logger);
 }

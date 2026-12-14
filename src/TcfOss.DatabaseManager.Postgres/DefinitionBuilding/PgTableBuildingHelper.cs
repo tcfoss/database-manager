@@ -2,6 +2,7 @@ using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
@@ -60,14 +61,64 @@ public class PgTableBuildingHelper(
 
     public static void ValidateExpressionColumns(Expression expression, PgTable table, NameHandling nameHandling, SourceRef? sourceRef)
     {
+        ValidateExpressionColumns(expression, name => table.Columns.Any(item => item.Name.Name == name), nameHandling, sourceRef);
+    }
+
+    private static void ValidateExpressionColumns(Expression expression, Func<string, bool> hasColumn, NameHandling nameHandling, SourceRef? sourceRef)
+    {
         foreach (SqlValueList<Identifier> identifiers in GetExpressionColumnReferences(expression))
         {
             Identifier column = identifiers[^1];
             string name = Handle.GetNamePart(column, nameHandling);
-            if (!table.Columns.Any(item => item.Name.Name == name))
+            if (!hasColumn(name))
             {
                 throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name, sourceRef);
             }
+        }
+    }
+
+    internal static void ValidateExpressionScope(Expression expression, ObjectIdentifier target, NameHandling nameHandling, SourceRef? source)
+    {
+        foreach (SqlValueList<Identifier> identifiers in GetExpressionColumnReferences(expression))
+        {
+            if (identifiers.Count <= 1)
+            {
+                continue;
+            }
+            bool ownRelation = identifiers.Count <= 4
+                && Handle.GetNamePart(identifiers[^2], nameHandling) == target.Name
+                && (identifiers.Count < 3 || Handle.GetNamePart(identifiers[^3], nameHandling) == target.Schema.Name)
+                && (identifiers.Count < 4 || Handle.GetNamePart(identifiers[0], nameHandling) == target.Schema.Catalog.Name);
+            if (!ownRelation)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                    $"composite-field or external-table reference {new ObjectName(identifiers)}", source);
+            }
+        }
+    }
+
+    internal static void ValidateIndexColumnReferences(IEnumerable<PgKeyPart> keys, IncludedColumns? includedColumns,
+        Identifier indexName, ObjectIdentifier target, HashSet<string> columnNames, SourceRef? source)
+    {
+        foreach (Identifier column in keys.OfType<PgKeyPart.Column>().Select(key => key.Name).Concat(includedColumns?.Columns ?? []))
+        {
+            if (!columnNames.Contains(column.Name))
+            {
+                throw new SqlSyntaxException.IndexColumnNotFound(indexName.Name, target, column, source);
+            }
+        }
+    }
+
+    internal static void ValidateIndexExpressions(IEnumerable<PgKeyPart> keys, Expression? predicate,
+        HashSet<string> columnNames, NameHandling nameHandling, SourceRef? source)
+    {
+        foreach (PgKeyPart.IndexExpression part in keys.OfType<PgKeyPart.IndexExpression>())
+        {
+            ValidateExpressionColumns(part.Expression, columnNames.Contains, nameHandling, source);
+        }
+        if (predicate != null)
+        {
+            ValidateExpressionColumns(predicate, columnNames.Contains, nameHandling, source);
         }
     }
 }

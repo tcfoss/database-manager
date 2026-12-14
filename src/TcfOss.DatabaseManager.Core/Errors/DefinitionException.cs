@@ -74,6 +74,12 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_Table_NoColumns);
     }
 
+    public class TempView(string viewName, SourceRef? sourceRef)
+        : DefinitionException(s_compositeFormat.Apply(viewName), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_TempView);
+    }
+
     public class ViewSelectUnexpectedItem(string? viewName, object item, SourceRef? sourceRef = null)
         : DefinitionException(s_compositeFormat.Apply(viewName, item), sourceRef)
     {
@@ -102,6 +108,24 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         : DefinitionException(s_compositeFormat.Apply(viewName, name), sourceRef)
     {
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_View_NonUniqueSelection);
+    }
+
+    public class ViewOutputColumnCount(ObjectIdentifier name, int declared, int actual, SourceRef? sourceRef)
+        : DefinitionException(s_compositeFormat.Apply(name, declared, actual), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_View_OutputColumnCount);
+    }
+
+    public class ViewQueryColumnCount(ObjectIdentifier name, SourceRef? sourceRef)
+        : DefinitionException(s_compositeFormat.Apply(name), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_View_QueryColumnCount);
+    }
+
+    public class ViewInvalidOptionValue(ObjectIdentifier name, string option, SourceRef? sourceRef)
+        : DefinitionException(s_compositeFormat.Apply(name, option), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_View_InvalidOptionValue);
     }
 
     public class NotLiteralEventDate(string eventName, string givenDate, SourceRef? sourceRef = null)

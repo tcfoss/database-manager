@@ -5,7 +5,7 @@ This repository is a .NET/C# monorepo for a database management CLI and provider
 ## Code Style
 
 - Language: C# targeting .NET 11.
-- Prefer primary constructor where possible.
+- Prefer primary constructors where possible. When methods or property accessors need a primary-constructor parameter, initialize an underscore-prefixed readonly field from it and use that field instead. The underscore distinguishes stored state from parameters and locals.
 - Prefer collection expressions (e.g. `List<int> list = [1, 2, 3];`) where possible.
 - Use `var` when the type is obvious from the right-hand side (e.g. `var list = new List<int>();`), but use explicit types when the type is not clear (e.g. `List<int> list = GetList();`).
 - Always use braces for `if`, `else`, `for`, `foreach`, and `while` statements, even if the body is a single line.
@@ -45,6 +45,7 @@ for the Core directory layout.
   changes; broaden validation when shared contracts or provider behavior change.
 - Group related tests together, with happy paths before errors and helpers last.
   Add unrelated new groups after existing cases, before helpers.
+- Use `Assert.IsType<T>(value)` to check the exact type. When checking assignability instead, use `Assert.IsType<T>(value, exactMatch: false)` rather than `Assert.IsAssignableFrom<T>(value)`. (The xUnit analyzer reports a warning for `Assert.IsAssignableFrom<T>(...)`.)
 - Keep filesystem I/O in integration tests, not unit tests. Reuse
   `FsProjectFixture` for temporary directories; see the
   [integration-test guide](../docs/development/integration-tests.md).
@@ -105,7 +106,7 @@ for its API and examples.
 - **Build configuration**: Ask before overriding repository-wide settings or analyzers in `Directory.Build.props` and `Directory.Build.targets`.
 - **Errors**: Reuse resource-backed diagnostics in `Core/Resources/ErrorMessages.resx` or add new ones if none of the existing messages fit.
 - **git**: A human will execute all `git add` and `git commit` commands. Agents may suggest commits and commit messages but must not execute them directly.
-- **Security**: SQL injection is not truly part of this applications threat model: consumers will only apply it to trusted SQL. Escaping should still be done to ensure correctness.
+- **Security**: SQL injection is not truly part of this application's threat model: consumers will only apply it to trusted SQL. Escaping should still be done to ensure correctness.
 - **Package-local guidance**: This file is the workspace-wide default.
 
 

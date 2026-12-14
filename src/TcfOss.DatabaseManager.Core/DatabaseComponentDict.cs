@@ -124,6 +124,11 @@ public class DatabaseComponentDict<TVal>
         return mapped;
     }
 
+    public override string ToString()
+    {
+        return $"{{ {string.Join(", ", _dict.Select(kv => $"{kv.Key}: {kv.Value}"))} }}";
+    }
+
     public IEnumerator<KeyValuePair<Handle, TVal>> GetEnumerator()
     {
         return _dict.GetEnumerator();

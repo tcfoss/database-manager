@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -9,13 +10,21 @@ using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
+using ObjectTypeKind = TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes.PgCommentObjectType.ValueKind;
+
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
+public class PgCommentResolutionManager(
+    PgConfig config,
+    PgDefinition definition,
+    PgRoutineReferenceResolver routineReferenceResolver,
+    SourceManager sourceManager)
 {
     private readonly PgConfig _config = config;
     private readonly PgDefinition _definition = definition;
     private readonly PgRoutineReferenceResolver _routineReferenceResolver = routineReferenceResolver;
+    private readonly SourceManager _sourceManager = sourceManager;
+    private Dictionary<ObjectHandle, ObjectIdentifier>? _indexNames;
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
@@ -29,26 +38,59 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
         PgCommentTarget.Column ResolveColumn(PgStatementCommentTarget.Column column)
         {
-            if (column.Name.Values.Count < 2)
+            if (column.Name.Values.Count is < 2 or > 4)
             {
                 throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
             }
-            var tableName = new ObjectName([.. column.Name.Values[..^1]]);
-            PgTable table = ResolveTable(tableName, schema, source);
-            Identifier columnName = column.Name.Values[^1];
-            Handle columnHandle = Handle.Create(columnName, _config.NameHandling);
-            PgColumn resolved = table.Columns.FirstOrDefault(item => Handle.Create(item.Name, _config.NameHandling) == columnHandle)
-                ?? throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
-            return new PgCommentTarget.Column(table.Name, resolved.Name);
+            var relationName = new ObjectName([.. column.Name.Values[..^1]]);
+            Handle columnHandle = Handle.Create(column.Name.Values[^1], _config.NameHandling);
+            foreach (ObjectHandle candidate in _config.GetCandidateHandles(relationName, schema))
+            {
+                if (_definition.Tables.TryGetValue(candidate, out PgTable? table))
+                {
+                    return ResolveField(table.Name, table.Columns.Select(item => item.Name));
+                }
+                if (_definition.Views.TryGetValue(candidate, out PgView? view))
+                {
+                    return ResolveField(view.Name, view.OutputColumns);
+                }
+                if (_definition.MaterializedViews.TryGetValue(candidate, out PgMaterializedView? materializedView))
+                {
+                    return ResolveField(materializedView.Name, materializedView.OutputColumns);
+                }
+                if (_sourceManager.GetSourceRef(candidate) != null)
+                {
+                    break;
+                }
+                if (_definition.CustomTypes.GetValueOrDefault(candidate with { NameScope = PgNameScopes.Type }) is PgCustomType.Composite composite)
+                {
+                    return ResolveField(composite.Name, composite.Attributes.Select(attribute => attribute.Name));
+                }
+            }
+            throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
+
+            PgCommentTarget.Column ResolveField(ObjectIdentifier relation, IEnumerable<Identifier> fields)
+            {
+                Identifier resolved = fields.FirstOrDefault(item => Handle.Create(item, _config.NameHandling) == columnHandle)
+                    ?? throw new SqlSyntaxException.SelectIdentifierNotFound(column.Name.ToSql(), source);
+                return new PgCommentTarget.Column(relation, resolved);
+            }
         }
 
         PgCommentTarget.Trigger ResolveTrigger(PgStatementCommentTarget.Trigger trigger)
         {
-            PgTable onTable = ResolveTable(trigger.OnTable, schema, source);
-            if (_definition.Triggers.TryGetValue(onTable.Name, out DatabaseComponentDict<PgTrigger>? triggers)
-                && triggers.TryGetValue(Handle.Create(trigger.Name, _config.NameHandling), out PgTrigger? resolvedTrigger))
+            Handle triggerName = Handle.Create(trigger.Name, _config.NameHandling);
+            foreach (ObjectHandle candidate in _config.GetCandidateHandles(trigger.OnTable, schema))
             {
-                return new PgCommentTarget.Trigger(onTable.Name, resolvedTrigger.Name.ToSimpleIdentifier());
+                if (_definition.Triggers.TryGetValue(candidate, out DatabaseComponentDict<PgTrigger>? triggers)
+                    && triggers.TryGetValue(triggerName, out PgTrigger? resolvedTrigger))
+                {
+                    return new PgCommentTarget.Trigger(resolvedTrigger.OnTable, resolvedTrigger.Name.ToSimpleIdentifier());
+                }
+                if (IsDeclaredRelation(candidate))
+                {
+                    break;
+                }
             }
             throw new SqlSyntaxException.SelectIdentifierNotFound(trigger.ToSql(), source);
         }
@@ -56,47 +98,77 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
     private PgCommentTarget.DatabaseObject ResolveObject(PgStatementCommentTarget.DatabaseObject target, SchemaIdentifier schema, SourceRef source)
     {
-        if (target.ObjectType == PgCommentObjectType.View || target.ObjectType == PgCommentObjectType.Sequence)
+        bool isType = target.ObjectType.Kind is ObjectTypeKind.Type or ObjectTypeKind.Domain;
+
+        if (!isType && target.ObjectType.Kind is not (ObjectTypeKind.Table or ObjectTypeKind.View or ObjectTypeKind.Index or ObjectTypeKind.Sequence))
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "definition construction for COMMENT ON " + target.ObjectType.ToString(), source);
         }
+
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
         {
+            ObjectHandle typeCandidate = candidate with { NameScope = PgNameScopes.Type };
+            if (target.ObjectType == PgCommentObjectType.Sequence && _definition.Sequences.TryGetValue(candidate, out PgSequence? sequence))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Sequence, sequence.Name);
+            }
             if (target.ObjectType == PgCommentObjectType.Table && _definition.Tables.TryGetValue(candidate, out PgTable? table))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table, table.Name);
             }
-            if ((target.ObjectType == PgCommentObjectType.Type || target.ObjectType == PgCommentObjectType.Domain)
-                && _definition.CustomTypes.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgCustomType? customType)
-                && (target.ObjectType != PgCommentObjectType.Domain || customType is PgCustomType.Domain))
+            if (target.ObjectType == PgCommentObjectType.View && _definition.Views.TryGetValue(candidate, out PgView? view))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.View, view.Name);
+            }
+            if (target.ObjectType == PgCommentObjectType.Type
+                && _definition.CustomTypes.TryGetValue(typeCandidate, out PgCustomType? customType))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, customType.Name);
+            }
+            if (target.ObjectType == PgCommentObjectType.Domain
+                && _definition.CustomTypes.GetValueOrDefault(typeCandidate) is PgCustomType.Domain domain)
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, domain.Name);
             }
             if (target.ObjectType == PgCommentObjectType.Type && _definition.Tables.TryGetValue(candidate, out PgTable? rowTable))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, rowTable.Name);
             }
             if (target.ObjectType == PgCommentObjectType.Type
-                && _definition.TypeIdentities.TryGetValue(candidate with { NameScope = PgNameScopes.Type }, out PgTypeIdentity? identity))
+                && _definition.TypeIdentities.TryGetValue(typeCandidate, out PgTypeIdentity? identity))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, identity.Name);
             }
-            if (target.ObjectType == PgCommentObjectType.Index)
+            if (target.ObjectType == PgCommentObjectType.Index
+                && (_indexNames ??= BuildIndexLookup()).TryGetValue(candidate, out ObjectIdentifier? indexName))
             {
-                foreach (PgTable indexedTable in _definition.Tables.Values)
-                {
-                    foreach (PgIndex index in indexedTable.Indexes.Values)
-                    {
-                        var indexName = new ObjectIdentifier(index.Name.Name, indexedTable.Name.Schema, index.Name.QuoteStyle);
-                        if (ObjectHandle.Create(indexName, _config.NameHandling) == candidate)
-                        {
-                            return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Index, indexName);
-                        }
-                    }
-                }
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Index, indexName);
+            }
+            if (isType
+                ? _sourceManager.GetSourceRef(typeCandidate) != null || _definition.TypeIdentities.ContainsKey(typeCandidate)
+                : IsDeclaredRelation(candidate))
+            {
+                break;
             }
         }
         throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
+    }
+
+    private Dictionary<ObjectHandle, ObjectIdentifier> BuildIndexLookup()
+    {
+        var result = new Dictionary<ObjectHandle, ObjectIdentifier>();
+        IEnumerable<(SchemaIdentifier Schema, DatabaseComponentDict<PgIndex> Indexes)> relations =
+            _definition.Tables.Values.Select(table => (table.Name.Schema, table.Indexes))
+                .Concat(_definition.MaterializedViews.Values.Select(view => (view.Name.Schema, view.Indexes)));
+        foreach ((SchemaIdentifier schema, DatabaseComponentDict<PgIndex> indexes) in relations)
+        {
+            foreach (PgIndex index in indexes.Values)
+            {
+                var name = new ObjectIdentifier(index.Name.Name, schema, index.Name.QuoteStyle);
+                result.Add(ObjectHandle.Create(name, _config.NameHandling), name);
+            }
+        }
+        return result;
     }
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)
@@ -105,7 +177,7 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
         {
             PgCommentObjectType.ValueKind.Function => DroppableObject.Function,
             PgCommentObjectType.ValueKind.Procedure => DroppableObject.Procedure,
-            _ => throw new InvalidOperationException($"Expected function or procedure. Got {target.ObjectType.Kind}")
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"COMMENT ON routine kind {target.ObjectType}", source)
         };
         ObjectHandle key = _routineReferenceResolver.Resolve(new PgRoutineReference(target.Name, target.Parameters), kind, schema, source);
         if (kind == DroppableObject.Function)
@@ -119,15 +191,9 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
             PgRoutineIdentityBuilder.GetInputTypes(procedure.Parameters));
     }
 
-    private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)
+    private bool IsDeclaredRelation(ObjectHandle handle)
     {
-        foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
-        {
-            if (_definition.Tables.TryGetValue(candidate, out PgTable? table))
-            {
-                return table;
-            }
-        }
-        throw new SqlSyntaxException.SelectIdentifierNotFound(name.ToSql(), source);
+        return _sourceManager.GetSourceRef(handle) != null
+            || _definition.CustomTypes.GetValueOrDefault(handle with { NameScope = PgNameScopes.Type }) is PgCustomType.Composite;
     }
 }

@@ -9,4 +9,6 @@ public enum ObjectType
     Trigger,
     Event,
     Type,
+    MaterializedView,
+    Sequence,
 }

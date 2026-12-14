@@ -18,6 +18,23 @@ public closed record PgPartitionBounds
 
     public sealed record List(SqlValueList<Expression> Values) : PgPartitionBounds
     {
+        public SqlValueList<Expression?>? NormalizedValues { get; init; }
+
+        public bool Equals(List? other)
+        {
+            return other != null && base.Equals(other) && ComparisonValues().Equals(other.ComparisonValues());
+        }
+
+        public override int GetHashCode()
+        {
+            return HashCode.Combine(base.GetHashCode(), ComparisonValues());
+        }
+
+        private SqlValueList<Expression> ComparisonValues()
+        {
+            return NormalizedValues == null ? Values : [.. Values.Select((value, index) => NormalizedValues[index] ?? value)];
+        }
+
         public override PgPartitionBound ToStatementBound()
         {
             return new PgPartitionBound.ListValues([.. Values]);
@@ -62,6 +79,19 @@ public closed record PgPartitionBounds
 
         public sealed record ExpressionValue(Expression Expression) : RangeValue
         {
+            public Expression? NormalizedExpression { get; init; }
+
+            public bool Equals(ExpressionValue? other)
+            {
+                return other != null && base.Equals(other)
+                    && (NormalizedExpression ?? Expression) == (other.NormalizedExpression ?? other.Expression);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(base.GetHashCode(), NormalizedExpression ?? Expression);
+            }
+
             public override PgPartitionBound.RangeValue ToStatementValue()
             {
                 return new PgPartitionBound.RangeValue.ExpressionValue(Expression);

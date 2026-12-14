@@ -1,3 +1,4 @@
+using System.Globalization;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -22,6 +23,8 @@ namespace TcfOss.DatabaseManager.Core.StatementAnalysis;
 /// <param name="config"></param>
 public class Normalizer(ConfigBase config, ComponentNormalizer componentNormalizer) : INormalizeSql
 {
+    protected virtual bool ResolveOrderByOutputNames => false;
+
     protected ConfigBase Config { get; } = config;
     private readonly QuoteStyle _quoteStyle = config.QuoteStyle;
     private readonly NormalizationSettings _normalization = config.NormalizationSettings;
@@ -356,6 +359,12 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return NormalizeExpression(expr, inSelect: false, flatten: false);
     }
 
+    private Identifier NormalizeLookupIdentifier(Identifier identifier)
+    {
+        string name = Handle.GetNamePart(identifier, Config.NameHandling);
+        return name == identifier.Name ? identifier : identifier with { Name = name };
+    }
+
     private CompoundIdentifier NormalizeSelectableIdentifier(CompoundIdentifier identifier)
     {
         if (_pseudoTables == null)
@@ -363,7 +372,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             return ComponentNormalizer.NormalizeIdentifier(identifier);
         }
 
-        PseudoTableSet.SelectableItem realParts = _pseudoTables.GetRequiredSelectableElement(identifier, sourceRef: _sourceRef);
+        var lookup = new CompoundIdentifier(identifier.Identifiers.Map(NormalizeLookupIdentifier));
+        PseudoTableSet.SelectableItem realParts = _pseudoTables.GetRequiredSelectableElement(lookup, sourceRef: _sourceRef);
         return new CompoundIdentifier([.. realParts.ToArray().Select(x => new Identifier(x, _quoteStyle))]);
     }
 
@@ -374,7 +384,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             return new CompoundIdentifier([ComponentNormalizer.NormalizeSingleIdentifier(identifier.Identifier)]);
         }
 
-        PseudoTableSet.SelectableItem realParts = _pseudoTables.GetRequiredSelectableElement(identifier.Identifier.Name, sourceRef: _sourceRef);
+        PseudoTableSet.SelectableItem realParts = _pseudoTables.GetRequiredSelectableElement(
+            NormalizeLookupIdentifier(identifier.Identifier).Name, sourceRef: _sourceRef);
         return new CompoundIdentifier([.. realParts.ToArray().Select(x => new Identifier(x, _quoteStyle))]);
     }
 
@@ -386,24 +397,22 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             itemSourceRef = new SourceRef(_sourceRef.Value.SourceId, item.Meta.Start.Value, item.Meta.End.Value);
         }
 
-        SimpleSelectItem result = item switch
+        return item switch
         {
             SimpleSelectItem.ExpressionWithAlias expr => new SimpleSelectItem.ExpressionWithAlias(NormalizeExpression(expr.Expression, inSelect: true, flatten: flatten), ComponentNormalizer.NormalizeSingleIdentifier(expr.Alias)),
             SimpleSelectItem.UnnamedExpression expr => expr.Expression switch
             {
                 SingleIdentifier ident => new SimpleSelectItem.ExpressionWithAlias(NormalizeSelectableIdentifier(ident), ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifier)),
                 CompoundIdentifier ident => new SimpleSelectItem.ExpressionWithAlias(NormalizeSelectableIdentifier(ident), ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifiers.Last())),
-                Wildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
-                QualifiedWildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
-                _ when !returnsValues => (SimpleSelectItem)(expr with { Expression = NormalizeExpression(expr.Expression, inSelect: true, flatten: flatten) }),
+                Wildcard or QualifiedWildcard when !returnsValues => expr,
+                Wildcard or QualifiedWildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
+                _ when !returnsValues => expr with { Expression = NormalizeExpression(expr.Expression, inSelect: true, flatten: flatten) },
                 _ => throw new DefinitionException.ViewSelectWithoutAlias(_name, itemSourceRef)
             },
-            SimpleSelectItem.QualifiedWildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
-            SimpleSelectItem.Wildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
+            SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard when !returnsValues => item,
+            SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
             _ => throw new NotImplementedException()
-        } ?? throw new DefensiveGuardException(true, "select item type", item.GetType());
-
-        return result;
+        };
     }
 
 
@@ -427,8 +436,9 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
     private void AddNormalizedFunctionSource(TableFactor table, string defaultName, Identifier? normalizedAlias)
     {
-        string sourceName = table.Alias?.Name ?? defaultName;
-        PseudoTable source = new PseudoTable.Unbound(sourceName, null, PseudoTableType.Table).RenameColumns(table.AliasColumns);
+        string sourceName = normalizedAlias?.Name ?? defaultName;
+        PseudoTable source = new PseudoTable.Unbound(sourceName, null, PseudoTableType.Table)
+            .RenameColumns(table.AliasColumns?.Map(NormalizeLookupIdentifier));
         _pseudoTables?.AddLocalSource(sourceName, source, normalizedAlias?.Name);
     }
 
@@ -439,13 +449,14 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         ObjectName objectName = table.Name;
         if (_pseudoTables != null)
         {
-            PseudoTable tableSource = _pseudoTables.GetRequiredPseudoTable(table.Name, _sourceRef);
-            string refName = table.Alias?.Name ?? tableSource.Name;
+            var lookupName = new ObjectName(table.Name.Values.Map(NormalizeLookupIdentifier));
+            PseudoTable tableSource = _pseudoTables.GetRequiredPseudoTable(lookupName, _sourceRef);
+            string refName = table.Alias == null ? tableSource.Name : NormalizeLookupIdentifier(table.Alias).Name;
             if (!string.IsNullOrEmpty(tableSource.Identifier?.Schema.Name))
             {
                 objectName = new ObjectName([tableSource.Identifier.Schema.ToSimpleIdentifier(_quoteStyle), new Identifier(tableSource.Name, _quoteStyle)]);
             }
-            _pseudoTables.AddLocalSource(refName, tableSource.RenameColumns(table.AliasColumns), newAlias?.Name);
+            _pseudoTables.AddLocalSource(refName, tableSource.RenameColumns(table.AliasColumns?.Map(NormalizeLookupIdentifier)), newAlias?.Name);
         }
 
         ObjectName newName = ComponentNormalizer.NormalizeObjectName(objectName);
@@ -471,7 +482,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
         PseudoTable newSource = newSubQuery
             .ToPseudoTable(newAlias.Name, null, _sourceRef, PseudoTableType.DerivedTable)
-            .RenameColumns(table.AliasColumns);
+            .RenameColumns(table.AliasColumns?.Map(NormalizeLookupIdentifier));
         _pseudoTables?.AddExternalSource(newAlias.Name, newSource);
         _pseudoTables?.AddLocalSource(newAlias.Name, newSource, newAlias.Name);
 
@@ -610,7 +621,12 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
         var normalized = new SimpleSelect(selections)
         {
-            Distinct = select.Distinct,
+            Distinct = ResolveOrderByOutputNames && select.Distinct is DistinctFilter.On distinct
+                ? distinct with
+                {
+                    ColumnNames = distinct.ColumnNames.Map(expression => NormalizeOrderExpression(expression, inSelect: true, flatten, selections))
+                }
+                : select.Distinct,
             From = from,
             Where = where,
             GroupBy = groupBys,
@@ -661,7 +677,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             case SelectBody.SetOperation so:
             {
                 SelectBody left = NormalizeSelectBody(so.Left, false, returnsValues, flatten: flatten);
-                SelectBody right = NormalizeSelectBody(so.Right, false, returnsValues, flatten: flatten);
+                SelectBody right = NormalizeSelectBody(so.Right, false, returnsValues: false, flatten: flatten);
                 return new SelectBody.SetOperation(left, so.Operator, right, so.Quantifier);
             }
             case SelectBody.ValuesQuery values:
@@ -677,14 +693,32 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         }
     }
 
-    private SqlValueList<OrderBy>? NormalizeSelectOrderBy(SqlValueList<OrderBy>? orderBy, bool inSelect, bool flatten = false)
+    private SqlValueList<OrderBy>? NormalizeSelectOrderBy(SqlValueList<OrderBy>? orderBy, bool inSelect, bool flatten = false,
+        SqlValueList<SimpleSelectItem>? output = null)
     {
         if (orderBy == null)
         {
             return null;
         }
 
-        return orderBy.Select(ob => ob with { Expression = NormalizeExpression(ob.Expression, inSelect: inSelect, flatten: flatten) }).ToSequence();
+        return orderBy.Map(ob => ob with { Expression = NormalizeOrderExpression(ob.Expression, inSelect, flatten, output) });
+    }
+
+    private Expression NormalizeOrderExpression(Expression expression, bool inSelect, bool flatten, SqlValueList<SimpleSelectItem>? output)
+    {
+        if (output != null && expression is SingleIdentifier identifier)
+        {
+            string name = NormalizeLookupIdentifier(identifier.Identifier).Name;
+            int[] positions = [.. output.Select((item, index) => (item, index))
+                .Where(entry => entry.item is SimpleSelectItem.ExpressionWithAlias alias && alias.Alias.Name == name)
+                .Select(entry => entry.index)];
+            if (positions is [int index])
+            {
+                // Positions refer to the same output even when a view renames the column.
+                return new LiteralValue(new Value.Number((index + 1).ToString(CultureInfo.InvariantCulture), false));
+            }
+        }
+        return NormalizeExpression(expression, inSelect: inSelect, flatten: flatten);
     }
 
     private SqlValueList<SimpleSelectItem>? NormalizeCteReturning(SqlValueList<SimpleSelectItem>? selections, bool flatten)
@@ -810,7 +844,11 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         PseudoTableSet? currPseudoTables = pseudoTables?.CloneExternalOnly();
         if (currPseudoTables != null)
         {
-            cteBody.AddTablesToContext(currPseudoTables);
+            (cteBody with
+            {
+                Name = NormalizeLookupIdentifier(cteBody.Name),
+                Columns = cteBody.Columns?.Map(NormalizeLookupIdentifier)
+            }).AddTablesToContext(currPseudoTables);
         }
         Statement newQuery = cteBody.Query is Select select && !cteBody.Columns.SafeAny()
             ? normalizer.NormalizeSelect(select, _activeSchema, currPseudoTables, _name, flatten: flatten)
@@ -907,7 +945,8 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         SelectBody body = NormalizeSelectBody(select.Body, pseudoTablesAlreadyIsolated: true, returnsValues, flatten: flatten);
         // ORDER BY over a set operation or parenthesized query names output columns, not source tables.
         bool orderByUsesSources = select.Body is SelectBody.SimpleSelectQuery;
-        SqlValueList<OrderBy>? orderBy = NormalizeSelectOrderBy(select.OrderBy, orderByUsesSources, flatten: flatten);
+        SqlValueList<OrderBy>? orderBy = NormalizeSelectOrderBy(select.OrderBy, orderByUsesSources, flatten: flatten,
+            output: ResolveOrderByOutputNames ? FindOrderByOutput(body) : null);
         Limit? limit = select.Limit != null ? NormalizeLimit(select.Limit, flatten: flatten) : null;
 
         if (topLevel)
@@ -928,6 +967,17 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         };
     }
 
+    private static SqlValueList<SimpleSelectItem>? FindOrderByOutput(SelectBody body)
+    {
+        return body switch
+        {
+            SelectBody.SimpleSelectQuery select => select.Query.Selections,
+            SelectBody.Nested nested => FindOrderByOutput(nested.Query.Body),
+            SelectBody.SetOperation set => FindOrderByOutput(set.Left),
+            _ => null
+        };
+    }
+
     private Select NormalizeSelectInternal(Select select, bool returnsValues, bool flatten = false)
     {
         select = NormalizeSelect(select, topLevel: false, returnsValues: returnsValues, flatten: flatten);
@@ -939,7 +989,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     {
         _name = name;
         _activeSchema = activeSchema;
-        _pseudoTables = pseudoTables;
+        _pseudoTables = pseudoTables?.CloneForLookup(Config.NameHandling);
         _sourceRef = sourceRef;
 
         Select newSelect = NormalizeSelect(selectStatement, topLevel: true, returnsValues: true, flatten: flatten);
