@@ -2763,6 +2763,119 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("INSTEAD OF UPDATE OR INSERT ON app.\"Visible\" FOR ROW", true)]
+    [InlineData("AFTER UPDATE OF \"Id\" ON app.\"Visible\" WHEN (1 > 0)", false)]
+    public void ToDefinition_ViewTriggersResolveForwardReferencesAndRoundTrip(string clauses, bool row)
+    {
+        const string declarations = """
+            CREATE VIEW app."Visible" AS SELECT 1 AS "Id";
+            CREATE FUNCTION public.audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            """;
+
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            COMMENT ON TRIGGER audit ON app."Visible" IS 'audits the view';
+            CREATE TRIGGER audit {clauses} EXECUTE PROCEDURE audit_fn();
+            {declarations}
+            """), GetSchema(), 0);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgView view = Assert.Single(definition.Views.Values);
+        PgTrigger trigger = Assert.Single(definition.Triggers[view.Name].Values);
+        Assert.Equal(view.Name, trigger.OnTable);
+        Assert.Equal(row ? TriggerForEachType.Row : TriggerForEachType.Statement, trigger.ForEachType);
+        Assert.Equal(view.Name, Assert.IsType<PgCommentTarget.Trigger>(Assert.Single(definition.Comments).Key).Table);
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements($"{declarations}\n{trigger.ToCreateStatement(true).ToSql()}"), GetSchema(), 1);
+        Assert.Equal(definition.Triggers, rebuilt.ToDefinition().Triggers);
+    }
+
+    [Fact]
+    public void ToDefinition_TriggerWhenComparesIndependentlyOfEmissionParentheses()
+    {
+        PgTrigger bare = BuildTrigger("NEW.id > 0");
+        PgTrigger nested = BuildTrigger("(NEW.id) > 0");
+        PgTrigger different = BuildTrigger("NEW.id >= 0");
+
+        Assert.NotEqual(bare.When, nested.When);
+        Assert.Equal(bare, nested);
+        Assert.Equal(bare.GetHashCode(), nested.GetHashCode());
+        Assert.NotEqual(bare, different);
+        Assert.Contains("(\"new\".\"id\") > 0", nested.ToCreateStatement(true).ToSql());
+
+        static PgTrigger BuildTrigger(string condition)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements($"""
+                CREATE TABLE items (id INT);
+                CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+                CREATE TRIGGER audit
+                    AFTER INSERT ON items
+                    FOR ROW WHEN ({condition})
+                    EXECUTE FUNCTION audit_fn();
+                """), GetSchema(), 0);
+            return Assert.Single(Assert.Single(builder.ToDefinition().Triggers.Values).Values);
+        }
+    }
+
+    [Theory]
+    [InlineData("INSTEAD OF INSERT ON visible")]
+    [InlineData("INSTEAD OF UPDATE OF id ON visible FOR ROW")]
+    [InlineData("INSTEAD OF UPDATE ON visible FOR ROW WHEN (TRUE)")]
+    [InlineData("AFTER INSERT ON visible FOR ROW")]
+    [InlineData("AFTER TRUNCATE ON visible")]
+    [InlineData("AFTER UPDATE OF missing ON visible")]
+    [InlineData("AFTER INSERT ON visible REFERENCING NEW TABLE new_rows")]
+    public void ToDefinition_RejectsInvalidViewTriggersWithSource(string clauses)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW visible AS SELECT 1 AS id;
+            CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            """), GetSchema(), 0);
+        var trigger = Assert.IsType<CreateTrigger>(ParseStatement($"CREATE TRIGGER audit {clauses} EXECUTE FUNCTION audit_fn()"));
+        builder.ProcessStatements([trigger], GetSchema(), 1);
+
+        var error = Assert.Throws<SqlSyntaxException.InvalidTrigger>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(1, trigger.Meta.Start!.Value, trigger.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("parent")]
+    [InlineData("child")]
+    public void ToDefinition_RejectsRowTransitionTablesOnPartitionedRelations(string relation)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE parent (id INT) PARTITION BY RANGE (id);
+            CREATE TABLE child PARTITION OF parent FOR VALUES FROM (0) TO (10);
+            CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            CREATE TRIGGER audit AFTER INSERT ON {relation} REFERENCING NEW TABLE rows FOR ROW EXECUTE FUNCTION audit_fn();
+            """), GetSchema(), 0);
+
+        Assert.Throws<SqlSyntaxException.InvalidTrigger>(builder.ToDefinition);
+    }
+
+    [Fact]
+    public void ToDefinition_TriggerDoesNotSkipAnUnsupportedRelationEarlierInSearchPath()
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("public"), new Identifier("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        const string sql = """
+            CREATE MATERIALIZED VIEW items AS SELECT 1 AS id;
+            CREATE TABLE app.items (id INT);
+            CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            CREATE TRIGGER audit AFTER INSERT ON items EXECUTE FUNCTION audit_fn();
+            """;
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 2), GetSchema(), 2);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Equal(2, error.ObjectSourceRef?.SourceId);
+        Assert.Contains("trigger ON target", error.Clause);
+    }
+
+    [Theory]
     [InlineData("INSTEAD OF INSERT ON items FOR ROW")]
     [InlineData("AFTER TRUNCATE ON items FOR ROW")]
     [InlineData("AFTER INSERT ON items REFERENCING OLD TABLE old_rows")]

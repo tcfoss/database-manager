@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -11,11 +12,16 @@ using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgCommentResolutionManager(PgConfig config, PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
+public class PgCommentResolutionManager(
+    PgConfig config,
+    PgDefinition definition,
+    PgRoutineReferenceResolver routineReferenceResolver,
+    SourceManager sourceManager)
 {
     private readonly PgConfig _config = config;
     private readonly PgDefinition _definition = definition;
     private readonly PgRoutineReferenceResolver _routineReferenceResolver = routineReferenceResolver;
+    private readonly SourceManager _sourceManager = sourceManager;
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
@@ -44,11 +50,18 @@ public class PgCommentResolutionManager(PgConfig config, PgDefinition definition
 
         PgCommentTarget.Trigger ResolveTrigger(PgStatementCommentTarget.Trigger trigger)
         {
-            PgTable onTable = ResolveTable(trigger.OnTable, schema, source);
-            if (_definition.Triggers.TryGetValue(onTable.Name, out DatabaseComponentDict<PgTrigger>? triggers)
-                && triggers.TryGetValue(Handle.Create(trigger.Name, _config.NameHandling), out PgTrigger? resolvedTrigger))
+            Handle triggerName = Handle.Create(trigger.Name, _config.NameHandling);
+            foreach (ObjectHandle candidate in _config.GetCandidateHandles(trigger.OnTable, schema))
             {
-                return new PgCommentTarget.Trigger(onTable.Name, resolvedTrigger.Name.ToSimpleIdentifier());
+                if (_definition.Triggers.TryGetValue(candidate, out DatabaseComponentDict<PgTrigger>? triggers)
+                    && triggers.TryGetValue(triggerName, out PgTrigger? resolvedTrigger))
+                {
+                    return new PgCommentTarget.Trigger(resolvedTrigger.OnTable, resolvedTrigger.Name.ToSimpleIdentifier());
+                }
+                if (_sourceManager.GetSourceRef(candidate) != null)
+                {
+                    break;
+                }
             }
             throw new SqlSyntaxException.SelectIdentifierNotFound(trigger.ToSql(), source);
         }

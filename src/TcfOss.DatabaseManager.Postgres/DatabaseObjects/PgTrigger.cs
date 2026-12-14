@@ -22,6 +22,30 @@ public record PgTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
     public Identifier? OldTransitionTable { get; init; }
     public Identifier? NewTransitionTable { get; init; }
     public Expression? When { get; init; }
+    public Expression? NormalizedWhen { get; init; }
+
+    public virtual bool Equals(PgTrigger? other)
+    {
+        return other is not null
+            && EqualityContract == other.EqualityContract
+            && Name == other.Name
+            && OnTable == other.OnTable
+            && TriggerTime == other.TriggerTime
+            && Events.Equals(other.Events)
+            && FunctionName == other.FunctionName
+            && Arguments.Equals(other.Arguments)
+            && ForEachType == other.ForEachType
+            && ConstraintOptions == other.ConstraintOptions
+            && OldTransitionTable == other.OldTransitionTable
+            && NewTransitionTable == other.NewTransitionTable
+            && (NormalizedWhen ?? When) == (other.NormalizedWhen ?? other.When);
+    }
+
+    public override int GetHashCode()
+    {
+        return HashCode.Combine(HashCode.Combine(EqualityContract, Name, OnTable, TriggerTime, Events, FunctionName, Arguments),
+            ForEachType, ConstraintOptions, OldTransitionTable, NewTransitionTable, NormalizedWhen ?? When);
+    }
 
     public CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {

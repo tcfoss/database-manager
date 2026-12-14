@@ -404,7 +404,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
             Procedures = procedures,
-            Triggers = GetTriggers(tables, functions)
+            Triggers = GetTriggers(tables, functions, views)
         };
 
         var routineReferenceResolver = new PgRoutineReferenceResolver(Config, definition, manager);
@@ -594,9 +594,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     }
 
     private DatabaseObjectDict<DatabaseComponentDict<PgTrigger>> GetTriggers(DatabaseObjectDict<PgTable> tables,
-        DatabaseObjectDict<PgStoredFunction> functions)
+        DatabaseObjectDict<PgStoredFunction> functions,
+        DatabaseObjectDict<PgView> views)
     {
-        var triggerResolver = new PgTriggerResolutionManager(Config, ComponentNormalizer, tables, functions);
+        var triggerResolver = new PgTriggerResolutionManager(Config, ComponentNormalizer, tables, functions, views, SourceManager);
         var triggers = new DatabaseObjectDict<DatabaseComponentDict<PgTrigger>>(Config.NameHandling);
         foreach ((CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingTriggers)
         {
@@ -618,7 +619,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private void ApplyComments(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
     {
-        var commentResolver = new PgCommentResolutionManager(Config, definition, routineReferenceResolver);
+        var commentResolver = new PgCommentResolutionManager(Config, definition, routineReferenceResolver, SourceManager);
         var commentTargets = new HashSet<PgCommentTarget>();
         foreach ((CommentOn Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingComments)
         {

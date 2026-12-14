@@ -13,10 +13,24 @@ using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgTriggerWhenNormalizer(PgConfig config, ComponentNormalizer componentNormalizer, PgTable table,
-    ObjectIdentifier trigger, SqlValueList<TriggerEvent> events, TriggerForEachType quantifier, TriggerTime time, SourceRef source)
-    : Normalizer(config, componentNormalizer)
+public class PgTriggerWhenNormalizer(
+    PgConfig config,
+    ComponentNormalizer componentNormalizer,
+    PgTable? table,
+    ObjectIdentifier trigger,
+    SqlValueList<TriggerEvent> events,
+    TriggerForEachType quantifier,
+    TriggerTime time,
+    SourceRef source)
+    : PgExpressionNormalizer(config, componentNormalizer)
 {
+    private readonly PgTable? _table = table;
+    private readonly ObjectIdentifier _trigger = trigger;
+    private readonly SqlValueList<TriggerEvent> _events = events;
+    private readonly TriggerForEachType _quantifier = quantifier;
+    private readonly TriggerTime _time = time;
+    private readonly SourceRef _source = source;
+
     protected override Expression NormalizeIdentifier(SingleIdentifier identifier, bool inSelect = false)
     {
         ValidateRow(identifier.Identifier, null);
@@ -90,28 +104,30 @@ public class PgTriggerWhenNormalizer(PgConfig config, ComponentNormalizer compon
     {
         string row = ComponentNormalizer.NormalizeSingleIdentifier(identifier).Name;
         bool isNew = row == "new";
-        if (row is not ("old" or "new") || quantifier != TriggerForEachType.Row
-            || (isNew && events.Any(triggerEvent => triggerEvent is TriggerEvent.Delete or TriggerEvent.Truncate))
-            || (!isNew && events.Any(triggerEvent => triggerEvent is TriggerEvent.Insert or TriggerEvent.Truncate)))
+        if (_table == null
+            || row is not ("old" or "new")
+            || _quantifier != TriggerForEachType.Row
+            || (isNew && _events.Any(triggerEvent => triggerEvent is TriggerEvent.Delete or TriggerEvent.Truncate))
+            || (!isNew && _events.Any(triggerEvent => triggerEvent is TriggerEvent.Insert or TriggerEvent.Truncate)))
         {
             throw Invalid(identifier.Name);
         }
         if (column == null)
         {
-            if (isNew && time == TriggerTime.Before && table.Columns.Any(tableColumn => tableColumn.Generated is not null))
+            if (isNew && _time == TriggerTime.Before && _table.Columns.Any(tableColumn => tableColumn.Generated is not null))
             {
                 throw Invalid("NEW containing generated columns before generation");
             }
             return;
         }
         string columnName = ComponentNormalizer.NormalizeSingleIdentifier(column).Name;
-        PgColumn? resolved = table.Columns.FirstOrDefault(tableColumn => tableColumn.Name.Name == columnName);
+        PgColumn? resolved = _table.Columns.FirstOrDefault(tableColumn => tableColumn.Name.Name == columnName);
         bool systemColumn = columnName is "ctid" or "tableoid" or "xmin" or "xmax" or "cmin" or "cmax";
         if (resolved == null && !systemColumn)
         {
             throw Invalid(identifier.Name + "." + column.Name);
         }
-        if (isNew && time == TriggerTime.Before && (systemColumn || resolved!.Generated is not null))
+        if (isNew && _time == TriggerTime.Before && (systemColumn || resolved!.Generated is not null))
         {
             throw Invalid("NEW." + column.Name + " before generation");
         }
@@ -119,6 +135,6 @@ public class PgTriggerWhenNormalizer(PgConfig config, ComponentNormalizer compon
 
     private SqlSyntaxException.InvalidTrigger Invalid(string clause)
     {
-        return new SqlSyntaxException.InvalidTrigger(trigger, "WHEN " + clause, source);
+        return new SqlSyntaxException.InvalidTrigger(_trigger, "WHEN " + clause, _source);
     }
 }

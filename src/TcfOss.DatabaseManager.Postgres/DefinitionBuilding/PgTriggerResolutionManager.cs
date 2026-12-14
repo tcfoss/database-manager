@@ -1,9 +1,12 @@
 using System.Globalization;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
@@ -16,26 +19,36 @@ using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer normalizer,
-    DatabaseObjectDict<PgTable> tables, DatabaseObjectDict<PgStoredFunction> functions)
+public class PgTriggerResolutionManager(
+    PgConfig config,
+    ComponentNormalizer normalizer,
+    DatabaseObjectDict<PgTable> tables,
+    DatabaseObjectDict<PgStoredFunction> functions,
+    DatabaseObjectDict<PgView> views,
+    SourceManager sourceManager)
 {
     private readonly PgConfig _config = config;
     private readonly ComponentNormalizer _normalizer = normalizer;
     private readonly DatabaseObjectDict<PgTable> _tables = tables;
     private readonly DatabaseObjectDict<PgStoredFunction> _functions = functions;
+    private readonly DatabaseObjectDict<PgView> _views = views;
+    private readonly SourceManager _sourceManager = sourceManager;
 
     public PgTrigger Resolve(CreateTrigger statement, SchemaIdentifier activeSchema, SourceRef source)
     {
-        PgTable table = ResolveTable(statement.TableName, activeSchema, source);
-        ObjectIdentifier name = _normalizer.NormalizeObjectIdentifier(new ObjectIdentifier(statement.Name.Values[0].Name,
-            table.Name.Schema, statement.Name.Values[0].QuoteStyle));
+        IHaveObjectIdentifierName target = ResolveRelation(statement.TableName, activeSchema, source);
+        Identifier triggerIdentifier = statement.Name.Values.Count == 1
+            ? statement.Name.Values[0]
+            : throw new SqlSyntaxException.InvalidTrigger(target.Name, "trigger name must be unqualified", source);
+        ObjectIdentifier name = _normalizer.NormalizeObjectIdentifier(new ObjectIdentifier(triggerIdentifier.Name,
+            target.Name.Schema, triggerIdentifier.QuoteStyle));
 
         SqlSyntaxException.InvalidTrigger Invalid(string clause)
         {
             return new SqlSyntaxException.InvalidTrigger(name, clause, source);
         }
 
-        if (statement.Name.Values.Count != 1 || statement.IfNotExists || statement.Definer != null
+        if (statement.IfNotExists || statement.Definer != null
             || statement.Order != null || statement.TableNameBeforeTimeAndEvent || statement.TriggerBodyStartsWithAs)
         {
             throw Invalid("non-PostgreSQL trigger syntax");
@@ -58,9 +71,23 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             null => TriggerForEachType.Statement,
         };
 
-        if (statement.TriggerTime != TriggerTime.Before && statement.TriggerTime != TriggerTime.After)
+        bool insteadOf = statement.TriggerTime == TriggerTime.InsteadOf;
+        if (target is PgView)
         {
-            throw Invalid("timing other than BEFORE or AFTER on a table");
+            if (insteadOf ? quantifier != TriggerForEachType.Row : quantifier != TriggerForEachType.Statement)
+            {
+                throw Invalid("view triggers require INSTEAD OF ROW or BEFORE/AFTER STATEMENT");
+            }
+            if (insteadOf && statement.PgOptions?.When != null)
+            {
+                throw Invalid("WHEN on an INSTEAD OF trigger");
+            }
+        }
+        if (statement.TriggerTime != TriggerTime.Before
+            && statement.TriggerTime != TriggerTime.After
+            && !(target is PgView && insteadOf))
+        {
+            throw Invalid("timing not supported by the target relation");
         }
         if (statement.CreateOrLabel != null && statement.CreateOrLabel != CreateOrLabel.OrReplace)
         {
@@ -88,6 +115,10 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             SqlValueList<Identifier>? columns = null;
             if (update.Columns != null)
             {
+                if (insteadOf)
+                {
+                    throw Invalid("UPDATE OF on an INSTEAD OF trigger");
+                }
                 if (update.Columns.Count == 0)
                 {
                     throw Invalid("empty UPDATE OF");
@@ -100,7 +131,13 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
                     {
                         throw new SqlSyntaxException.SpecifiedMoreThanOnce(column.Name, "trigger UPDATE OF", name, source);
                     }
-                    if (!table.Columns.Any(tableColumn => tableColumn.Name.Name == column.Name))
+                    bool exists = target switch
+                    {
+                        PgTable table => table.Columns.Any(tableColumn => tableColumn.Name.Name == column.Name),
+                        PgView view => view.OutputColumns.Any(outputColumn => outputColumn.Name == column.Name),
+                        _ => false
+                    };
+                    if (!exists)
                     {
                         throw Invalid("UPDATE OF " + column.Name);
                     }
@@ -111,6 +148,10 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
 
         TriggerEvent.Truncate ValidateTruncate(TriggerEvent.Truncate truncate)
         {
+            if (target is PgView)
+            {
+                throw Invalid("TRUNCATE on a view");
+            }
             if (quantifier != TriggerForEachType.Statement)
             {
                 throw Invalid("TRUNCATE FOR ROW");
@@ -145,17 +186,21 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
                 throw Invalid("NOT DEFERRABLE INITIALLY DEFERRED");
             }
             constraint = new PgTriggerConstraintOptions(constraintStatement.FromTable != null
-                ? ResolveTable(constraintStatement.FromTable, activeSchema, source).Name : null, deferrable, initiallyDeferred);
+                ? ResolveRelation(constraintStatement.FromTable, activeSchema, source, tablesOnly: true).Name : null, deferrable, initiallyDeferred);
         }
 
         Identifier? oldTable = null;
         Identifier? newTable = null;
         if (statement.PgOptions?.TransitionRelations is { } relations)
         {
-            if (relations.Count == 0 || statement.TriggerTime != TriggerTime.After || constraint != null || events.Count != 1
+            if (target is PgView || relations.Count == 0 || statement.TriggerTime != TriggerTime.After || constraint != null || events.Count != 1
                 || events.OfType<TriggerEvent.Update>().Any(update => update.Columns != null))
             {
                 throw Invalid("REFERENCING with incompatible timing, events, UPDATE OF or CONSTRAINT");
+            }
+            if (quantifier == TriggerForEachType.Row && target is PgTable { PartitionBy: not null } or PgTable { PartitionOf: not null })
+            {
+                throw Invalid("row-level transition tables on partitioned tables or partitions");
             }
             foreach (PgTriggerTransitionRelation relation in relations)
             {
@@ -183,16 +228,24 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
             }
         }
 
-        return new PgTrigger(name, table.Name, statement.TriggerTime, events, function.Name,
+        Expression? when = null;
+        Expression? normalizedWhen = null;
+        if (statement.PgOptions?.When is { } predicate)
+        {
+            var whenNormalizer = new PgTriggerWhenNormalizer(_config, _normalizer, target as PgTable,
+                name, events, quantifier, statement.TriggerTime, source);
+            when = whenNormalizer.NormalizeExpressionNoFlatten(predicate);
+            normalizedWhen = whenNormalizer.NormalizeExpression(predicate);
+        }
+        return new PgTrigger(name, target.Name, statement.TriggerTime, events, function.Name,
             [.. execute.Arguments.Select(argument => ResolveArgument(argument, name, source))])
         {
             ForEachType = quantifier,
             ConstraintOptions = constraint,
             OldTransitionTable = oldTable,
             NewTransitionTable = newTable,
-            When = statement.PgOptions?.When is { } when
-                ? new PgTriggerWhenNormalizer(_config, _normalizer, table, name, events, quantifier, statement.TriggerTime, source)
-                    .NormalizeExpressionNoFlatten(when) : null
+            When = when,
+            NormalizedWhen = normalizedWhen
         };
     }
 
@@ -213,13 +266,22 @@ public class PgTriggerResolutionManager(PgConfig config, ComponentNormalizer nor
         };
     }
 
-    private PgTable ResolveTable(ObjectName name, SchemaIdentifier schema, SourceRef source)
+    private IHaveObjectIdentifierName ResolveRelation(ObjectName name, SchemaIdentifier schema, SourceRef source, bool tablesOnly = false)
     {
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
         {
             if (_tables.TryGetValue(candidate, out PgTable? table))
             {
                 return table;
+            }
+            if (!tablesOnly && _views.TryGetValue(candidate, out PgView? view))
+            {
+                return view;
+            }
+            if (_sourceManager.GetSourceRef(candidate) != null)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                    $"trigger {(tablesOnly ? "FROM" : "ON")} target {name}", name.Source ?? source);
             }
         }
         throw new SqlSyntaxException.TriggerRelationNotFound(name, name.Source ?? source);
