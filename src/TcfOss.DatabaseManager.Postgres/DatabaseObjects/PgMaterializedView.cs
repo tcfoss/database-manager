@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -18,6 +19,7 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
     public required Identifier Tablespace { get; init; }
     public SqlValueList<ObjectNameKvp> StorageParameters { get; init; } = [];
     public required bool WithData { get; init; }
+    public DatabaseComponentDict<PgIndex> Indexes { get; init; } = [];
 
     public bool Equals(PgMaterializedView? other)
     {
@@ -28,12 +30,13 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
             && AccessMethod == other.AccessMethod
             && Tablespace == other.Tablespace
             && StorageParameters.Equals(other.StorageParameters)
-            && WithData == other.WithData;
+            && WithData == other.WithData
+            && Indexes.Equals(other.Indexes);
     }
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, NormalizedBody ?? Body, OutputColumns, AccessMethod, Tablespace, StorageParameters, WithData);
+        return HashCode.Combine(Name, NormalizedBody ?? Body, OutputColumns, AccessMethod, Tablespace, StorageParameters, WithData, Indexes);
     }
 
     public PseudoTable ToPseudoTable()
@@ -55,6 +58,21 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return Body.GetReferencedItems(context);
+        foreach (ItemRef item in Body.GetReferencedItems(context))
+        {
+            yield return item;
+        }
+        foreach (PgIndex index in Indexes.Values)
+        {
+            foreach (ItemRef item in index.GetReferencedItems(Name, context))
+            {
+                yield return item;
+            }
+        }
+    }
+
+    public IEnumerable<CreateIndex> ToCreateIndexStatements(bool includeSchema, DifferFormatManager manager)
+    {
+        return Indexes.Values.Select(index => index.ToCreateStatement(Name, includeSchema, manager));
     }
 }

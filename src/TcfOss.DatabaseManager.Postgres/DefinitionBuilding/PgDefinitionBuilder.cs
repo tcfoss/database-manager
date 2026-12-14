@@ -31,7 +31,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private int _nextRoutineOrder;
     private readonly Dictionary<ObjectHandle, PgTableBuilder> _tableBuilders = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateView>> _views = [];
-    private readonly Dictionary<ObjectHandle, Declaration<CreateMaterializedView>> _materializedViews = [];
+    private readonly Dictionary<ObjectHandle, PreMaterializedView> _materializedViews = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateSequence>> _sequences = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
@@ -72,10 +72,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     {
                         throw new DefinitionException.TempView(view.Name.ToString(), sourceRef);
                     }
-                    AddViewDeclaration(view, activeSchemaId, sourceRef, _views);
+                    AddDeclaration(view, activeSchemaId, sourceRef, _views);
+                    RegisterViewRowType(view, activeSchemaId, sourceRef);
                     break;
                 case CreateMaterializedView materializedView:
-                    AddViewDeclaration(materializedView, activeSchemaId, sourceRef, _materializedViews);
+                    ObjectNameAndHandle materializedViewName = GetAndValidateName(materializedView, activeSchemaId, sourceRef);
+                    _materializedViews.Add(materializedViewName.Key, new PreMaterializedView(materializedViewName.Id, materializedView, sourceRef));
+                    SourceManager.RegisterObject(materializedViewName.Key, sourceRef);
+                    RegisterViewRowType(materializedView, activeSchemaId, sourceRef);
                     break;
                 case CreateDomain domain:
                     AddDeclaration(domain, activeSchemaId, sourceRef, _domains, PgNameScopes.Type);
@@ -154,11 +158,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
     }
 
-    private void AddViewDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchema, SourceRef source,
-        Dictionary<ObjectHandle, Declaration<TStatement>> declarations)
-        where TStatement : Statement, ICreateStatement
+    private void RegisterViewRowType(ICreateStatement statement, SchemaIdentifier activeSchema, SourceRef source)
     {
-        AddDeclaration(statement, activeSchema, source, declarations);
         ObjectNameAndHandle rowType = GetAndValidateName(statement, activeSchema, source, PgNameScopes.Type);
         SourceManager.RegisterObject(rowType.Key, source);
     }
@@ -377,7 +378,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         DatabaseObjectDict<PgCustomType> declaredTypes = GetCustomTypes(manager);
 
         var typeDefaultResolver = new PgTypeDefaultsResolver(Config, manager, declaredTypes, ComponentNormalizer, SourceManager);
-        DatabaseObjectDict<PgTable> tables = GetTables(manager, typeDefaultResolver);
+        ApplyIndexes();
+        DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
+            typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
+        ValidateBackingSequenceNames(tables);
         var sequenceBuilder = new PgSequenceBuilder(Config, ComponentNormalizer, tables, SourceManager);
         var sequences = new DatabaseObjectDict<PgSequence>(Config.NameHandling);
         foreach ((ObjectHandle handle, Declaration<CreateSequence> declaration) in _sequences)
@@ -426,7 +430,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return definition;
     }
 
-    private (DatabaseObjectDict<PgView> Views, DatabaseObjectDict<PgMaterializedView> MaterializedViews) GetViews(DatabaseObjectDict<PgTable> tables)
+    private (DatabaseObjectDict<PgView> Views, DatabaseObjectDict<PgMaterializedView> MaterializedViews) GetViews(
+        DatabaseObjectDict<PgTable> tables)
     {
         if (_views.Count == 0 && _materializedViews.Count == 0)
         {
@@ -441,7 +446,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             views.Add(handle, (view, query, declaration.SourceRef));
         }
         var materializedViews = new Dictionary<ObjectHandle, (PgMaterializedView View, Select Query, SourceRef Source)>();
-        foreach ((ObjectHandle handle, Declaration<CreateMaterializedView> declaration) in _materializedViews)
+        foreach ((ObjectHandle handle, PreMaterializedView declaration) in _materializedViews)
         {
             PgMaterializedView view = builder.Prepare(declaration.Statement, declaration.Name, declaration.SourceRef, out Select query);
             materializedViews.Add(handle, (view, query, declaration.SourceRef));
@@ -461,7 +466,22 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var materializedResult = new DatabaseObjectDict<PgMaterializedView>(Config.NameHandling);
         foreach ((ObjectHandle handle, (PgMaterializedView view, Select query, SourceRef source)) in materializedViews)
         {
-            materializedResult.Add(handle, builder.Normalize(view, query, GetSources(handle), source));
+            PgMaterializedView normalized = builder.Normalize(view, query, GetSources(handle), source);
+            List<(PgIndex Index, SourceRef Source)> declarations = _materializedViews[handle].Indexes;
+            if (declarations.Count > 0)
+            {
+                var indexes = new DatabaseComponentDict<PgIndex>(Config.NameHandling);
+                HashSet<string> columnNames = [.. normalized.OutputColumns.Select(column => column.Name)];
+                foreach ((PgIndex index, SourceRef indexSource) in declarations)
+                {
+                    PgTableBuildingHelper.ValidateIndexColumnReferences(index.Columns, index.IncludedColumns, index.Name,
+                        normalized.Name, columnNames, indexSource);
+                    PgTableBuildingHelper.ValidateIndexExpressions(index.Columns, index.Predicate, columnNames, Config.NameHandling, indexSource);
+                    indexes.Add(index.Name, index);
+                }
+                normalized = normalized with { Indexes = indexes };
+            }
+            materializedResult.Add(handle, normalized);
         }
         return (result, materializedResult);
 
@@ -537,21 +557,19 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         };
     }
 
-    private DatabaseObjectDict<PgTable> GetTables(PgTypeResolutionManager manager, PgTypeDefaultsResolver typeDefaultResolver)
-    {
-        ApplyIndexes();
-        DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
-            typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
-        ValidateBackingSequenceNames(tables);
-        return tables;
-    }
-
     private void ValidateBackingSequenceNames(DatabaseObjectDict<PgTable> tables)
     {
         var names = tables.Keys.ToHashSet();
         names.UnionWith(_sequences.Keys);
         names.UnionWith(_views.Keys);
         names.UnionWith(_materializedViews.Keys);
+        foreach (PreMaterializedView view in _materializedViews.Values)
+        {
+            foreach ((PgIndex index, _) in view.Indexes)
+            {
+                names.Add(ObjectHandle.Create(new ObjectIdentifier(index.Name.Name, view.Name.Schema, index.Name.QuoteStyle), Config.NameHandling));
+            }
+        }
         foreach (PgTable table in tables.Values)
         {
             foreach (Identifier index in table.Indexes.Values.Select(index => index.Name)
@@ -646,22 +664,34 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private void ApplyIndexes()
     {
-        foreach ((CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source) pending in _pendingIndexes)
+        var normalizer = new PgIndexNormalizer(ComponentNormalizer, new PgExpressionNormalizer(Config, ComponentNormalizer));
+        foreach ((CreateIndex statement, SchemaIdentifier schema, SourceRef source) in _pendingIndexes)
         {
-            CreateIndex statement = pending.Statement;
-            PgTableBuilder? tableBuilder = null;
-            foreach (ObjectHandle handle in Config.GetCandidateHandles(statement.TableName, pending.Schema))
+            ApplyIndex(statement, schema, source);
+        }
+        void ApplyIndex(CreateIndex statement, SchemaIdentifier schema, SourceRef source)
+        {
+            foreach (ObjectHandle handle in Config.GetCandidateHandles(statement.TableName, schema))
             {
-                if (_tableBuilders.TryGetValue(handle, out tableBuilder))
+                if (_tableBuilders.TryGetValue(handle, out PgTableBuilder? tableBuilder))
                 {
-                    break;
+                    tableBuilder.AddIndex(statement, source);
+                    return;
+                }
+                if (_materializedViews.TryGetValue(handle, out PreMaterializedView? view))
+                {
+                    PgIndex index = normalizer.NormalizeIndex(statement, view.Name, Config.AttributeDefaults.IndexMethod,
+                        Config.ServerDefaults, Config.NameHandling, source, RegisterRelationName);
+                    view.Indexes.Add((index, source));
+                    return;
+                }
+                if (_views.ContainsKey(handle) || _sequences.ContainsKey(handle))
+                {
+                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                        $"CREATE INDEX on unsupported relation {statement.TableName}", source);
                 }
             }
-            if (tableBuilder == null)
-            {
-                throw new SqlSyntaxException.CreateIndexUnknownTable(ObjectIdentifier.FromObjectName(statement.TableName, pending.Schema, null), pending.Source);
-            }
-            tableBuilder.AddIndex(statement, pending.Source);
+            throw new SqlSyntaxException.CreateIndexUnknownTable(ObjectIdentifier.FromObjectName(statement.TableName, schema, null), source);
         }
     }
 
@@ -699,7 +729,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             }
 
             RoutineParameterDirection direction = parameter.Direction ?? defaultDirection ?? RoutineParameterDirection.In;
-            Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault);
+            Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault, sourceRef);
 
             bool isInput = direction != RoutineParameterDirection.Out;
             DataType? variadicElementType = null;
@@ -750,14 +780,14 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return result;
     }
 
-    private static Expression? ResolveRoutineParameterDefault(ParameterDefault? parameterDefault)
+    private static Expression? ResolveRoutineParameterDefault(ParameterDefault? parameterDefault, SourceRef sourceRef)
     {
         return parameterDefault switch
         {
             ParameterDefault.ExpressionDefault expression => expression.Expression,
             ParameterDefault.ValueDefault value => new LiteralValue(value.Value),
             null => null,
-            _ => throw new NotImplementedException()
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "routine parameter default", sourceRef)
         };
     }
 
@@ -846,5 +876,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     protected override List<PseudoTable> GetPseudoTables()
     {
         return [.. _tableBuilders.Values.Select(table => table.ToPseudoTable())];
+    }
+
+    private sealed record PreMaterializedView(
+        ObjectIdentifier Name,
+        CreateMaterializedView Statement,
+        SourceRef SourceRef)
+    {
+        public List<(PgIndex Index, SourceRef Source)> Indexes { get; } = [];
     }
 }

@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 
@@ -69,6 +70,30 @@ public record PgIndex(SqlValueList<PgKeyPart> Columns)
             options.Add(new StatementIndexOption.PgDeduplicateItems(deduplicate));
         }
         return options.Count == 0 ? null : options;
+    }
+
+    internal IEnumerable<ItemRef> GetReferencedItems(ObjectIdentifier target, ReferencedItemsManager context)
+    {
+        using (context.Enter(ReferencedItemsContext.CreateIndexTable))
+        {
+            ItemRef? relation = context.CreateObjectRef(target.ToObjectName(2));
+            if (relation != null)
+            {
+                yield return relation;
+            }
+        }
+        using (context.Enter(ReferencedItemsContext.CreateIndexExpression))
+        {
+            IEnumerable<Expression> expressions = Columns.OfType<PgKeyPart.IndexExpression>().Select(key => key.Expression);
+            if (Predicate != null)
+            {
+                expressions = expressions.Append(Predicate);
+            }
+            foreach (ItemRef item in expressions.SelectMany(expression => expression.GetReferencedItems(context)).OfType<ItemRef.ObjectNameRef>())
+            {
+                yield return item;
+            }
+        }
     }
 
     public CreateIndex ToCreateStatement(ObjectIdentifier table, bool includeSchema, DifferFormatManager manager)

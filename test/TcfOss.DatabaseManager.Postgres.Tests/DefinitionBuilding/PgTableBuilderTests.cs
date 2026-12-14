@@ -75,7 +75,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         statement = statement with { Constraints = [new StatementTableConstraint.Standard(primaryKey.Columns, new Identifier("ix"))] };
         var builder = CreateBuilder();
 
-        Assert.Throws<NotImplementedException>(() => builder.ApplyCreateTable(statement));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ApplyCreateTable(statement));
     }
 
     [Theory]
@@ -113,7 +113,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         statement = statement with { TableOptions = [new TestTableOption()] };
         var builder = CreateBuilder();
 
-        Assert.Throws<NotImplementedException>(() => builder.ApplyCreateTable(statement));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ApplyCreateTable(statement));
     }
 
     [Fact]
@@ -358,7 +358,9 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [Theory]
     [InlineData("CREATE INDEX ix ON items (id DESC)")]
     [InlineData("CREATE INDEX ix ON items ((id + 1))")]
-    public void AddPrimaryKey_RejectsNonColumnKeyPartsWithSourcedSyntaxError(string sql)
+    [InlineData("CREATE INDEX ix ON items (id NULLS LAST)")]
+    [InlineData("CREATE INDEX ix ON items (id int4_ops)")]
+    public void AddPrimaryKey_RejectsUnsupportedKeyPartsWithSourcedSyntaxError(string sql)
     {
         var index = Assert.IsType<CreateIndex.Standard>(ParseStatement(sql));
         var constraint = new StatementTableConstraint.PrimaryKey(index.Columns, new Identifier("pk"));
@@ -422,19 +424,25 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [Fact]
     public void CheckExpressions_RejectExternalScopesAtAddTime()
     {
-        var builder = CreateBuilder();
+        var source = new SourceRef(4, 10, 20);
+        var builder = CreateBuilder(source);
         var statement = Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items (id INT, CONSTRAINT ck CHECK (other.id > 0))"));
 
-        Assert.Throws<NotImplementedException>(() => builder.AddIndexOrConstraint(Assert.Single(statement.Constraints), null));
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddIndexOrConstraint(Assert.Single(statement.Constraints), null));
+        Assert.Equal(source, error.ObjectSourceRef);
+        Assert.Contains("other", error.Clause);
     }
 
     [Fact]
     public void IndexExpressions_RejectExternalScopesAtAddTime()
     {
+        var source = new SourceRef(4, 10, 20);
         var builder = CreateBuilder();
         var statement = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items ((other.id + 1))"));
 
-        Assert.Throws<NotImplementedException>(() => builder.AddIndex(statement, null));
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddIndex(statement, source));
+        Assert.Equal(source, error.ObjectSourceRef);
+        Assert.Contains("other", error.Clause);
     }
 
     [Theory]
@@ -701,8 +709,8 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         var expression = new LiteralValue(new Value.Number("1", false));
 
-        Assert.Throws<NotImplementedException>(() => builder.AddColumn(new StatementColumn.MsComputed(new Identifier("computed"), expression, []), null));
-        Assert.Throws<NotImplementedException>(() => builder.AddColumn(new StatementColumn.Typed(new Identifier("id"), new DataType.Int(), [new StatementColumnOption.AutoIncrement()]), null));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddColumn(new StatementColumn.MsComputed(new Identifier("computed"), expression, []), null));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.AddColumn(new StatementColumn.Typed(new Identifier("id"), new DataType.Int(), [new StatementColumnOption.AutoIncrement()]), null));
     }
 
     [Theory]
@@ -728,7 +736,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     {
         var index = new CreateIndex.FullText([new StatementKeyPart.Column(new Identifier("id"))], new Identifier("ix"), new ObjectName(new Identifier("items")));
 
-        Assert.Throws<NotSupportedException>(() => CreateBuilder().AddIndex(index, null));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => CreateBuilder().AddIndex(index, null));
     }
 
     [Theory]
@@ -805,7 +813,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         var table = Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (id INT, CONSTRAINT ck CHECK ({reference} > 0))"));
 
-        Assert.Throws<NotImplementedException>(() => builder.ApplyCreateTable(table));
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ApplyCreateTable(table));
     }
 
     [Fact]
@@ -1228,7 +1236,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var builder = CreateBuilder();
         var statement = Assert.IsType<CreateTable>(ParseStatement("CREATE TABLE items PARTITION OF parent DEFAULT"));
 
-        Assert.Throws<NotImplementedException>(() =>
+        Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() =>
             builder.ApplyCreateTable(statement with { TableOptions = [new TestTableOption()] }));
     }
 

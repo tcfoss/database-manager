@@ -24,6 +24,7 @@ public class PgCommentResolutionManager(
     private readonly PgDefinition _definition = definition;
     private readonly PgRoutineReferenceResolver _routineReferenceResolver = routineReferenceResolver;
     private readonly SourceManager _sourceManager = sourceManager;
+    private Dictionary<ObjectHandle, ObjectIdentifier>? _indexNames;
 
     public PgCommentTarget Resolve(PgStatementCommentTarget target, SchemaIdentifier schema, SourceRef source)
     {
@@ -138,19 +139,10 @@ public class PgCommentResolutionManager(
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Type, identity.Name);
             }
-            if (target.ObjectType == PgCommentObjectType.Index)
+            if (target.ObjectType == PgCommentObjectType.Index
+                && (_indexNames ??= BuildIndexLookup()).TryGetValue(candidate, out ObjectIdentifier? indexName))
             {
-                foreach (PgTable indexedTable in _definition.Tables.Values)
-                {
-                    foreach (PgIndex index in indexedTable.Indexes.Values)
-                    {
-                        var indexName = new ObjectIdentifier(index.Name.Name, indexedTable.Name.Schema, index.Name.QuoteStyle);
-                        if (ObjectHandle.Create(indexName, _config.NameHandling) == candidate)
-                        {
-                            return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Index, indexName);
-                        }
-                    }
-                }
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.Index, indexName);
             }
             if (isType
                 ? _sourceManager.GetSourceRef(typeCandidate) != null || _definition.TypeIdentities.ContainsKey(typeCandidate)
@@ -160,6 +152,23 @@ public class PgCommentResolutionManager(
             }
         }
         throw new SqlSyntaxException.SelectIdentifierNotFound(target.ToSql(), source);
+    }
+
+    private Dictionary<ObjectHandle, ObjectIdentifier> BuildIndexLookup()
+    {
+        var result = new Dictionary<ObjectHandle, ObjectIdentifier>();
+        IEnumerable<(SchemaIdentifier Schema, DatabaseComponentDict<PgIndex> Indexes)> relations =
+            _definition.Tables.Values.Select(table => (table.Name.Schema, table.Indexes))
+                .Concat(_definition.MaterializedViews.Values.Select(view => (view.Name.Schema, view.Indexes)));
+        foreach ((SchemaIdentifier schema, DatabaseComponentDict<PgIndex> indexes) in relations)
+        {
+            foreach (PgIndex index in indexes.Values)
+            {
+                var name = new ObjectIdentifier(index.Name.Name, schema, index.Name.QuoteStyle);
+                result.Add(ObjectHandle.Create(name, _config.NameHandling), name);
+            }
+        }
+        return result;
     }
 
     private PgCommentTarget.Routine ResolveRoutine(PgStatementCommentTarget.Routine target, SchemaIdentifier schema, SourceRef source)

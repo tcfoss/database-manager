@@ -2073,6 +2073,7 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("", "(id DESC)", "(id DESC NULLS FIRST)")]
     [InlineData("", "USING hash (id)", "USING hash (id) WITH (fillfactor = 75)")]
     [InlineData("", "USING gist (label)", "USING gist (label) WITH (fillfactor = 90, buffering = auto)")]
+    [InlineData("", "USING custom_method (id)", "USING CUSTOM_METHOD (id)")]
     public void Indexes_CompareOmittedAndExplicitDefaultsEqually(string kind, string omitted, string explicitDefaults)
     {
         var left = CreateBuilder();
@@ -3252,6 +3253,23 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var exception = Assert.Throws<SqlSyntaxException.CreateIndexUnknownTable>(builder.ToDefinition);
 
         Assert.Equal(30, exception.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Indexes_DoNotSkipAnUnsupportedRelationEarlierInSearchPath()
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("public"), new Identifier("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW items AS SELECT 1 AS id;
+            CREATE TABLE app.items (id INT);
+            """), GetSchema(), 0);
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement("CREATE INDEX ix ON items (id)"));
+        builder.ProcessStatements([index], GetSchema(), 1);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+        Assert.Equal(new SourceRef(1, index.Meta.Start!.Value, index.Meta.End!.Value), error.ObjectSourceRef);
+        Assert.Contains("CREATE INDEX on unsupported relation", error.Clause);
     }
 
     [Fact]
@@ -8292,6 +8310,81 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         CreateMaterializedView statement = summary.ToCreateStatement(includeSchema: true);
         Assert.Equal("total", Assert.Single(statement.Columns!).Name);
         Assert.Contains("SELECT amount + 1 FROM source_view WITH NO DATA", statement.ToSql());
+    }
+
+    [Fact]
+    public void MaterializedViews_RoundTripStandaloneIndexesOnOutputColumns()
+    {
+        var config = PgTestConfig.GetTestConfig(searchPath: [new Identifier("public"), new Identifier("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE UNIQUE INDEX ux ON summary ("Total") INCLUDE (label) NULLS NOT DISTINCT;
+            CREATE INDEX ix ON summary (lower(label)) WHERE "Total" > 0;
+            COMMENT ON INDEX ix IS 'summary label index';
+            CREATE TABLE app.summary ("Total" INT, label TEXT);
+            CREATE MATERIALIZED VIEW summary ("Total", label) AS SELECT amount, title FROM items WITH NO DATA;
+            CREATE TABLE items (amount INT, title TEXT);
+            """), GetSchema(), 0);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgMaterializedView view = definition.MaterializedViews.GetEntry("summary");
+        Assert.Empty(definition.Tables.GetEntry("summary", "app").Indexes);
+        PgIndex unique = Assert.Single(view.Indexes.Values, index => index.Unique);
+        Assert.True(unique.NullsNotDistinct);
+        Assert.Equal("Total", Assert.IsType<PgKeyPart.Column>(Assert.Single(unique.Columns)).Name.Name);
+        Assert.Equal("label", Assert.Single(unique.IncludedColumns!.Columns).Name);
+        var comment = Assert.Single(definition.Comments);
+        Assert.Equal("summary label index", comment.Value);
+        Assert.Equal("""COMMENT ON INDEX "public"."ix" IS 'summary label index'""",
+            new CommentOn(comment.Key.ToStatementTarget(), new Value.SingleQuotedString(comment.Value)).ToSql());
+
+        string createView = view.ToCreateStatement(true).ToSql();
+        string[] createIndexes = [.. view.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager()).Select(statement => statement.ToSql())];
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements($"CREATE TABLE items (amount INT, title TEXT); {createView}"), GetSchema(), 1);
+        Assert.NotEqual(view, rebuilt.ToDefinition().MaterializedViews.GetEntry("summary"));
+
+        rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", new[] { $"CREATE TABLE items (amount INT, title TEXT); {createView}" }
+            .Concat(createIndexes))), GetSchema(), 2);
+        PgMaterializedView roundTripped = rebuilt.ToDefinition().MaterializedViews.GetEntry("summary");
+        Assert.Equal(view, roundTripped);
+        Assert.Equal(view.GetHashCode(), roundTripped.GetHashCode());
+    }
+
+    [Theory]
+    [InlineData("(total)", typeof(SqlSyntaxException.IndexColumnNotFound))]
+    [InlineData("""("Total") INCLUDE (amount)""", typeof(SqlSyntaxException.IndexColumnNotFound))]
+    [InlineData("(abs(amount))", typeof(SqlSyntaxException.SelectIdentifierNotFound))]
+    [InlineData("""("Total") WHERE amount > 0""", typeof(SqlSyntaxException.SelectIdentifierNotFound))]
+    public void MaterializedViews_RejectIndexesThatReferenceMissingOutputColumns(string indexClause, Type errorType)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE MATERIALIZED VIEW summary ("Total") AS SELECT amount FROM items;
+            CREATE TABLE items (amount INT);
+            """), GetSchema(), 0);
+        var index = Assert.IsType<CreateIndex.Standard>(ParseStatement($"CREATE INDEX ix ON summary {indexClause}"));
+        builder.ProcessStatements([index], GetSchema(), 1);
+
+        var error = Assert.ThrowsAny<SqlSyntaxException>(builder.ToDefinition);
+        Assert.IsType(errorType, error);
+        Assert.Equal(new SourceRef(1, index.Meta.Start!.Value, index.Meta.End!.Value), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("CREATE SEQUENCE ix")]
+    [InlineData("CREATE TABLE items (id INT GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME ix))")]
+    public void MaterializedViews_IndexNamesShareTheRelationNamespace(string conflictingRelation)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE INDEX ix ON summary (id);
+            CREATE MATERIALIZED VIEW summary AS SELECT 1 AS id;
+            {conflictingRelation}
+            """), GetSchema(), 1);
+
+        Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
     }
 
     [Theory]

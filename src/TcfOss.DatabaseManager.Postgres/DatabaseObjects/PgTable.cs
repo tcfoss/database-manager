@@ -165,20 +165,9 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
         }
         foreach (PgIndex index in Indexes.Values)
         {
-            using (context.Enter(ReferencedItemsContext.CreateIndexTable))
+            foreach (ItemRef item in index.GetReferencedItems(Name, context))
             {
-                ItemRef? table = context.CreateObjectRef(Name.ToObjectName(2));
-                if (table != null)
-                {
-                    yield return table;
-                }
-            }
-            using (context.Enter(ReferencedItemsContext.CreateIndexExpression))
-            {
-                foreach (ItemRef item in GetExpressionReferences(GetIndexExpressions(index.Columns, index.Predicate), context))
-                {
-                    yield return item;
-                }
+                yield return item;
             }
         }
     }
