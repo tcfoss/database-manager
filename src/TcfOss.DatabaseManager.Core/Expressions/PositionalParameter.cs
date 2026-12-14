@@ -25,6 +25,10 @@ public record PositionalParameter(int Number) : Expression
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        yield break;
+        ItemRef? item = context.CreateParameterRef(this);
+        if (item != null)
+        {
+            yield return item;
+        }
     }
 }

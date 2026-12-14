@@ -69,6 +69,10 @@ public record PgForeach(SqlValueList<ObjectName> Targets, Expression ArrayExpres
         {
             yield return item;
         }
+        foreach (ItemRef item in context.GetLocalTargetReferences(Targets))
+        {
+            yield return item;
+        }
         foreach (Statement statement in Statements)
         {
             foreach (ItemRef item in statement.GetReferencedItems(context))

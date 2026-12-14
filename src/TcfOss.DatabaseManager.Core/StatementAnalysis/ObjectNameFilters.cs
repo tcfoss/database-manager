@@ -16,10 +16,12 @@ public enum ObjectNameFilters
     Variable = 1 << 9,
     Event = 1 << 10,
     BuiltInFunction = 1 << 11,
+    Parameter = 1 << 12,
+    RecordField = 1 << 13,
 
     // Combination flags
     AnyObject = Table | View | Function | Procedure | Event,
     AnyColumn = TableColumn | ViewColumn | DerivedColumn,
     Derived = DerivedTable | DerivedColumn,
-    All = Unknown | Table | TableColumn | View | ViewColumn | DerivedTable | DerivedColumn | Function | Procedure | Variable | Event | BuiltInFunction,
+    All = Unknown | Table | TableColumn | View | ViewColumn | DerivedTable | DerivedColumn | Function | Procedure | Variable | Event | BuiltInFunction | Parameter | RecordField,
 }

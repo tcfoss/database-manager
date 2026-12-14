@@ -1,10 +1,11 @@
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record SelectInto() : IWriteSql
+public closed record SelectInto() : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public virtual void FormatSql(SqlTextWriter writer, FormatManager manager)
@@ -12,8 +13,12 @@ public abstract record SelectInto() : IWriteSql
         writer.Write(manager.Indent);
         ToSql(writer);
     }
+    public virtual IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+    {
+        return [];
+    }
 
-    public record SelectIntoTable(ObjectName Name) : SelectInto
+    public sealed record SelectIntoTable(ObjectName Name) : SelectInto
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -27,7 +32,7 @@ public abstract record SelectInto() : IWriteSql
         }
     }
 
-    public record SelectIntoVariables(SqlValueList<Identifier> Variables) : SelectInto
+    public sealed record SelectIntoVariables(SqlValueList<Identifier> Variables) : SelectInto
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -48,7 +53,7 @@ public abstract record SelectInto() : IWriteSql
         }
     }
 
-    public record PgVariables(SqlValueList<ObjectName> Targets) : SelectInto
+    public sealed record PgVariables(SqlValueList<ObjectName> Targets) : SelectInto
     {
         public bool Strict { get; init; }
 
@@ -63,14 +68,18 @@ public abstract record SelectInto() : IWriteSql
             writer.WriteSqlI(Strict ? "INTO STRICT " : "INTO ");
             writer.FormatDelimited(Targets, manager);
         }
+
+        public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+        {
+            return context.GetLocalTargetReferences(Targets);
+        }
     }
 
-    public record SelectIntoFile(string FilePath) : SelectInto
+    public sealed record SelectIntoFile(string FilePath) : SelectInto
     {
         public override void ToSql(SqlTextWriter writer)
         {
             writer.WriteSql($"INTO OUTFILE '{FilePath}'");
         }
     }
-
 }

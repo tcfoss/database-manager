@@ -66,6 +66,13 @@ public record SubVariableDeclaration(Identifier Name, DataTypeReference DataType
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return Default?.GetReferencedItems(context) ?? [];
+        foreach (ItemRef item in Default?.GetReferencedItems(context) ?? [])
+        {
+            yield return item;
+        }
+        if (context.HasLocalScope)
+        {
+            context.AddScopedLocal(Name);
+        }
     }
 }

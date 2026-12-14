@@ -138,6 +138,12 @@
     <data name="Err_Syntax_DuplicateObject" xml:space="preserve">
         <value>The database object name '{0}' is used more than once.</value>
     </data>
+    <data name="Err_Syntax_DuplicateProceduralName" xml:space="preserve">
+        <value>The procedural name '{0}' is declared more than once in the same scope.</value>
+    </data>
+    <data name="Err_Syntax_AmbiguousProceduralName" xml:space="preserve">
+        <value>The reference '{0}' is ambiguous between a procedural name and a query column. Qualify the reference to distinguish them.</value>
+    </data>
     <data name="Err_Syntax_AmbiguousRoutine" xml:space="preserve">
         <value>The routine reference '{0}' matches multiple overloads. Specify the input parameter types.</value>
     </data>

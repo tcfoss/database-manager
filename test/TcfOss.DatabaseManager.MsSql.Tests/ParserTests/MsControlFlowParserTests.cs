@@ -70,7 +70,8 @@ public class MsControlFlowParserTests : ParserTestsBase<MsLexer, MsParser>
     {
         var statement = Assert.IsType<While.Ms>(ParseStatement(text));
 
-        var references = statement.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.Variable })
+        var references = statement.GetReferencedItems(new ReferencedItemsManager
+        { Filters = ObjectNameFilters.Variable, BlockScopedVariables = false })
             .SelectMany(item => item.Identifiers)
             .Select(identifier => identifier.Name)
             .ToArray();

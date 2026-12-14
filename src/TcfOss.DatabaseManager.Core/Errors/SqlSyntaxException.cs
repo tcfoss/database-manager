@@ -213,6 +213,18 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_InvalidPartitionDefinition);
     }
 
+    public class AmbiguousProceduralName(ObjectName name, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_AmbiguousProceduralName);
+    }
+
+    public class DuplicateProceduralName(Identifier name, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_DuplicateProceduralName);
+    }
+
     public class ViewNonUniqueReferenceName(string identifier, SourceRef? sourceRef = null)
         : SqlSyntaxException(s_compositeFormat.Apply(identifier), sourceRef)
     {

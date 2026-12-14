@@ -3,9 +3,12 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -17,10 +20,15 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public PgRoutineOptions.Function? Options { get; init; }
 
+    public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+    {
+        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, Body, context);
+    }
+
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {
         return new CreateFunction(Name.ToObjectName(includeSchema ? 2 : 1),
-            [.. Parameters.Select(parameter => parameter.ToStatementParameter())], ReturnType.ToStatementReturn(), Body)
+            Parameters.Map<StatementRoutineParameter>(parameter => parameter.ToStatementParameter()), ReturnType.ToStatementReturn(), Body)
         {
             PgOptionsBeforeBody = Options?.ToStatementOptions(),
             PgOptionsAfterBody = [],

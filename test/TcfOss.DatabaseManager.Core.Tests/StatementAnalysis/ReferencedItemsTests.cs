@@ -1302,6 +1302,43 @@ public class ReferencedItemsTests
         Assert.Equal(["app.condition", "app.step"], names);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ColumnNames_UseNameHandlingIndependentlyOfLocalScopes(bool blockScopedVariables)
+    {
+        var schema = new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
+        var table = new PseudoTable("items", new ObjectIdentifier("items", schema),
+            ["value", "Value"], PseudoTableType.Table);
+        var manager = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            BlockScopedVariables = blockScopedVariables,
+            Filters = ObjectNameFilters.All,
+            PseudoTables = new PseudoTableSet(schema, [table], [[table]])
+        };
+
+        var unquoted = new SingleIdentifier(new Identifier("VALUE"));
+        var quoted = new SingleIdentifier(new Identifier("Value", QuoteStyle.Ansi));
+
+        using ReferencedItemsManager.ContextScope context = manager.Enter(ReferencedItemsContext.SelectItem);
+
+        ItemRef? before = manager.CreateItemRef(unquoted);
+        Assert.NotNull(before);
+        Assert.Equal(ItemType.TableColumn, before.Type);
+        Assert.Equal("value", before.ColumnIdentifier?.Name);
+        Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+
+        using (manager.EnterLocalScope())
+        {
+            Assert.Equal(before, manager.CreateItemRef(unquoted));
+            Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+        }
+
+        Assert.Equal(before, manager.CreateItemRef(unquoted));
+        Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+    }
+
     // ===== Parse helpers =====
 
     public static Expression ParseExpression(string sql)

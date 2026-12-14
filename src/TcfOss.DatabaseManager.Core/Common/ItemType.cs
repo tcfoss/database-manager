@@ -14,5 +14,7 @@ public enum ItemType
     Trigger,
     Variable,
     Event,
-    BuiltInFunction
+    BuiltInFunction,
+    Parameter,
+    RecordField
 }

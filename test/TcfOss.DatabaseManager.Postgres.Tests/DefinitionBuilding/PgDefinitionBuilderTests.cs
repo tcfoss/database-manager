@@ -16,20 +16,17 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
-using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
-using TcfOss.DatabaseManager.Postgres.Lexing;
-using TcfOss.DatabaseManager.Postgres.Parsing;
 using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DefinitionBuilding;
 
-public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
+public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 {
     [Fact]
     public void ProcessStatements_CollectsForwardReferencesWithoutResolvingThem()
@@ -9070,10 +9067,6 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(264, error.ObjectSourceRef?.SourceId);
     }
 
-    private static SchemaIdentifier GetSchema()
-    {
-        return new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
-    }
 
     private static void AddBaseTypeIo(PgDefinitionBuilder builder, string type, string input, string output)
     {
@@ -9089,17 +9082,4 @@ public class PgDefinitionBuilderTests : ParserTestsBase<PgLexer, PgParser>
             definition.Functions.Values.Select(function => function.ToCreateStatement(true).ToSql()))), GetSchema(), 0);
     }
 
-    private static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null)
-    {
-        return new PgDefinitionBuilder(PgTestConfig.GetTestConfig(), sourceManager ?? new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
-    }
-
-    private sealed class NameInspectingBuilder(PgConfig config)
-        : PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance)
-    {
-        public ObjectNameAndHandle GetName(CreateTable table, SchemaIdentifier schema)
-        {
-            return GetAndValidateName(table, schema, null);
-        }
-    }
 }

@@ -55,7 +55,21 @@ public record PgFor(SqlValueList<ObjectName> Targets, PgForSource Source, SqlVal
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
+        return GetReferencedItems(context, null);
+    }
+
+    public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context, Identifier? label)
+    {
         foreach (ItemRef item in Source.GetReferencedItems(context))
+        {
+            yield return item;
+        }
+        using ReferencedItemsManager.LocalScope scope = context.EnterLocalScope(label);
+        if (Source is PgForSource.Range or PgForSource.Cursor && Targets is [{ Values: [var name] }])
+        {
+            context.AddScopedLocal(name);
+        }
+        foreach (ItemRef item in context.GetLocalTargetReferences(Targets))
         {
             yield return item;
         }
