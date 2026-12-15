@@ -10,7 +10,7 @@ namespace TcfOss.DatabaseManager.Core.Statements;
 
 public record CreatePolicy(Identifier Name, ObjectName Table) : Statement
 {
-    public bool Restrictive { get; init; }
+    public PgPolicyMode? Mode { get; init; }
     public PgPolicyCommand Command { get; init; } = PgPolicyCommand.All;
     public SqlValueList<Account>? Roles { get; init; }
     public Expression? Using { get; init; }
@@ -100,9 +100,9 @@ public record CreatePolicy(Identifier Name, ObjectName Table) : Statement
 
     private void WriteOptions(SqlTextWriter writer)
     {
-        if (Restrictive)
+        if (Mode != null)
         {
-            writer.Write(" AS RESTRICTIVE");
+            writer.WriteSql($" AS {Mode}");
         }
         if (Command != PgPolicyCommand.All)
         {

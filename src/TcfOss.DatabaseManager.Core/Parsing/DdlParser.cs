@@ -1654,16 +1654,7 @@ public class DdlParser
         state.ExpectKeyword(Keyword.ON);
         ObjectName table = _parseObjectName(state);
 
-        bool restrictive = false;
-        if (state.ParseKeyword(Keyword.AS))
-        {
-            Keyword mode = state.ParseKeywordsAny(Keyword.RESTRICTIVE, Keyword.PERMISSIVE);
-            if (mode == Keyword.undefined)
-            {
-                throw state.ExpectedException("RESTRICTIVE", "PERMISSIVE");
-            }
-            restrictive = mode == Keyword.RESTRICTIVE;
-        }
+        PgPolicyMode? mode = state.ParseKeyword(Keyword.AS) ? state.ParseStringEnum<PgPolicyMode>() : null;
 
         PgPolicyCommand command = PgPolicyCommand.All;
         if (state.ParseKeyword(Keyword.FOR))
@@ -1688,7 +1679,7 @@ public class DdlParser
 
         return new CreatePolicy(name, table)
         {
-            Restrictive = restrictive,
+            Mode = mode,
             Command = command,
             Roles = roles,
             Using = usingExpression,

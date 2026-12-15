@@ -30,7 +30,7 @@ public sealed record PgPolicy(Identifier Name, bool Restrictive, PgPolicyCommand
     {
         return new CreatePolicy(Name, table)
         {
-            Restrictive = Restrictive,
+            Mode = Restrictive ? PgPolicyMode.Restrictive : null,
             Command = Command,
             Roles = Roles.Count == 0 ? null : Roles,
             Using = Using,

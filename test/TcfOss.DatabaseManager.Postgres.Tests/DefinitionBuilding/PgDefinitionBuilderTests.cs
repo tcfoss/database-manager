@@ -87,6 +87,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER TABLE items ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES app.parents (id) NOT VALID")]
     [InlineData("ALTER TABLE items ADD UNIQUE USING INDEX items_idx, ADD COLUMN label TEXT")]
     [InlineData("ALTER TABLE IF EXISTS items ADD UNIQUE USING INDEX items_idx")]
+    [InlineData("ALTER TABLE ONLY items OWNER TO writer")]
+    [InlineData("ALTER VIEW IF EXISTS items OWNER TO writer")]
+    [InlineData("ALTER SEQUENCE IF EXISTS ids OWNER TO writer")]
+    [InlineData("ALTER MATERIALIZED VIEW IF EXISTS summary OWNER TO writer")]
     [InlineData("ALTER TABLE items ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
@@ -209,8 +213,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(table, rebuilt.ToDefinition().Tables.GetEntry("items"));
     }
 
-    [Fact]
-    public void DeclarativeAlters_RoundTripOwnersOfViewsSequencesAndTypes()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclarativeAlters_RoundTripOwnersOfViewsSequencesAndTypes(bool includeSchema)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
@@ -238,10 +244,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
         Statement[] emitted =
         [
-            view.ToCreateStatement(true, manager), view.ToAlterOwnerStatement(true)!,
-            mv.ToCreateStatement(true, manager), mv.ToAlterOwnerStatement(true)!,
-            sequence.ToCreateStatement(true, manager), sequence.ToAlterOwnerStatement(true)!,
-            .. types.SelectMany<PgCustomType, Statement>(type => [type.ToCreateStatement(true, manager), type.ToAlterOwnerStatement(true)!])
+            view.ToCreateStatement(includeSchema, manager), view.ToAlterOwnerStatement(includeSchema)!,
+            mv.ToCreateStatement(includeSchema, manager), mv.ToAlterOwnerStatement(includeSchema)!,
+            sequence.ToCreateStatement(includeSchema, manager), sequence.ToAlterOwnerStatement(includeSchema)!,
+            .. types.SelectMany<PgCustomType, Statement>(type => [type.ToCreateStatement(includeSchema, manager), type.ToAlterOwnerStatement(includeSchema)!])
         ];
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 33);
@@ -250,6 +256,47 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(definition.MaterializedViews, roundTripped.MaterializedViews);
         Assert.Equal(definition.Sequences, roundTripped.Sequences);
         Assert.Equal(definition.CustomTypes, roundTripped.CustomTypes);
+    }
+
+    [Fact]
+    public void DeclarativeAlters_OmittedOwnersDoNotEmitAlterStatements()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE VIEW v AS SELECT 1 AS id;
+            CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
+            CREATE SEQUENCE seq;
+            CREATE TYPE mood AS ENUM ('ok');
+            CREATE DOMAIN amount AS INT
+            """), GetSchema(), 33);
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Null(definition.Tables.GetEntry("items").ToAlterStateStatement(true));
+        Assert.Null(definition.Views.GetEntry("v").ToAlterOwnerStatement(true));
+        Assert.Null(definition.MaterializedViews.GetEntry("mv").ToAlterOwnerStatement(true));
+        Assert.Null(definition.Sequences.GetEntry("seq").ToAlterOwnerStatement(true));
+        Assert.All(definition.CustomTypes.Values, type => Assert.Null(type.ToAlterOwnerStatement(true)));
+    }
+
+    [Theory]
+    [InlineData("TR", "OF", true, false)]
+    [InlineData("YE", "FAL", true, false)]
+    [InlineData("N", "1", false, true)]
+    [InlineData("0", "ON", false, true)]
+    public void DeclarativeAlters_PreserveViewSecurityOptionsWhenSettingOwner(
+        string barrier, string invoker, bool expectedBarrier, bool expectedInvoker)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            ALTER VIEW v OWNER TO writer;
+            CREATE VIEW v WITH (security_barrier = '{barrier}', security_invoker = '{invoker}') AS SELECT 1 AS id
+            """), GetSchema(), 33);
+        PgView view = builder.ToDefinition().Views.GetEntry("v");
+
+        Assert.Equal("writer", view.Owner?.Name);
+        Assert.Equal(expectedBarrier, view.SecurityBarrier);
+        Assert.Equal(expectedInvoker, view.SecurityInvoker);
     }
 
     [Theory]
@@ -272,11 +319,145 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
+    [InlineData("PRIMARY KEY")]
+    [InlineData("UNIQUE")]
+    public void DeclarativeAlters_ResolveReplicaIdentityUsingNamedInlineConstraintIndex(string constraint)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            ALTER TABLE items REPLICA IDENTITY USING INDEX IX;
+            CREATE TABLE items (id INT NOT NULL, CONSTRAINT ix {constraint} (id))
+            """), GetSchema(), 34);
+
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+        Assert.Equal("ix", Assert.IsType<PgReplicaIdentity.UsingIndex>(table.ReplicaIdentity).Index.Name);
+        Assert.Contains("REPLICA IDENTITY USING INDEX \"ix\"", table.ToAlterStateStatement(false)!.ToSql());
+        Assert.Empty(table.ToAddIndexConstraintStatements(false));
+    }
+
+    [Theory]
+    [InlineData("FOR ALL TO PUBLIC, reader USING (id > 0)", "USING (id > 0) WITH CHECK (id > 0)")]
+    [InlineData("FOR UPDATE TO \"Writer\", reader, READER USING (id > 0)", "FOR UPDATE TO reader, \"Writer\" USING (id > 0) WITH CHECK (id > 0)")]
+    [InlineData("FOR SELECT TO PUBLIC USING (id > 0)", "FOR SELECT USING (id > 0)")]
+    [InlineData("FOR DELETE TO PUBLIC USING (id > 0)", "FOR DELETE USING (id > 0)")]
+    [InlineData("FOR INSERT TO PUBLIC WITH CHECK (id > 0)", "FOR INSERT WITH CHECK (id > 0)")]
+    [InlineData("AS PERMISSIVE FOR ALL TO PUBLIC", "")]
+    public void Policies_CompareEffectiveRolesAndChecks(string first, string equivalent)
+    {
+        PgPolicy declared = BuildPolicy(first);
+        PgPolicy expected = BuildPolicy(equivalent);
+        Assert.Equal(expected, declared);
+        Assert.Equal(expected.GetHashCode(), declared.GetHashCode());
+
+        static PgPolicy BuildPolicy(string clause)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements($"CREATE TABLE items (id INT); CREATE POLICY p ON items {clause}"), GetSchema(), 34);
+            return Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Policies.Values);
+        }
+    }
+
+    [Fact]
+    public void Policies_OmitDefaultPublicRoleWhenReconstructingUnqualifiedTable()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE POLICY p ON items TO PUBLIC"),
+            GetSchema(), 34);
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+
+        CreatePolicy emitted = Assert.Single(table.ToCreatePolicyStatements(false));
+        Assert.Equal("items", Assert.Single(emitted.Table.Values).Name);
+        Assert.Null(emitted.Roles);
+        Assert.Null(emitted.Using);
+        Assert.Null(emitted.WithCheck);
+    }
+
+    [Fact]
+    public void Policies_CompareParsedAndManuallyConstructedConstantPolicies()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE POLICY p ON items USING (TRUE) WITH CHECK (FALSE)"),
+            GetSchema(), 34);
+        PgPolicy parsed = Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Policies.Values);
+        var manual = new PgPolicy(new Identifier("p", QuoteStyle.Ansi), false, PgPolicyCommand.All, [])
+        {
+            Using = new LiteralValue(new Value.Boolean(true)),
+            WithCheck = new LiteralValue(new Value.Boolean(false))
+        };
+
+        Assert.Equal(parsed, manual);
+        Assert.Equal(parsed.GetHashCode(), manual.GetHashCode());
+    }
+    [Theory]
+    [InlineData("q ON items USING (id > 0)")]
+    [InlineData("p ON items AS RESTRICTIVE USING (id > 0)")]
+    [InlineData("p ON items FOR UPDATE USING (id > 0)")]
+    [InlineData("p ON items TO reader USING (id > 0)")]
+    [InlineData("p ON items USING (id > 1)")]
+    [InlineData("p ON items USING (id > 0) WITH CHECK (id > 1)")]
+    public void Policies_KeepMeaningfulDifferences(string different)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            CREATE POLICY {different}
+            """), GetSchema(), 34);
+        var baseline = CreateBuilder();
+        baseline.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE POLICY p ON items USING (id > 0)"),
+            GetSchema(), 34);
+
+        PgPolicy expected = Assert.Single(baseline.ToDefinition().Tables.GetEntry("items").Policies.Values);
+        PgPolicy actual = Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Policies.Values);
+        Assert.NotEqual(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("FOR INSERT USING (id > 0)", "policy clauses")]
+    [InlineData("FOR SELECT WITH CHECK (id > 0)", "policy clauses")]
+    [InlineData("FOR DELETE WITH CHECK (id > 0)", "policy clauses")]
+    [InlineData("TO PUBLIC, CURRENT_USER", "policy role")]
+    public void Policies_RejectInvalidCommandClausesAndContextualRolesWithSource(string clause, string diagnostic)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT)"), GetSchema(), 34);
+        builder.ProcessStatements(ParseStatements($"CREATE POLICY p ON items {clause}"), GetSchema(), 35);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(builder.ToDefinition);
+
+        Assert.Contains(diagnostic, error.Message);
+        Assert.Equal(35, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE VIEW items AS SELECT 1 AS id", "CREATE POLICY p ON items")]
+    [InlineData("CREATE TABLE items (id INT)", "ALTER VIEW items OWNER TO writer")]
+    [InlineData("CREATE MATERIALIZED VIEW items AS SELECT 1 AS id", "ALTER TABLE items ENABLE ROW LEVEL SECURITY")]
+    [InlineData("CREATE SEQUENCE items", "ALTER TABLE items REPLICA IDENTITY FULL")]
+    [InlineData("CREATE DOMAIN items AS INT", "ALTER TYPE items OWNER TO writer")]
+    [InlineData("CREATE TYPE items AS ENUM ('ready')", "ALTER DOMAIN items OWNER TO writer")]
+    [InlineData("", "ALTER TYPE missing OWNER TO writer")]
+    [InlineData("", "ALTER TABLE missing ENABLE ROW LEVEL SECURITY")]
+    public void DeclarativeAlters_RejectTargetsOfTheWrongKind(string create, string alter)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(create), GetSchema(), 34);
+        builder.ProcessStatements(ParseStatements(alter), GetSchema(), 35);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+
+        Assert.Contains(create.Length == 0 ? "missing" : "items", error.Message);
+        Assert.Equal(35, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
     [InlineData("CREATE INDEX ix ON items (id)", "id INT NOT NULL", "unique")]
     [InlineData("CREATE UNIQUE INDEX ix ON items (id) WHERE id > 0", "id INT NOT NULL", "non-partial")]
     [InlineData("CREATE UNIQUE INDEX ix ON items ((id + 1))", "id INT NOT NULL", "plain column")]
     [InlineData("CREATE UNIQUE INDEX ix ON items (id)", "id INT", "NOT NULL")]
     [InlineData("", "id INT NOT NULL, CONSTRAINT ix UNIQUE (id) DEFERRABLE", "deferrable")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id); ALTER TABLE items ADD UNIQUE USING INDEX ix DEFERRABLE",
+        "id INT NOT NULL", "deferrable")]
+    [InlineData("", "id INT, CONSTRAINT pk PRIMARY KEY (id)", "not declared")]
     [InlineData("", "id INT NOT NULL", "not declared")]
     public void DeclarativeAlters_RejectIneligibleReplicaIndexesWithSource(string index, string columns, string reason)
     {
@@ -333,10 +514,30 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgTable table = builder.ToDefinition().Tables.GetEntry("items");
         Assert.Null(table.ReplicaIdentity);
         Assert.Null(table.Owner);
+        Assert.Null(table.ToAlterStateStatement(false));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("ALTER TABLE items OWNER TO writer;")]
+    public void DeclarativeAlters_AcceptOwnedSequenceWithMatchingOrUnmanagedTableOwner(string tableOwner)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id;
+            {tableOwner}
+            ALTER SEQUENCE ids OWNER TO writer
+            """), GetSchema(), 39);
+
+        PgDefinition definition = builder.ToDefinition();
+        Assert.Equal("writer", definition.Sequences.GetEntry("ids").Owner?.Name);
+        Assert.Equal(tableOwner.Length == 0 ? null : "writer", definition.Tables.GetEntry("items").Owner?.Name);
     }
 
     [Theory]
     [InlineData("ALTER TABLE public.items DISABLE ROW LEVEL SECURITY", "ROW LEVEL SECURITY")]
+    [InlineData("ALTER TABLE public.items NO FORCE ROW LEVEL SECURITY", "FORCE ROW LEVEL SECURITY")]
     [InlineData("ALTER TABLE public.items REPLICA IDENTITY DEFAULT", "REPLICA IDENTITY")]
     [InlineData("ALTER TABLE public.items OWNER TO reader", "OWNER TO")]
     [InlineData("CREATE POLICY P ON public.items USING (id > 1)", "policy")]
@@ -346,7 +547,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         builder.ProcessStatements(ParseStatements("""
             CREATE TABLE items (id INT);
             CREATE POLICY p ON items USING (id > 0);
-            ALTER TABLE items ENABLE ROW LEVEL SECURITY, REPLICA IDENTITY FULL, OWNER TO writer
+            ALTER TABLE items ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, REPLICA IDENTITY FULL, OWNER TO writer
             """), GetSchema(), 39);
         builder.ProcessStatements(ParseStatements(sql), GetSchema(), 40);
 
@@ -917,6 +1118,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
     [Theory]
     [InlineData("IMMUTABLE")]
+    [InlineData("IMMUTABLE RESTRICT")]
     [InlineData("RENAME TO renamed")]
     public void RoutineOwners_RejectOtherAlterActionsInDefinitions(string action)
     {
@@ -5507,6 +5709,41 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(12, error.ObjectSourceRef?.SourceId);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("CREATE VIEW items AS SELECT 1 AS id")]
+    [InlineData("CREATE MATERIALIZED VIEW items AS SELECT 1 AS id")]
+    [InlineData("CREATE SEQUENCE items")]
+    public void IndexAdoptions_RequireAnExistingTableNotAnotherRelation(string create)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(create), GetSchema(), 51);
+        builder.ProcessStatements(ParseStatements("ALTER TABLE items ADD UNIQUE USING INDEX ix", sourceId: 52), GetSchema(), 52);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+
+        Assert.Contains("items", error.Message);
+        Assert.Equal(52, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE items (id INT) PARTITION BY RANGE (id)", "ADD UNIQUE USING INDEX ix",
+        "partitioned", typeof(DefinitionException.InvalidIndexAdoption))]
+    [InlineData("CREATE TABLE items (id INT, CONSTRAINT pk PRIMARY KEY (id))", "ADD PRIMARY KEY USING INDEX ix",
+        "PRIMARY KEY", typeof(SqlSyntaxException.SpecifiedMoreThanOnce))]
+    public void IndexAdoptions_RejectConstraintsTheTableCannotAccept(string create, string operation, string diagnostic, Type exceptionType)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"{create}; CREATE UNIQUE INDEX ix ON items (id)"), GetSchema(), 51);
+        builder.ProcessStatements(ParseStatements($"ALTER TABLE items {operation}", sourceId: 52), GetSchema(), 52);
+
+        var error = Assert.ThrowsAny<SourcedException>(builder.ToDefinition);
+
+        Assert.IsType(exceptionType, error);
+        Assert.Contains(diagnostic, error.Message);
+        Assert.Equal(52, error.ObjectSourceRef?.SourceId);
+    }
+
     [Fact]
     public void IndexAdoptions_RejectRenamingToAnOccupiedRelationName()
     {
@@ -5524,14 +5761,17 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(12, error.ObjectSourceRef?.SourceId);
     }
 
-    [Fact]
-    public void IndexAdoptions_DeferrableBackingIndexesDoNotSupportForeignKeys()
+    [Theory]
+    [InlineData("UNIQUE")]
+    [InlineData("PRIMARY KEY")]
+    public void IndexAdoptions_DeferrableBackingIndexesDoNotSupportForeignKeys(string kind)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE items (id INT);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT, other INT);
             CREATE UNIQUE INDEX ix ON items (id);
-            ALTER TABLE items ADD UNIQUE USING INDEX ix DEFERRABLE;
+            CREATE UNIQUE INDEX unrelated ON items (other);
+            ALTER TABLE items ADD {kind} USING INDEX ix DEFERRABLE;
             CREATE TABLE child (id INT, CONSTRAINT fk FOREIGN KEY (id) REFERENCES items (id))
             """), GetSchema(), 0);
 
@@ -5946,6 +6186,98 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Null(external.ResolvedOperator);
         Assert.Equal("extension", external.Operator.Schema!.Name);
         Assert.Equal("ops", external.Key.OperatorClass!.Name.Values[^1].Name);
+    }
+
+    [Theory]
+    [InlineData(false, "extension")]
+    [InlineData(true, null)]
+    public void Exclusions_OnlyBindAnUnambiguousBinaryCompatibleOperator(bool multipleOverloads, string? resolvedSchema)
+    {
+        var config = PgTestConfig.GetTestConfig([new("pg_temp"), new("extension")]);
+        PgOperatorClassCatalog catalog = config.ServerDefaults.OperatorClasses;
+        var varchar = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "varchar");
+        var text = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "text");
+        var bpchar = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "bpchar");
+        List<PgOperatorClassCatalog.BinaryOperator> operators =
+        [
+            .. catalog.BinaryOperators,
+            new(new("pg_temp", "==="), varchar),
+            new(new("extension", "==="), text)
+        ];
+        if (multipleOverloads)
+        {
+            operators.Add(new(new("extension", "==="), bpchar));
+        }
+        config = config with
+        {
+            ServerDefaults = config.ServerDefaults with
+            {
+                OperatorClasses = catalog with
+                {
+                    BinaryOperators = operators,
+                    BinaryCasts = [.. catalog.BinaryCasts, new(varchar, text), new(varchar, bpchar)]
+                }
+            }
+        };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("CREATE TABLE public.items (id VARCHAR, CONSTRAINT ex EXCLUDE (id WITH ===))"),
+            GetSchema(), 94);
+
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+        var element = Assert.Single(Assert.Single(table.Exclusions.Values).Elements);
+        Assert.Equal(resolvedSchema, element.ResolvedOperator?.Schema?.Name);
+        Assert.Null(element.Operator.Schema);
+        Assert.Contains("WITH ===", table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
+    }
+
+    [Theory]
+    [InlineData("anyelement", "INT", true)]
+    [InlineData("anycompatible", "INT", true)]
+    [InlineData("anynonarray", "INT", true)]
+    [InlineData("anynonarray", "INT[]", false)]
+    [InlineData("anycompatiblearray", "INT[]", true)]
+    [InlineData("anycompatiblearray", "INT", false)]
+    public void Exclusions_RespectCatalogOperatorOperandFamilies(string operand, string columnType, bool compatible)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        PgOperatorClassCatalog catalog = config.ServerDefaults.OperatorClasses;
+        config = config with
+        {
+            ServerDefaults = config.ServerDefaults with
+            {
+                OperatorClasses = catalog with
+                {
+                    BinaryOperators = [.. catalog.BinaryOperators, new(new("public", "==="), new("pg_catalog", operand))]
+                }
+            }
+        };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id {columnType}, CONSTRAINT ex EXCLUDE (id WITH OPERATOR(public.===)))
+            """), GetSchema(), 94);
+
+        var element = Assert.Single(Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Exclusions.Values).Elements);
+        Assert.Equal(compatible ? "public" : null, element.ResolvedOperator?.Schema?.Name);
+        Assert.Equal("public", element.Operator.Schema?.Name);
+    }
+
+    [Theory]
+    [InlineData("id + 1")]
+    [InlineData("pg_catalog.abs(id)")]
+    [InlineData("util.key_value(value => id)")]
+    public void Exclusions_PreserveExpressionKeysWhenTheirTypeCannotBeInferred(string expression)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE FUNCTION util.key_value(value INT) RETURNS INT RETURN value;
+            CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE (({expression}) WITH =))
+            """), GetSchema(), 94);
+
+        var element = Assert.Single(Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Exclusions.Values).Elements);
+        var key = Assert.IsType<PgKeyPart.IndexExpression>(element.Key);
+        Assert.NotNull(key.NormalizedExpression);
+        Assert.Null(element.ResolvedOperator);
+        Assert.Null(element.ResolvedOperatorClass);
     }
 
     [Theory]
@@ -8456,6 +8788,35 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("id", Assert.IsType<PgKeyPart.Column>(Assert.Single(clone.Definition.Columns)).Name.Name);
     }
 
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("ALTER INDEX root_idx ATTACH PARTITION child_idx", true)]
+    public void Partitions_OnlyReconstructExplicitAttachmentsOfMatchingExpressionIndexes(string attach, bool explicitAttachment)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_idx ON root ((root.id + 1)) WHERE root.id > 0;
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE INDEX child_idx ON child ((id + 1) NULLS FIRST) WHERE id > 0;
+            {attach}
+            """), GetSchema(), 234);
+
+        PgTable child = builder.ToDefinition().Tables.GetEntry("child");
+        var inherited = Assert.IsType<PgInheritedIndex.Existing>(Assert.Single(child.InheritedIndexes));
+        Assert.Equal(explicitAttachment, inherited.ExplicitlyAttached);
+        if (explicitAttachment)
+        {
+            AlterIndexAttachPartition statement = Assert.Single(child.ToAttachIndexStatements(false));
+            Assert.Equal("root_idx", Assert.Single(statement.Index.Values).Name);
+            Assert.Equal("child_idx", Assert.Single(statement.Partition.Values).Name);
+        }
+        else
+        {
+            Assert.Empty(child.ToAttachIndexStatements(false));
+        }
+    }
+
     [Fact]
     public void Partitions_MaterializeInheritedUniqueConstraintsAndBackingIndexes()
     {
@@ -8551,21 +8912,65 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(238, error.ObjectSourceRef?.SourceId);
     }
 
-    [Fact]
-    public void Partitions_RejectIncompatibleExplicitIndexAttachmentsWithSource()
+    [Theory]
+    [InlineData("CREATE INDEX child_idx ON ONLY child (other)")]
+    [InlineData("CREATE UNIQUE INDEX child_idx ON child (id)")]
+    [InlineData("CREATE INDEX child_idx ON child USING HASH (id)")]
+    [InlineData("CREATE INDEX child_idx ON child (id) WHERE id > 0")]
+    [InlineData("CREATE INDEX child_idx ON child (id) INCLUDE (other)")]
+    public void Partitions_RejectIncompatibleExplicitIndexAttachmentsWithSource(string childIndex)
     {
         var builder = CreateBuilder();
-        Statement[] declarations = [.. ParseStatements("""
+        Statement[] declarations = [.. ParseStatements($"""
             CREATE TABLE root (id INT, other INT) PARTITION BY RANGE (id);
             CREATE INDEX root_idx ON ONLY root (id);
             CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
-            CREATE INDEX child_idx ON ONLY child (other);
+            {childIndex};
             ALTER INDEX root_idx ATTACH PARTITION child_idx
             """)];
         builder.ProcessStatements(declarations, GetSchema(), 232);
 
         var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
 
+        Assert.Contains("the index definitions do not match", error.Message);
+        Assert.Equal(232, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("CREATE TABLE root (id INT)")]
+    [InlineData("CREATE TABLE root (id INT) PARTITION BY RANGE (id)")]
+    public void Partitions_RejectExplicitAttachmentsOutsideDirectPartitionRelations(string root)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            {root};
+            CREATE TABLE unrelated (id INT);
+            CREATE INDEX root_idx ON ONLY root (id);
+            CREATE INDEX unrelated_idx ON unrelated (id);
+            ALTER INDEX root_idx ATTACH PARTITION unrelated_idx
+            """), GetSchema(), 232);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
+
+        Assert.Contains("not on a direct partition", error.Message);
+        Assert.Equal(232, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Partitions_RejectAttachmentBetweenIndexesWithDifferentNullDistinctness()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id);
+            CREATE UNIQUE INDEX root_idx ON ONLY root (id) NULLS NOT DISTINCT;
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE UNIQUE INDEX child_idx ON child (id);
+            ALTER INDEX root_idx ATTACH PARTITION child_idx
+            """), GetSchema(), 232);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
+
+        Assert.Contains("the index definitions do not match", error.Message);
         Assert.Equal(232, error.ObjectSourceRef?.SourceId);
     }
 

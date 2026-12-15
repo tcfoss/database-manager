@@ -555,6 +555,41 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void Dependencies_PoliciesResolveTheirTableAndBindBothExpressionsAtCreation()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TABLE items (id INT);
+            CREATE FUNCTION visible(value INT) RETURNS BOOLEAN RETURN value > 0;
+            CREATE FUNCTION writable(value INT) RETURNS BOOLEAN RETURN value > 1;
+            CREATE POLICY p ON items USING (visible(id)) WITH CHECK (writable(id))
+            """);
+        ReferencedItemsManager context = CreateDependencyContext(definition, ObjectNameFilters.AnyObject);
+        CreatePolicy policy = Assert.IsType<CreatePolicy>(ParseStatement("CREATE POLICY p ON items"));
+
+        AssertResolved(Assert.Single(policy.GetReferencedItems(context)), ItemType.Table, "items", "items");
+        ItemRef[] references = [.. definition.Tables.GetEntry("items").GetReferencedItems(context)];
+        Assert.Collection(references,
+            reference => AssertResolved(reference, ItemType.Function, "visible", "visible"),
+            reference => AssertResolved(reference, ItemType.Function, "writable", "writable"));
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+    }
+
+    [Fact]
+    public void Dependencies_PolicyTargetsDoNotBindToViewsOrLocalNames()
+    {
+        PgDefinition definition = BuildDefinition("CREATE VIEW items AS SELECT 1 AS id");
+        ReferencedItemsManager context = CreateDependencyContext(definition, ObjectNameFilters.AnyObject);
+        using var scope = context.EnterLocalScope();
+        context.AddScopedLocal(new Identifier("items"));
+        var policy = Assert.IsType<CreatePolicy>(ParseStatement("CREATE POLICY p ON items"));
+
+        ItemRef reference = Assert.Single(policy.GetReferencedItems(context));
+
+        AssertReference(reference, ItemType.Table, "items");
+        Assert.Null(reference.ObjectHandle);
+    }
+
+    [Fact]
     public void Dependencies_ProceduralBodiesBindAtExecutionAfterCreationSignature()
     {
         PgDefinition definition = BuildProceduralDefinition("BEGIN PERFORM id FROM items; END");

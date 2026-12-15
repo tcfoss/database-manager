@@ -732,7 +732,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Expression? normalizedUsing = usingExpression == null ? null : normalizer.NormalizeExpression(usingExpression);
             Expression? normalizedCheck = check != null ? normalizer.NormalizeExpression(check)
                 : declaration.Command == PgPolicyCommand.All || declaration.Command == PgPolicyCommand.Update ? normalizedUsing : null;
-            table.Policies.Add(name, new PgPolicy(name, declaration.Restrictive, declaration.Command, roles)
+            table.Policies.Add(name, new PgPolicy(name, declaration.Mode == PgPolicyMode.Restrictive, declaration.Command, roles)
             {
                 Using = usingExpression,
                 WithCheck = check,
