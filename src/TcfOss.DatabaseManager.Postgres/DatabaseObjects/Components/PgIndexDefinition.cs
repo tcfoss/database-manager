@@ -54,6 +54,6 @@ public sealed record PgIndexDefinition(SqlValueList<PgKeyPart> Columns)
 
     private static PgKeyPart WithoutOrdering(PgKeyPart key)
     {
-        return key is { Direction: null, NullsOrder: null } ? key : key with { Direction = null, NullsOrder = null };
+        return key.Direction == null && key.NullsOrder == null ? key : key with { Direction = null, NullsOrder = null };
     }
 }

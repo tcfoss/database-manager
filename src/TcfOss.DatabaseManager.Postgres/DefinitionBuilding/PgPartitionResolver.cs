@@ -371,19 +371,14 @@ public class PgPartitionResolver(
                 usedLocalIndexes.Add(local.Name);
                 indexes.Add(new PgInheritedIndex.Existing(local.Definition, parent.Name, parentName, local.Name) { Constraint = inheritedConstraint });
             }
-            AddInheritedConstraint(constraints, inheritedConstraint);
+            // Parent entries carry distinct constraint names, so no deduplication is needed.
+            if (inheritedConstraint != null)
+            {
+                constraints.Add(inheritedConstraint);
+            }
         }
 
         return (indexes, constraints);
-    }
-
-    private static void AddInheritedConstraint(SqlValueList<PgInheritedConstraint> constraints, PgInheritedConstraint? constraint)
-    {
-        if (constraint != null && !constraints.Any(existing => existing.ParentName == constraint.ParentName
-            && existing.IsPrimary == constraint.IsPrimary && existing.Columns.Equals(constraint.Columns)))
-        {
-            constraints.Add(constraint);
-        }
     }
 
     private static IEnumerable<(PgIndex Index, PgInheritedConstraint? Constraint)> GetLocalIndexes(PgTable table)
@@ -396,8 +391,10 @@ public class PgPartitionResolver(
         }
         foreach (PgInheritedConstraint constraint in constraints)
         {
-            Identifier name = constraint.ParentName
-                ?? throw new InvalidOperationException("A table constraint must have an index name.");
+            if (constraint.ParentName is not { } name)
+            {
+                throw new DefensiveGuardException("local constraint index name", "null", "GetLocalConstraints always names constraint indexes.");
+            }
             if (!table.Indexes.ContainsKey(name))
             {
                 yield return (CreateConstraintIndex(table, name, constraint), constraint);
@@ -460,10 +457,8 @@ public class PgPartitionResolver(
 
     private void AttachIndex(PendingDeclaration<AlterIndexAttachPartition> pending)
     {
-        (PgTable parent, PgIndex parentIndex, PgInheritedConstraint? parentConstraint) =
-            ResolveIndex(pending.Statement.Index, pending.Schema, pending.SourceRef);
-        (PgTable child, PgIndex childIndex, PgInheritedConstraint? childConstraint) =
-            ResolveIndex(pending.Statement.Partition, pending.Schema, pending.SourceRef);
+        (PgTable parent, PgIndex parentIndex) = ResolveIndex(pending.Statement.Index, pending.Schema, pending.SourceRef);
+        (PgTable child, PgIndex childIndex) = ResolveIndex(pending.Statement.Partition, pending.Schema, pending.SourceRef);
         if (parent.PartitionBy == null || child.PartitionOf?.Parent != parent.Name)
         {
             throw Invalid("the target index is not on a direct partition of the parent table");
@@ -492,20 +487,11 @@ public class PgPartitionResolver(
         {
             throw Invalid("the index definitions do not match");
         }
-        if (parentConstraint != null && childConstraint == null)
-        {
-            throw Invalid("the parent index backs a constraint, but the child index does not");
-        }
-
-        PgInheritedConstraint? inheritedConstraint = parentConstraint != null
-            ? parentConstraint with { ParentTable = parent.Name }
-            : null;
+        // Constraint-backed parent indexes already took the implicit attachment path above.
         child.InheritedIndexes.Add(new PgInheritedIndex.Existing(childIndex.Definition, parent.Name, parentIndex.Name, childIndex.Name)
         {
-            Constraint = inheritedConstraint,
             ExplicitlyAttached = true
         });
-        AddInheritedConstraint(child.InheritedConstraints, inheritedConstraint);
 
         DefinitionException.InvalidIndexAttachment Invalid(string reason)
         {
@@ -513,18 +499,18 @@ public class PgPartitionResolver(
         }
     }
 
-    private (PgTable Table, PgIndex Index, PgInheritedConstraint? Constraint) ResolveIndex(ObjectName name, SchemaIdentifier schema, SourceRef source)
+    private (PgTable Table, PgIndex Index) ResolveIndex(ObjectName name, SchemaIdentifier schema, SourceRef source)
     {
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
         {
             foreach (PgTable table in _tables.Values)
             {
-                foreach ((PgIndex index, PgInheritedConstraint? constraint) in GetLocalIndexes(table))
+                foreach ((PgIndex index, _) in GetLocalIndexes(table))
                 {
                     if (ObjectHandle.Create(new ObjectIdentifier(index.Name.Name, table.Name.Schema, index.Name.QuoteStyle),
                         _config.NameHandling) == candidate)
                     {
-                        return (table, index, constraint);
+                        return (table, index);
                     }
                 }
             }

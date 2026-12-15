@@ -485,7 +485,8 @@ public class PgTableBuilder(
         {
             throw Invalid("the index already backs a constraint");
         }
-        if (!definition.Unique || !IndexMethod.IsBtree(definition.Method) || definition.Predicate != null
+        // PgIndexNormalizer rejects unique non-B-tree indexes, so uniqueness implies a B-tree here.
+        if (!definition.Unique || definition.Predicate != null
             || definition.Columns.Any(key => key is not PgKeyPart.Column { Direction: null, NullsOrder: null, OperatorClass: null }))
         {
             throw Invalid("a non-partial unique B-tree index with simple columns and default key options is required");

@@ -140,7 +140,7 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
     public CreateTable ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         var constraints = new SqlValueList<StatementTableConstraint>();
-        if (PrimaryKey is { BackingIndex.AdoptionHasExplicitConstraintName: null })
+        if (PrimaryKey != null && PrimaryKey.BackingIndex.AdoptionHasExplicitConstraintName == null)
         {
             constraints.Add(PrimaryKey.ToStatementConstraint());
         }

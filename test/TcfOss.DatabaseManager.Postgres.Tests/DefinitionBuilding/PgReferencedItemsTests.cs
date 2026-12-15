@@ -574,11 +574,18 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
     }
 
-    [Fact]
-    public void Dependencies_PolicyTargetsDoNotBindToViewsOrLocalNames()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Dependencies_PolicyTargetsDoNotBindToViewsOrLocalNames(bool hasDefinition)
     {
-        PgDefinition definition = BuildDefinition("CREATE VIEW items AS SELECT 1 AS id");
-        ReferencedItemsManager context = CreateDependencyContext(definition, ObjectNameFilters.AnyObject);
+        var context = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            ActiveSchema = GetSchema(),
+            Definition = hasDefinition ? BuildDefinition("CREATE VIEW items AS SELECT 1 AS id") : null,
+            Filters = ObjectNameFilters.AnyObject
+        };
         using var scope = context.EnterLocalScope();
         context.AddScopedLocal(new Identifier("items"));
         var policy = Assert.IsType<CreatePolicy>(ParseStatement("CREATE POLICY p ON items"));

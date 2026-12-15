@@ -69,7 +69,7 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
                     { Kind: PgOwnerObjectKind.ValueKind.View } => TargetKind.View,
                     { Kind: PgOwnerObjectKind.ValueKind.Type } => TargetKind.Type,
                     { Kind: PgOwnerObjectKind.ValueKind.Domain } => TargetKind.Domain,
-                    _ => throw Unsupported(statement, source)
+                    _ => throw new DefensiveGuardException("PostgreSQL owner object kind", alter.Kind.ToString())
                 }, role),
             _ => throw Unsupported(statement, source)
         };
@@ -96,10 +96,13 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
             {
                 case Operation.Owner owner:
                     ApplyOwner(definition, handle, owner, source);
-                    if (owner.Kind == TargetKind.Sequence
-                        && definition.Sequences[handle] is { OwnedBy: { } column } sequence)
+                    if (owner.Kind == TargetKind.Sequence)
                     {
-                        ownedSequences.Add((sequence, column.Table, source));
+                        PgSequence sequence = definition.Sequences[handle];
+                        if (sequence.OwnedBy is { } column)
+                        {
+                            ownedSequences.Add((sequence, column.Table, source));
+                        }
                     }
                     break;
                 case Operation.ReplicaIdentity identity:
@@ -168,7 +171,7 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
                     TargetKind.View => view,
                     TargetKind.MaterializedView => materialized,
                     TargetKind.Sequence => sequence,
-                    _ => false
+                    _ => throw new DefensiveGuardException("PostgreSQL relation target kind", kind.ToString(), "Type and domain targets are resolved before relation targets.")
                 })
                 {
                     return candidate;
@@ -265,12 +268,13 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
         }
         else if (isPrimary)
         {
-            resolved = primary!.BackingIndex.Name ?? primary.Name;
+            // Adopted backing indexes remain in Indexes, so inline constraint indexes take the constraint name.
+            resolved = primary!.Name;
             columns = primary.Columns;
         }
         else if (unique != null)
         {
-            resolved = unique.BackingIndex.Name ?? unique.Name;
+            resolved = unique.Name;
             columns = unique.Columns;
         }
         else

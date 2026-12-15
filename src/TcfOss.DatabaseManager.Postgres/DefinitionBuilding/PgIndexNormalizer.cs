@@ -271,9 +271,8 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         return preserveExplicitDefaults ? storage : storage with
         {
             FillFactor = fillFactor,
-            Buffering = storage.Buffering == PgIndexBufferingMode.Auto
-                && method is IndexMethod.BuiltIn { Method: var actualMethod } && actualMethod == BuiltInIndexMethod.Gist
-                ? null : storage.Buffering,
+            // Built-in methods other than GiST rejected buffering above.
+            Buffering = storage.Buffering == PgIndexBufferingMode.Auto && method is IndexMethod.BuiltIn ? null : storage.Buffering,
             DeduplicateItems = storage.DeduplicateItems == true && IndexMethod.IsBtree(method) ? null : storage.DeduplicateItems
         };
     }

@@ -4,9 +4,9 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
-using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
@@ -83,9 +83,9 @@ internal sealed class PgTableFinalizer(
     {
         DataType? type = element.Key switch
         {
-            PgKeyPart.Column column => BindColumn(column.Name, table)?.Type,
+            PgKeyPart.Column column => BindExclusionColumn(column.Name, table),
             PgKeyPart.IndexExpression expression => BindExpression(expression.Expression, table)?.Type,
-            _ => null
+            _ => throw new DefensiveGuardException(true, "exclusion key part", element.Key.GetType())
         };
         if (type == null)
         {
@@ -96,7 +96,7 @@ internal sealed class PgTableFinalizer(
         {
             IndexMethod.BuiltIn builtIn => builtIn.Method.ToString().ToLowerInvariant(),
             IndexMethod.Custom custom => custom.Method.Name,
-            _ => method.ToSql()
+            _ => throw new DefensiveGuardException(true, "exclusion index method", method.GetType())
         };
         return element with
         {
@@ -120,6 +120,15 @@ internal sealed class PgTableFinalizer(
             } call => BindFunction(call.Name, arguments.Arguments, table),
             _ => null,
         };
+    }
+
+    private DataType BindExclusionColumn(Identifier name, PgTable table)
+    {
+        if (BindColumn(name, table) is not { } bound)
+        {
+            throw new DefensiveGuardException("exclusion key column", name.ToString(), "PgTableBuilder rejects unknown exclusion columns before finalization.");
+        }
+        return bound.Type;
     }
 
     private (DataType Type, ObjectName? Collation)? BindColumn(Identifier name, PgTable table)
