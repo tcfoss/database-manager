@@ -69,7 +69,7 @@ public class PgParser : Parser
             TemporaryLabel = temporaryLabel,
             Unlogged = temporaryLabel == null && state.ParseKeyword(Keyword.UNLOGGED),
             Recursive = state.ParseKeyword(Keyword.RECURSIVE),
-            AllSupportedTypes = ["TABLE", "TRIGGER", "CONSTRAINT TRIGGER", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "INDEX", "TYPE", "DOMAIN", "SEQUENCE"]
+            AllSupportedTypes = ["TABLE", "TRIGGER", "CONSTRAINT TRIGGER", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "INDEX", "TYPE", "DOMAIN", "SEQUENCE", "POLICY"]
         };
     }
 
@@ -148,6 +148,7 @@ public class PgParser : Parser
         return objectTypeToken.Keyword switch
         {
             Keyword.DOMAIN => DdlParser.ParseCreateDomain(state),
+            Keyword.POLICY => DdlParser.ParseCreatePolicy(state),
             Keyword.SEQUENCE => DdlParser.ParseCreateSequence(state, options.TemporaryLabel, options.Unlogged),
             Keyword.TYPE => DdlParser.ParseCreateType(state),
             Keyword.TABLE => TableParser.ParseCreate(state, options.CreateOrLabel == CreateOrLabel.OrReplace, options.TemporaryLabel, options.Unlogged),

@@ -15,5 +15,5 @@ public class CreateObjectOptions
     public bool Recursive { get; init; }
     public bool Unlogged { get; init; }
 
-    public string[] AllSupportedTypes { get; init; } = ["TABLE", "TRIGGER", "CONSTRAINT TRIGGER", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "EVENT", "INDEX", "TYPE", "DOMAIN", "SEQUENCE"];
+    public string[] AllSupportedTypes { get; init; } = ["TABLE", "TRIGGER", "CONSTRAINT TRIGGER", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "EVENT", "INDEX", "TYPE", "DOMAIN", "SEQUENCE", "POLICY"];
 }

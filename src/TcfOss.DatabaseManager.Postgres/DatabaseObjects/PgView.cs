@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -20,6 +21,7 @@ public sealed record PgView(ObjectIdentifier Name, Select Body)
     public ViewCheckOptionScope? CheckOption { get; init; }
     public bool SecurityBarrier { get; init; }
     public bool SecurityInvoker { get; init; }
+    public Identifier? Owner { get; init; }
     public SqlValueList<ObjectNameKvp>? DeclaredOptions { get; init; }
     public ViewCheckOption? DeclaredCheckOption { get; init; }
 
@@ -31,13 +33,21 @@ public sealed record PgView(ObjectIdentifier Name, Select Body)
             && Recursive == other.Recursive
             && CheckOption == other.CheckOption
             && SecurityBarrier == other.SecurityBarrier
-            && SecurityInvoker == other.SecurityInvoker;
+            && SecurityInvoker == other.SecurityInvoker
+            && Owner == other.Owner;
     }
 
     public override int GetHashCode()
     {
         return HashCode.Combine(base.GetHashCode(), OutputColumns, Recursive,
-            CheckOption, SecurityBarrier, SecurityInvoker);
+            CheckOption, SecurityBarrier, SecurityInvoker, Owner);
+    }
+
+    public PgAlterObjectOwner? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new PgAlterObjectOwner(Name.ToObjectName(includeSchema ? 2 : 1), PgOwnerObjectKind.View, new Account.Identity(owner))
+            : null;
     }
 
     public override PseudoTable ToPseudoTable()

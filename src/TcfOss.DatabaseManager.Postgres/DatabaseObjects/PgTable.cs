@@ -16,6 +16,11 @@ namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : IDatabaseObject<CreateTable>
 {
     public bool Unlogged { get; init; }
+    public Identifier? Owner { get; init; }
+    public PgReplicaIdentity? ReplicaIdentity { get; init; }
+    public bool? RowSecurityEnabled { get; init; }
+    public bool? RowSecurityForced { get; init; }
+    public DatabaseComponentDict<PgPolicy> Policies { get; init; } = [];
     public Identifier? AccessMethod { get; init; }
     public Identifier? Tablespace { get; init; }
     public PgPartitioning? PartitionBy { get; init; }
@@ -32,6 +37,38 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
     public IEnumerable<CreateIndex> ToCreateIndexStatements(bool includeSchema, DifferFormatManager manager)
     {
         return Indexes.Values.Select(index => index.ToCreateStatement(Name, includeSchema, manager));
+    }
+
+    public IEnumerable<CreatePolicy> ToCreatePolicyStatements(bool includeSchema)
+    {
+        ObjectName table = Name.ToObjectName(includeSchema ? 2 : 1);
+        return Policies.Values.Select(policy => policy.ToCreateStatement(table));
+    }
+
+    public AlterTable? ToAlterStateStatement(bool includeSchema)
+    {
+        SqlValueList<AlterTableOperation> operations = [];
+        if (ReplicaIdentity is { } identity)
+        {
+            operations.Add(identity switch
+            {
+                PgReplicaIdentity.Mode mode => new AlterTableOperation.PgReplicaIdentity(mode.Value),
+                PgReplicaIdentity.UsingIndex index => new AlterTableOperation.PgReplicaIdentityUsingIndex(index.Index)
+            });
+        }
+        if (RowSecurityEnabled is { } enabled)
+        {
+            operations.Add(new AlterTableOperation.PgRowSecurity(enabled ? PgRowSecurityMode.Enable : PgRowSecurityMode.Disable));
+        }
+        if (RowSecurityForced is { } forced)
+        {
+            operations.Add(new AlterTableOperation.PgRowSecurity(forced ? PgRowSecurityMode.Force : PgRowSecurityMode.NoForce));
+        }
+        if (Owner is { } owner)
+        {
+            operations.Add(new AlterTableOperation.PgRelation(new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner))));
+        }
+        return operations.Count == 0 ? null : new AlterTable(Name.ToObjectName(includeSchema ? 2 : 1), operations);
     }
 
     public IEnumerable<AlterIndexAttachPartition> ToAttachIndexStatements(bool includeSchema)
@@ -249,6 +286,17 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
             foreach (ItemRef item in index.GetReferencedItems(Name, context))
             {
                 yield return item;
+            }
+        }
+        foreach (PgPolicy policy in Policies.Values)
+        {
+            using (context.Enter(ReferencedItemsContext.ConstraintExpression))
+            {
+                Expression?[] expressions = [policy.Using, policy.WithCheck];
+                foreach (ItemRef item in GetExpressionReferences(expressions.OfType<Expression>(), context))
+                {
+                    yield return item;
+                }
             }
         }
     }

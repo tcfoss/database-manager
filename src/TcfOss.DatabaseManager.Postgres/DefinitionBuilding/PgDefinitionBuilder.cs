@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -12,6 +11,7 @@ using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
@@ -37,6 +37,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>> _pendingIndexAdoptions = [];
     private readonly List<PendingDeclaration<AlterIndexAttachPartition>> _pendingIndexAttachments = [];
+    private readonly PgDeclarativeAlterBuilder _declarativeAlters = new(config, new PgComponentNormalizer(config));
+    private readonly List<PendingDeclaration<CreatePolicy>> _pendingPolicies = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
     private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
@@ -115,16 +117,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     _pendingIndexAttachments.Add(new PendingDeclaration<AlterIndexAttachPartition>(activeSchemaId, attach, sourceRef));
                     break;
                 case AlterTable alterTable:
-                    if (alterTable.IfExists || alterTable.Only || alterTable.Operations.Count == 0
-                        || alterTable.Operations.Any(operation => operation is not AlterTableOperation.PgAddConstraint { Constraint: StatementTableConstraint.PgUsingIndex }))
-                    {
-                        throw new DefinitionException($"{nameof(AlterTable)} statement", sourceRef);
-                    }
-                    foreach (AlterTableOperation.PgAddConstraint operation in alterTable.Operations.Cast<AlterTableOperation.PgAddConstraint>())
-                    {
-                        var constraint = (StatementTableConstraint.PgUsingIndex)operation.Constraint;
-                        _pendingIndexAdoptions.Add(new PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>(alterTable.Table, activeSchemaId, constraint, sourceRef));
-                    }
+                    _declarativeAlters.Add(alterTable, activeSchemaId, sourceRef, _pendingIndexAdoptions);
+                    break;
+                case AlterSequence or AlterMaterializedView or PgAlterObjectOwner:
+                    _declarativeAlters.AddOwner(statement, activeSchemaId, sourceRef);
+                    break;
+                case CreatePolicy policy:
+                    _pendingPolicies.Add(new(activeSchemaId, policy, sourceRef));
                     break;
                 case CreateTrigger trigger:
                     _pendingTriggers.Add((trigger, activeSchemaId, sourceRef));
@@ -439,6 +438,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         };
 
         var routineReferenceResolver = new PgRoutineReferenceResolver(Config, definition, manager);
+        ApplyPolicies(definition);
+        _declarativeAlters.Apply(definition);
         ApplyRoutineOwners(definition, routineReferenceResolver);
         foreach ((SchemaIdentifier schema, DropRoutine drop, SourceRef source) in _pendingRoutineDrops)
         {
@@ -714,6 +715,60 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return triggers;
     }
 
+    private void ApplyPolicies(PgDefinition definition)
+    {
+        var normalizer = new PgExpressionNormalizer(Config, ComponentNormalizer);
+        foreach ((SchemaIdentifier schema, CreatePolicy declaration, SourceRef source) in _pendingPolicies)
+        {
+            ObjectHandle handle = PgDeclarativeAlterBuilder.ResolveTable(definition, Config, declaration.Table, schema, source);
+            PgTable table = definition.Tables[handle];
+            Identifier name = ComponentNormalizer.NormalizeSingleIdentifier(declaration.Name);
+            if (table.Policies.ContainsKey(name))
+            {
+                throw new SqlSyntaxException.DuplicateObject($"policy {name} on {table.Name}", source);
+            }
+            if (declaration.Command == PgPolicyCommand.Insert && declaration.Using != null
+                || (declaration.Command == PgPolicyCommand.Select || declaration.Command == PgPolicyCommand.Delete)
+                    && declaration.WithCheck != null)
+            {
+                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"policy clauses for {declaration.Command}", source);
+            }
+
+            SqlValueList<Account> roles = NormalizePolicyRoles(declaration.Roles, source);
+            Expression? usingExpression = declaration.Using;
+            Expression? check = declaration.WithCheck;
+            Expression? normalizedUsing = usingExpression == null ? null : normalizer.NormalizeExpression(usingExpression);
+            Expression? normalizedCheck = check != null ? normalizer.NormalizeExpression(check)
+                : declaration.Command == PgPolicyCommand.All || declaration.Command == PgPolicyCommand.Update ? normalizedUsing : null;
+            table.Policies.Add(name, new PgPolicy(name, declaration.Restrictive, declaration.Command, roles)
+            {
+                Using = usingExpression,
+                WithCheck = check,
+                NormalizedUsing = normalizedUsing,
+                NormalizedWithCheck = normalizedCheck
+            });
+        }
+    }
+
+    private SqlValueList<Account> NormalizePolicyRoles(SqlValueList<Account>? roles, SourceRef source)
+    {
+        var names = new SortedDictionary<string, Identifier>(StringComparer.Ordinal);
+        bool isPublic = roles == null;
+        foreach (Account role in roles ?? [])
+        {
+            if (role is Account.Identity { Name.QuoteStyle: ExtendedQuoteStyle.None } identity
+                && identity.Name.Name.Equals("public", StringComparison.OrdinalIgnoreCase))
+            {
+                isPublic = true;
+                continue;
+            }
+            Identifier name = PgDeclarativeAlterBuilder.NormalizeNamedRole(role, ComponentNormalizer)
+                ?? throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "a policy role other than PUBLIC or a named role", source);
+            names.TryAdd(name.Name, name);
+        }
+        return isPublic ? [] : [.. names.Values.Select(name => (Account)new Account.Identity(name))];
+    }
+
     private void ApplyRoutineOwners(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
     {
         var declaredOwners = new HashSet<ObjectHandle>();
@@ -721,19 +776,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         {
             ObjectHandle handle = routineReferenceResolver.Resolve(alter, schema, source);
             var operation = (PgAlterRelationOperation.OwnerTo)((PgAlterRoutineOperation.Relation)alter.Operations[0]).Value;
-            if (operation.Owner is not Account.Identity { Name: { QuoteStyle: ExtendedQuoteStyle.None or ExtendedQuoteStyle.Ansi } role })
-            {
-                throw new DefinitionException.RoutineOwnerRequiresNamedRole(handle, operation.Owner, source);
-            }
-            var identifier = new Identifier(role.Name, role.QuoteStyle == ExtendedQuoteStyle.Ansi ? QuoteStyle.Ansi : QuoteStyle.None)
-            {
-                Source = role.Source
-            };
-            Identifier owner = ComponentNormalizer.NormalizeSingleIdentifier(identifier, IdentifierQuotationHandling.OnlyIfSpecial);
-            if (owner.Name is "" or "public" or "none")
-            {
-                throw new DefinitionException.RoutineOwnerRequiresNamedRole(handle, operation.Owner, role.Source ?? source);
-            }
+            Identifier owner = PgDeclarativeAlterBuilder.NormalizeNamedRole(operation.Owner, ComponentNormalizer)
+                ?? throw new DefinitionException.OwnerRequiresNamedRole(alter.Kind.ToString(), handle.ToString(), operation.Owner,
+                    (operation.Owner as Account.Identity)?.Name.Source ?? source);
             if (!declaredOwners.Add(handle))
             {
                 throw new SqlSyntaxException.DuplicateObject($"OWNER TO for {alter.Kind} {handle}", source);

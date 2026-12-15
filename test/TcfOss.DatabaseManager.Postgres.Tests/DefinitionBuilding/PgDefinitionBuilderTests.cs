@@ -91,7 +91,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
     [InlineData("ALTER SEQUENCE app.ids RESTART WITH 10")]
-    [InlineData("ALTER SEQUENCE ids OWNER TO CURRENT_USER")]
     [InlineData("DROP SEQUENCE IF EXISTS ids CASCADE")]
     [InlineData("DROP TYPE IF EXISTS app.mood, app.address CASCADE")]
     [InlineData("DROP DOMAIN app.label RESTRICT")]
@@ -123,7 +122,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER TABLE items ALTER label RESET (n_distinct)")]
     [InlineData("ALTER TABLE items ALTER label SET STORAGE EXTENDED")]
     [InlineData("ALTER TABLE items ALTER label SET COMPRESSION lz4")]
-    [InlineData("ALTER TABLE items OWNER TO CURRENT_ROLE")]
     [InlineData("ALTER TABLE items SET SCHEMA archive")]
     [InlineData("ALTER TABLE items SET TABLESPACE fast")]
     [InlineData("ALTER TABLE items SET ACCESS METHOD heap")]
@@ -136,19 +134,11 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER TABLE items NO INHERIT app.parent")]
     [InlineData("ALTER TABLE items OF app.row_type")]
     [InlineData("ALTER TABLE items NOT OF")]
-    [InlineData("ALTER TABLE items ENABLE ROW LEVEL SECURITY")]
-    [InlineData("ALTER TABLE items DISABLE ROW LEVEL SECURITY")]
-    [InlineData("ALTER TABLE items FORCE ROW LEVEL SECURITY")]
-    [InlineData("ALTER TABLE items NO FORCE ROW LEVEL SECURITY")]
     [InlineData("ALTER TABLE items ENABLE TRIGGER audit")]
     [InlineData("ALTER TABLE items DISABLE TRIGGER ALL")]
     [InlineData("ALTER TABLE items ENABLE TRIGGER USER")]
     [InlineData("ALTER TABLE items ENABLE ALWAYS TRIGGER audit")]
     [InlineData("ALTER TABLE items ENABLE REPLICA TRIGGER audit")]
-    [InlineData("ALTER TABLE items REPLICA IDENTITY DEFAULT")]
-    [InlineData("ALTER TABLE items REPLICA IDENTITY FULL")]
-    [InlineData("ALTER TABLE items REPLICA IDENTITY NOTHING")]
-    [InlineData("ALTER TABLE items REPLICA IDENTITY USING INDEX items_key")]
     [InlineData("REFRESH MATERIALIZED VIEW summary WITH NO DATA")]
     [InlineData("DROP MATERIALIZED VIEW IF EXISTS app.summary, app.other CASCADE")]
     [InlineData("ALTER MATERIALIZED VIEW summary RENAME TO summary_next")]
@@ -157,8 +147,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER MATERIALIZED VIEW summary SET TABLESPACE fast")]
     [InlineData("ALTER MATERIALIZED VIEW summary SET (fillfactor = 70)")]
     [InlineData("ALTER MATERIALIZED VIEW summary RESET (fillfactor)")]
-    [InlineData("ALTER MATERIALIZED VIEW summary OWNER TO owner_name")]
-    [InlineData("ALTER MATERIALIZED VIEW summary OWNER TO CURRENT_ROLE")]
     [InlineData("ALTER MATERIALIZED VIEW summary SET ACCESS METHOD heap")]
     [InlineData("ALTER MATERIALIZED VIEW summary SET ACCESS METHOD DEFAULT")]
     [InlineData("ALTER MATERIALIZED VIEW summary CLUSTER ON summary_idx")]
@@ -178,6 +166,191 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Contains(statements[0].GetType().Name, exception.Message);
         Assert.Equal(new SourceRef(17, statements[0].Meta.Start!.Value, statements[0].Meta.End!.Value), exception.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeclarativeAlters_ResolveFinalIndexAndRoundTripPoliciesAndIndependentFlags(bool reversed)
+    {
+        Statement[] statements = [.. ParseStatements("""
+            ALTER TABLE items ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY,
+                OWNER TO Writer, REPLICA IDENTITY USING INDEX identity_key;
+            CREATE POLICY visible ON items AS RESTRICTIVE FOR UPDATE TO Writer, reader
+                USING (tenant > 0) WITH CHECK (tenant > 1);
+            CREATE TABLE items (id INT NOT NULL, tenant INT);
+            CREATE UNIQUE INDEX identity_key ON items (id) INCLUDE (tenant)
+            """)];
+        var builder = CreateBuilder();
+        builder.ProcessStatements(reversed ? statements.Reverse() : statements, GetSchema(), 30);
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+
+        Assert.Equal("identity_key", Assert.IsType<PgReplicaIdentity.UsingIndex>(table.ReplicaIdentity).Index.Name);
+        Assert.True(table.RowSecurityEnabled);
+        Assert.True(table.RowSecurityForced);
+        Assert.Equal("writer", table.Owner!.Name);
+        PgPolicy policy = Assert.Single(table.Policies.Values);
+        Assert.True(policy.Restrictive);
+        Assert.Equal("visible", policy.Name.Name);
+
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        Statement[] emitted =
+        [
+            table.ToCreateStatement(true, manager),
+            .. table.ToCreateIndexStatements(true, manager),
+            .. table.ToCreatePolicyStatements(true),
+            Assert.IsType<AlterTable>(table.ToAlterStateStatement(true))
+        ];
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 31);
+        Assert.Equal(table, rebuilt.ToDefinition().Tables.GetEntry("items"));
+    }
+
+    [Fact]
+    public void DeclarativeAlters_RoundTripOwnersOfViewsSequencesAndTypes()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            ALTER VIEW v OWNER TO Writer;
+            ALTER MATERIALIZED VIEW mv OWNER TO Writer;
+            ALTER SEQUENCE seq OWNER TO Writer;
+            ALTER TYPE mood OWNER TO Writer;
+            ALTER DOMAIN amount OWNER TO Writer;
+            CREATE VIEW v AS SELECT 1 AS id;
+            CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
+            CREATE SEQUENCE seq;
+            CREATE TYPE mood AS ENUM ('ok');
+            CREATE DOMAIN amount AS INT
+            """), GetSchema(), 32);
+        PgDefinition definition = builder.ToDefinition();
+        PgView view = definition.Views.GetEntry("v");
+        PgMaterializedView mv = definition.MaterializedViews.GetEntry("mv");
+        PgSequence sequence = definition.Sequences.GetEntry("seq");
+        PgCustomType[] types = [.. definition.CustomTypes.Values];
+
+        Assert.Equal("writer", view.Owner!.Name);
+        Assert.Equal("writer", mv.Owner!.Name);
+        Assert.Equal("writer", sequence.Owner!.Name);
+        Assert.All(types, type => Assert.Equal("writer", type.Owner!.Name));
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        Statement[] emitted =
+        [
+            view.ToCreateStatement(true, manager), view.ToAlterOwnerStatement(true)!,
+            mv.ToCreateStatement(true, manager), mv.ToAlterOwnerStatement(true)!,
+            sequence.ToCreateStatement(true, manager), sequence.ToAlterOwnerStatement(true)!,
+            .. types.SelectMany<PgCustomType, Statement>(type => [type.ToCreateStatement(true, manager), type.ToAlterOwnerStatement(true)!])
+        ];
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 33);
+        PgDefinition roundTripped = rebuilt.ToDefinition();
+        Assert.Equal(definition.Views, roundTripped.Views);
+        Assert.Equal(definition.MaterializedViews, roundTripped.MaterializedViews);
+        Assert.Equal(definition.Sequences, roundTripped.Sequences);
+        Assert.Equal(definition.CustomTypes, roundTripped.CustomTypes);
+    }
+
+    [Theory]
+    [InlineData("DEFAULT")]
+    [InlineData("FULL")]
+    [InlineData("NOTHING")]
+    public void DeclarativeAlters_PreserveExplicitModesAndDisabledFlags(string mode)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            ALTER TABLE items REPLICA IDENTITY {mode}, DISABLE ROW LEVEL SECURITY, NO FORCE ROW LEVEL SECURITY
+            """), GetSchema(), 33);
+
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+        Assert.Equal(PgReplicaIdentityMode.Parse(mode), Assert.IsType<PgReplicaIdentity.Mode>(table.ReplicaIdentity).Value);
+        Assert.False(table.RowSecurityEnabled);
+        Assert.False(table.RowSecurityForced);
+        Assert.Contains($"REPLICA IDENTITY {mode}", table.ToAlterStateStatement(true)!.ToSql());
+    }
+
+    [Theory]
+    [InlineData("CREATE INDEX ix ON items (id)", "id INT NOT NULL", "unique")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id) WHERE id > 0", "id INT NOT NULL", "non-partial")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items ((id + 1))", "id INT NOT NULL", "plain column")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id)", "id INT", "NOT NULL")]
+    [InlineData("", "id INT NOT NULL, CONSTRAINT ix UNIQUE (id) DEFERRABLE", "deferrable")]
+    [InlineData("", "id INT NOT NULL", "not declared")]
+    public void DeclarativeAlters_RejectIneligibleReplicaIndexesWithSource(string index, string columns, string reason)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TABLE items ({columns}); {index}"), GetSchema(), 34);
+        builder.ProcessStatements(ParseStatements("ALTER TABLE items REPLICA IDENTITY USING INDEX ix"), GetSchema(), 35);
+
+        var error = Assert.Throws<DefinitionException.InvalidReplicaIdentity>(builder.ToDefinition);
+
+        Assert.Contains(reason, error.Message);
+        Assert.Equal(35, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("TABLE", "CURRENT_ROLE")]
+    [InlineData("SEQUENCE", "SESSION_USER")]
+    [InlineData("MATERIALIZED VIEW", "CURRENT_ROLE")]
+    [InlineData("TYPE", "PUBLIC")]
+    public void DeclarativeAlters_RejectContextualOrReservedOwnersDuringProcessing(string kind, string role)
+    {
+        var builder = CreateBuilder();
+
+        var error = Assert.Throws<DefinitionException.OwnerRequiresNamedRole>(() =>
+            builder.ProcessStatements(ParseStatements($"ALTER {kind} items OWNER TO {role}"), GetSchema(), 36));
+
+        Assert.Contains($"OWNER TO for {kind} 'items'", error.Message);
+        Assert.Equal(36, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void DeclarativeAlters_RejectConflictingTableAndOwnedSequenceOwners()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id;
+            ALTER TABLE items OWNER TO writer
+            """), GetSchema(), 36);
+        builder.ProcessStatements(ParseStatements("ALTER SEQUENCE ids OWNER TO reader"), GetSchema(), 37);
+
+        var error = Assert.Throws<DefinitionException.ConflictingOwnedSequenceOwner>(builder.ToDefinition);
+
+        Assert.Equal(37, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void DeclarativeAlters_RejectTheWholeStatementBeforeQueuingAnyOperation()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE TABLE items (id INT)"), GetSchema(), 37);
+
+        Assert.Throws<DefinitionException>(() => builder.ProcessStatements(ParseStatements(
+            "ALTER TABLE items REPLICA IDENTITY FULL, OWNER TO writer, ADD COLUMN label TEXT"), GetSchema(), 38));
+        PgTable table = builder.ToDefinition().Tables.GetEntry("items");
+        Assert.Null(table.ReplicaIdentity);
+        Assert.Null(table.Owner);
+    }
+
+    [Theory]
+    [InlineData("ALTER TABLE public.items DISABLE ROW LEVEL SECURITY", "ROW LEVEL SECURITY")]
+    [InlineData("ALTER TABLE public.items REPLICA IDENTITY DEFAULT", "REPLICA IDENTITY")]
+    [InlineData("ALTER TABLE public.items OWNER TO reader", "OWNER TO")]
+    [InlineData("CREATE POLICY P ON public.items USING (id > 1)", "policy")]
+    public void DeclarativeAlters_RejectConflictingDeclarationsAfterResolution(string sql, string attribute)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE POLICY p ON items USING (id > 0);
+            ALTER TABLE items ENABLE ROW LEVEL SECURITY, REPLICA IDENTITY FULL, OWNER TO writer
+            """), GetSchema(), 39);
+        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 40);
+
+        var error = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Contains(attribute, error.Message);
+        Assert.Equal(40, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -749,11 +922,12 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     public void RoutineOwners_RequireNamedRoles(string role)
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0"), GetSchema(), 0);
-        builder.ProcessStatements(ParseStatements($"ALTER FUNCTION f() OWNER TO {role}", sourceId: 12), GetSchema(), 12);
+        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f(id INT) RETURNS INT RETURN 0"), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements($"ALTER FUNCTION f(INTEGER) OWNER TO {role}", sourceId: 12), GetSchema(), 12);
 
-        var error = Assert.Throws<DefinitionException.RoutineOwnerRequiresNamedRole>(builder.ToDefinition);
+        var error = Assert.Throws<DefinitionException.OwnerRequiresNamedRole>(builder.ToDefinition);
 
+        Assert.Contains("OWNER TO for FUNCTION 'catalog.public.f(INT)'", error.Message);
         Assert.Contains(role, error.Message);
         Assert.Equal(12, error.ObjectSourceRef?.SourceId);
     }

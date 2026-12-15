@@ -384,6 +384,7 @@ public abstract class ParserBase : IParser
         return objectTypeWord.Keyword switch
         {
             Keyword.DOMAIN => DdlParser.ParseCreateDomain(state),
+            Keyword.POLICY => DdlParser.ParseCreatePolicy(state),
             Keyword.SEQUENCE => DdlParser.ParseCreateSequence(state, options.TemporaryLabel, options.Unlogged),
             Keyword.TYPE => DdlParser.ParseCreateType(state),
             Keyword.TABLE => TableParser.ParseCreate(state, options.CreateOrLabel == CreateOrLabel.OrReplace, options.TemporaryLabel, options.Unlogged),
@@ -409,7 +410,8 @@ public abstract class ParserBase : IParser
             Word { Keyword: Keyword.SEQUENCE } => DdlParser.ParseAlterSequence(state),
             Word { Keyword: Keyword.INDEX } => DdlParser.ParseAlterIndexAttachPartition(state),
             Word { Keyword: Keyword.FUNCTION or Keyword.PROCEDURE } => DdlParser.ParseAlterRoutine(state),
-            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE")
+            Word { Keyword: Keyword.VIEW or Keyword.TYPE or Keyword.DOMAIN } => DdlParser.ParseAlterObjectOwner(state),
+            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN")
         };
     }
 

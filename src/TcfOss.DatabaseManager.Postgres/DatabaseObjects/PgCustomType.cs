@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -15,6 +16,15 @@ namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Statement>
 {
     public ObjectType ObjectType => ObjectType.Type;
+    public Identifier? Owner { get; init; }
+
+    public PgAlterObjectOwner? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new PgAlterObjectOwner(Name.ToObjectName(includeSchema ? 2 : 1),
+                this is Domain ? PgOwnerObjectKind.Domain : PgOwnerObjectKind.Type, new Account.Identity(owner))
+            : null;
+    }
 
     public ObjectHandle GetHandle(NameHandling nameHandling)
     {

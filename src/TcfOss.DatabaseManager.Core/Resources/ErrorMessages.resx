@@ -282,8 +282,14 @@
     <data name="Err_Def_RoutineAlterRequiresOwnerTo" xml:space="preserve">
         <value>Only a standalone OWNER TO action is supported for ALTER {0} in a definition.</value>
     </data>
-    <data name="Err_Def_RoutineOwnerRequiresNamedRole" xml:space="preserve">
-        <value>OWNER TO for routine '{0}' must specify a named role. '{1}' is not a named owner role.</value>
+    <data name="Err_Def_OwnerRequiresNamedRole" xml:space="preserve">
+        <value>OWNER TO for {0} '{1}' must specify a named role. '{2}' is not a named owner role.</value>
+    </data>
+    <data name="Err_Def_InvalidReplicaIdentity" xml:space="preserve">
+        <value>Cannot use index '{1}' as replica identity for table '{0}': {2}.</value>
+    </data>
+    <data name="Err_Def_ConflictingOwnedSequenceOwner" xml:space="preserve">
+        <value>Sequence '{0}' is owned by a column of table '{1}' and must have the same owner as the table.</value>
     </data>
     <data name="Err_Def_InvalidIndexAdoption" xml:space="preserve">
         <value>Cannot adopt index '{0}' on table '{1}': {2}.</value>

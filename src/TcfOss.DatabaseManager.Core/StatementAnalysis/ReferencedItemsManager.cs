@@ -326,6 +326,18 @@ public partial class ReferencedItemsManager
         };
     }
 
+    internal ItemRef? CreateDeclaredObjectRef(ObjectName name, ObjectType objectType, ItemType itemType)
+    {
+        foreach (ObjectHandle candidate in GetCandidateHandles(name.Values))
+        {
+            if (Definition?.GetObjectType(candidate) == objectType)
+            {
+                return CreateResolvedObjectRef(itemType, name, candidate);
+            }
+        }
+        return CreateResolvedObjectRef(itemType, name, null);
+    }
+
     /// <summary>
     /// Creates a reference to an object whose identity was resolved before analysis, such as a canonical data type.
     /// </summary>
