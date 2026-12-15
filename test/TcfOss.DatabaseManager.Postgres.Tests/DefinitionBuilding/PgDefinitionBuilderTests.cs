@@ -102,7 +102,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("DROP TRIGGER IF EXISTS audit ON app.items CASCADE")]
     [InlineData("ALTER TABLE items ALTER id ADD GENERATED ALWAYS AS IDENTITY")]
     [InlineData("CREATE INDEX CONCURRENTLY ON ONLY items (id)")]
-    [InlineData("CREATE INDEX ix ON ONLY items (id)")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child DEFAULT")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child FOR VALUES IN (1)")]
     [InlineData("ALTER TABLE parent ATTACH PARTITION child FOR VALUES FROM (1) TO (2)")]
@@ -2253,7 +2252,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
 
         PgTable parent = definition.Tables[new ObjectHandle("catalog", "public", "parent")];
-        Assert.True(Assert.Single(parent.Indexes.Values).Unique);
+        Assert.True(Assert.Single(parent.Indexes.Values).Definition.Unique);
         Assert.Contains("ON \"public\".\"parent\" USING BTREE", Assert.Single(parent.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql());
         var statements = new List<Statement>();
         foreach (PgTable table in definition.Tables.Values)
@@ -2405,7 +2404,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
 
         PgTable table = Assert.Single(definition.Tables).Value;
-        var key = Assert.IsType<PgKeyPart.IndexExpression>(Assert.Single(Assert.Single(table.Indexes.Values).Columns));
+        var key = Assert.IsType<PgKeyPart.IndexExpression>(Assert.Single(Assert.Single(table.Indexes.Values).Definition.Columns));
         Assert.Equal(descending ? Direction.Descending : null, key.Direction);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements($"{table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()}; {Assert.Single(table.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql()}"), GetSchema(), 1);
@@ -2517,7 +2516,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
 
         PgTable table = Assert.Single(definition.Tables).Value;
-        Assert.Equal((BuiltInIndexMethod)BuiltInIndexMethod.Hash, Assert.Single(table.Indexes.Values).Method);
+        Assert.Equal((BuiltInIndexMethod)BuiltInIndexMethod.Hash, Assert.Single(table.Indexes.Values).Definition.Method);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements($"{table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()}; {Assert.Single(table.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql()}"), GetSchema(), 1);
         Assert.Equal(definition.Tables, rebuilt.ToDefinition().Tables);
@@ -2597,7 +2596,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             """), GetSchema(), 1);
 
         var index = Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Indexes.Values);
-        Assert.Equal(70u, index.FillFactor);
+        Assert.Equal(70u, index.Definition.FillFactor);
     }
 
     [Theory]
@@ -2868,7 +2867,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Single(constraintTable.UniqueConstraints);
         Assert.Empty(constraintTable.Indexes);
         Assert.Empty(indexTable.UniqueConstraints);
-        Assert.True(Assert.Single(indexTable.Indexes.Values).Unique);
+        Assert.True(Assert.Single(indexTable.Indexes.Values).Definition.Unique);
     }
 
     [Fact]
@@ -2890,9 +2889,9 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
         PgTable table = Assert.Single(definition.Tables).Value;
         PgIndex index = Assert.Single(table.Indexes.Values);
-        Assert.Equal(unique, index.Unique);
-        Assert.Equal("id", Assert.IsType<PgKeyPart.Column>(Assert.Single(index.Columns)).Name.Name);
-        Assert.Equal("Payload", Assert.Single(index.IncludedColumns!.Columns).Name);
+        Assert.Equal(unique, index.Definition.Unique);
+        Assert.Equal("id", Assert.IsType<PgKeyPart.Column>(Assert.Single(index.Definition.Columns)).Name.Name);
+        Assert.Equal("Payload", Assert.Single(index.Definition.IncludedColumns!.Columns).Name);
         Assert.Contains("INCLUDE (\"Payload\")", Assert.Single(table.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql());
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements($"{table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()}; {Assert.Single(table.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager())).ToSql()}"), GetSchema(), 1);
@@ -4807,7 +4806,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(explicitAttributes ? GenerationMode.Virtual : GenerationMode.Stored,
             Assert.IsType<ColumnOption.Generated.AsExpression>(table.Columns[1].Generated).Mode);
         Assert.Equal(explicitAttributes ? BuiltInIndexMethod.Btree : BuiltInIndexMethod.Hash,
-            Assert.IsType<IndexMethod.BuiltIn>(Assert.Single(table.Indexes.Values).Method).Method);
+            Assert.IsType<IndexMethod.BuiltIn>(Assert.Single(table.Indexes.Values).Definition.Method).Method);
     }
 
     [Theory]
@@ -5261,8 +5260,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.DoesNotContain(table.Indexes.Values, index => index.Name.Name == "staging_pk");
 
         PgIndex primaryIndex = table.Indexes[primary.Name];
-        Assert.Equal(70u, primaryIndex.FillFactor);
-        Assert.Equal("key_space", primaryIndex.Tablespace?.Name);
+        Assert.Equal(70u, primaryIndex.Definition.FillFactor);
+        Assert.Equal("key_space", primaryIndex.Definition.Tablespace?.Name);
 
         PgTableConstraint.Unique adopted = Assert.Single(table.UniqueConstraints.Values, unique => unique.BackingIndex.Name != null);
         Assert.Equal("label_idx", adopted.Name.Name);
@@ -5272,8 +5271,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.True(adopted.Options.InitiallyDeferred);
 
         PgIndex uniqueIndex = table.Indexes[adopted.Name];
-        Assert.True(uniqueIndex.NullsNotDistinct);
-        Assert.Equal("payload", Assert.Single(uniqueIndex.IncludedColumns!.Columns).Name);
+        Assert.True(uniqueIndex.Definition.NullsNotDistinct);
+        Assert.Equal("payload", Assert.Single(uniqueIndex.Definition.IncludedColumns!.Columns).Name);
         PgTableConstraint.Unique inline = Assert.Single(table.UniqueConstraints.Values, unique => unique.Name.Name == "inline_uq");
         Assert.Equal(new PgBackingIndex(), inline.BackingIndex);
 
@@ -5411,8 +5410,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("table_space", table.Tablespace!.Name);
         Assert.Null(table.PrimaryKey!.BackingIndex.Tablespace);
         Assert.Equal("key_space", Assert.Single(table.UniqueConstraints.Values).BackingIndex!.Tablespace!.Name);
-        Assert.Equal("session_space", table.Indexes[new Identifier("label_idx")].Tablespace!.Name);
-        Assert.Equal("index_space", table.Indexes[new Identifier("explicit_idx")].Tablespace!.Name);
+        Assert.Equal("session_space", table.Indexes[new Identifier("label_idx")].Definition.Tablespace!.Name);
+        Assert.Equal("index_space", table.Indexes[new Identifier("explicit_idx")].Definition.Tablespace!.Name);
         Assert.Null(table.PrimaryKey.BackingIndex.Name);
         Assert.Equal("id", Assert.Single(table.PrimaryKey.Columns).Name);
         var rebuilt = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
@@ -5437,7 +5436,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal("fast", table.Tablespace!.Name);
         Assert.Null(table.PrimaryKey!.BackingIndex.Tablespace);
-        Assert.Equal("pg_default", Assert.Single(table.Indexes.Values).Tablespace!.Name);
+        Assert.Equal("pg_default", Assert.Single(table.Indexes.Values).Definition.Tablespace!.Name);
     }
 
     [Theory]
@@ -8114,7 +8113,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void Partitions_InheritPrimaryKeyNullabilityButLeaveAutomaticallyClonedObjectsPending()
+    public void Partitions_InheritPrimaryKeyNullabilityAndMaterializeClonedObjects()
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
@@ -8131,11 +8130,207 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             CREATE INDEX child_local ON child (id)
             """), GetSchema(), 207);
 
-        PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "child")];
+        PgDefinition definition = builder.ToDefinition();
+        PgTable child = definition.Tables[new ObjectHandle("catalog", "public", "child")];
 
         Assert.IsType<ColumnOption.Nullability.NotNull>(Assert.Single(child.Columns).Nullability);
         Assert.Null(child.PrimaryKey);
+        var inheritedPrimaryIndex = Assert.IsType<PgInheritedIndex.Generated>(Assert.Single(child.InheritedIndexes,
+            index => index.Definition.Unique && index.Definition.Columns.OfType<PgKeyPart.Column>().Any(column => column.Name.Name == "id")));
+        Assert.Equal("root", inheritedPrimaryIndex.ParentTable.Name);
+        PgInheritedConstraint inheritedPrimary = Assert.Single(child.InheritedConstraints);
+        Assert.True(inheritedPrimary.IsPrimary);
+        Assert.Equal("root_pk", inheritedPrimary.ParentName?.Name);
         Assert.Equal("child_local", Assert.Single(child.Indexes.Values).Name.Name);
+        var inheritedStandalone = Assert.IsType<PgInheritedIndex.Existing>(Assert.Single(child.InheritedIndexes,
+            index => index.ParentIndexName?.Name == "root_idx"));
+        Assert.Equal("child_local", inheritedStandalone.ChildIndexName.Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Partitions_ResolveExplicitIndexAttachmentsAfterBuildingTheHierarchy(bool reversed)
+    {
+        Statement[] statements = [.. ParseStatements("""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_idx ON ONLY root (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE INDEX child_idx ON ONLY child (id DESC NULLS LAST);
+            ALTER INDEX root_idx ATTACH PARTITION child_idx
+            """)];
+        var builder = CreateBuilder();
+
+        builder.ProcessStatements(reversed ? statements.Reverse() : statements, GetSchema(), 230);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable child = definition.Tables[new ObjectHandle("catalog", "public", "child")];
+        var attached = Assert.IsType<PgInheritedIndex.Existing>(Assert.Single(child.InheritedIndexes));
+        Assert.Equal("child_idx", attached.ChildIndexName.Name);
+        Assert.Equal("root_idx", attached.ParentIndexName?.Name);
+        Assert.Equal("root", attached.ParentTable.Name);
+        AlterIndexAttachPartition emittedAttachment = Assert.Single(child.ToAttachIndexStatements(true));
+        Assert.Equal(["public", "child_idx"], emittedAttachment.Partition.Values.Select(identifier => identifier.Name));
+        Assert.Equal("\"public\".\"child_idx\"", emittedAttachment.Partition.ToString());
+        Assert.Equal("ALTER INDEX \"public\".\"root_idx\" ATTACH PARTITION \"public\".\"child_idx\"", emittedAttachment.ToSql());
+
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        List<Statement> emitted =
+        [
+            .. definition.Tables.Values.SelectMany<PgTable, Statement>(table =>
+            [
+                table.ToCreateStatement(true, manager),
+                .. table.ToCreateIndexStatements(true, manager),
+                .. table.ToAddIndexConstraintStatements(true),
+                .. table.ToAttachIndexStatements(true)
+            ])
+        ];
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 233);
+        Assert.Equal(definition.Tables, rebuilt.ToDefinition().Tables);
+    }
+
+    [Fact]
+    public void Partitions_KeepIncompatibleLocalIndexesSeparateFromAutomaticallyClonedIndexes()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id INT, other INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_idx ON root (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE INDEX child_local ON child (other)
+            """), GetSchema(), 231);
+
+        PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "child")];
+
+        Assert.Equal("child_local", Assert.Single(child.Indexes.Values).Name.Name);
+        var clone = Assert.IsType<PgInheritedIndex.Generated>(Assert.Single(child.InheritedIndexes));
+        Assert.Equal("id", Assert.IsType<PgKeyPart.Column>(Assert.Single(clone.Definition.Columns)).Name.Name);
+    }
+
+    [Fact]
+    public void Partitions_MaterializeInheritedUniqueConstraintsAndBackingIndexes()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (
+                id INT,
+                other INT,
+                CONSTRAINT root_uq UNIQUE NULLS NOT DISTINCT (id, other)
+            ) PARTITION BY RANGE (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10)
+            """), GetSchema(), 235);
+
+        PgTable child = builder.ToDefinition().Tables[new ObjectHandle("catalog", "public", "child")];
+        PgInheritedConstraint inheritedConstraint = Assert.Single(child.InheritedConstraints);
+        Assert.False(inheritedConstraint.IsPrimary);
+        Assert.True(inheritedConstraint.NullsNotDistinct);
+        Assert.Equal("root_uq", inheritedConstraint.ParentName?.Name);
+        var inheritedIndex = Assert.IsType<PgInheritedIndex.Generated>(Assert.Single(child.InheritedIndexes));
+        Assert.True(inheritedIndex.Definition.Unique);
+        Assert.True(inheritedIndex.Definition.NullsNotDistinct);
+        Assert.Equal("root_uq", inheritedIndex.Constraint?.ParentName?.Name);
+    }
+
+    [Fact]
+    public void Partitions_ReuseEachLocalIndexAtMostOnceAcrossTheHierarchy()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_first ON root (id);
+            CREATE INDEX root_second ON root (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id);
+            CREATE INDEX child_local ON child (id);
+            CREATE TABLE leaf PARTITION OF child FOR VALUES FROM (0) TO (5)
+            """), GetSchema(), 236);
+
+        PgDefinition definition = builder.ToDefinition();
+        PgTable child = definition.Tables.GetEntry("child");
+        Assert.Equal("child_local", Assert.Single(child.InheritedIndexes.OfType<PgInheritedIndex.Existing>()).ChildIndexName.Name);
+        Assert.Single(child.InheritedIndexes.OfType<PgInheritedIndex.Generated>());
+        PgTable leaf = definition.Tables.GetEntry("leaf");
+        Assert.Equal(2, leaf.InheritedIndexes.OfType<PgInheritedIndex.Generated>().Count());
+        Assert.Single(leaf.InheritedIndexes, index => index.ParentIndexName?.Name == "child_local");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Partitions_OnlyReuseConstraintBackedIndexesForParentConstraints(bool hasChildConstraint)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE root (id INT, CONSTRAINT root_uq UNIQUE (id)) PARTITION BY RANGE (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE UNIQUE INDEX child_standalone ON child (id)
+            """ + (hasChildConstraint
+                ? "; CREATE UNIQUE INDEX child_uq ON child (id); ALTER TABLE child ADD UNIQUE USING INDEX child_uq"
+                : "")), GetSchema(), 237);
+
+        PgTable child = builder.ToDefinition().Tables.GetEntry("child");
+        PgInheritedIndex inherited = Assert.Single(child.InheritedIndexes);
+        if (hasChildConstraint)
+        {
+            Assert.Equal("child_uq", Assert.IsType<PgInheritedIndex.Existing>(inherited).ChildIndexName.Name);
+        }
+        else
+        {
+            Assert.IsType<PgInheritedIndex.Generated>(inherited);
+        }
+    }
+
+    [Theory]
+    [InlineData("root_first", "child_second", "another index is already attached for this partition")]
+    [InlineData("root_second", "child_first", "the child index is already attached to another parent index")]
+    public void Partitions_RejectConflictingExplicitIndexAttachments(string parent, string child, string reason)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE root (id INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_first ON ONLY root (id);
+            CREATE INDEX root_second ON ONLY root (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE INDEX child_first ON child (id);
+            CREATE INDEX child_second ON child (id);
+            ALTER INDEX root_first ATTACH PARTITION child_first;
+            ALTER INDEX {parent} ATTACH PARTITION {child}
+            """), GetSchema(), 238);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
+
+        Assert.Contains(reason, error.Message);
+        Assert.Equal(238, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Partitions_RejectIncompatibleExplicitIndexAttachmentsWithSource()
+    {
+        var builder = CreateBuilder();
+        Statement[] declarations = [.. ParseStatements("""
+            CREATE TABLE root (id INT, other INT) PARTITION BY RANGE (id);
+            CREATE INDEX root_idx ON ONLY root (id);
+            CREATE TABLE child PARTITION OF root FOR VALUES FROM (0) TO (10);
+            CREATE INDEX child_idx ON ONLY child (other);
+            ALTER INDEX root_idx ATTACH PARTITION child_idx
+            """)];
+        builder.ProcessStatements(declarations, GetSchema(), 232);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
+
+        Assert.Equal(232, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Partitions_RejectUnresolvedIndexAttachmentsWithSource()
+    {
+        var builder = CreateBuilder();
+        Statement[] declarations = [.. ParseStatements("ALTER INDEX missing_parent ATTACH PARTITION missing_child")];
+        builder.ProcessStatements(declarations, GetSchema(), 234);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAttachment>(builder.ToDefinition);
+
+        Assert.Equal(234, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -9710,7 +9905,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
         PgMaterializedView view = definition.MaterializedViews.GetEntry("summary");
         Assert.Empty(definition.Tables.GetEntry("summary", "app").Indexes);
-        PgIndex unique = Assert.Single(view.Indexes.Values, index => index.Unique);
+        PgIndexDefinition unique = Assert.Single(view.Indexes.Values, index => index.Definition.Unique).Definition;
         Assert.True(unique.NullsNotDistinct);
         Assert.Equal("Total", Assert.IsType<PgKeyPart.Column>(Assert.Single(unique.Columns)).Name.Name);
         Assert.Equal("label", Assert.Single(unique.IncludedColumns!.Columns).Name);

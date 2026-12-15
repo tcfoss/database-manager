@@ -102,7 +102,7 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
         Assert.True(adopted.BackingIndex.AdoptionHasExplicitConstraintName);
         Assert.True(adopted.Options.Deferrable);
         Assert.Null(adopted.BackingIndex.FillFactor);
-        Assert.Equal(80u, items.Indexes[adopted.Name].FillFactor);
+        Assert.Equal(80u, items.Indexes[adopted.Name].Definition.FillFactor);
 
         List<Statement> emitted = EmitDefinition(definition);
         int createIndex = emitted.FindIndex(statement => statement is CreateIndex);
@@ -286,7 +286,8 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
                 [
                     table.ToCreateStatement(true, manager),
                     .. table.ToCreateIndexStatements(true, manager),
-                    .. table.ToAddIndexConstraintStatements(true)
+                    .. table.ToAddIndexConstraintStatements(true),
+                    .. table.ToAttachIndexStatements(true)
                 ]),
             .. definition.Views.Values.Select(view => view.ToCreateStatement(true, manager)),
             .. definition.Functions.Values.Select(function => function.ToCreateStatement(true, manager)),

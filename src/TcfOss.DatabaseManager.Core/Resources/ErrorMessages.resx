@@ -288,6 +288,9 @@
     <data name="Err_Def_InvalidIndexAdoption" xml:space="preserve">
         <value>Cannot adopt index '{0}' on table '{1}': {2}.</value>
     </data>
+    <data name="Err_Def_InvalidIndexAttachment" xml:space="preserve">
+        <value>Cannot attach index '{0}' as a partition of index '{1}': {2}.</value>
+    </data>
     <data name="Err_Def_Table_UniqueOnColumn" xml:space="preserve">
         <value>Column '{0}' is designated as UNIQUE. Use a table-level constraint instead.</value>
     </data>

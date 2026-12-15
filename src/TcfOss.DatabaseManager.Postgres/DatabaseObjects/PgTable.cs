@@ -26,10 +26,35 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
     public DatabaseComponentDict<PgTableConstraint.Check> Checks { get; init; } = [];
     public DatabaseComponentDict<PgTableConstraint.Exclusion> Exclusions { get; init; } = [];
     public DatabaseComponentDict<PgIndex> Indexes { get; init; } = [];
+    public SqlValueList<PgInheritedIndex> InheritedIndexes { get; init; } = [];
+    public SqlValueList<PgInheritedConstraint> InheritedConstraints { get; init; } = [];
 
     public IEnumerable<CreateIndex> ToCreateIndexStatements(bool includeSchema, DifferFormatManager manager)
     {
         return Indexes.Values.Select(index => index.ToCreateStatement(Name, includeSchema, manager));
+    }
+
+    public IEnumerable<AlterIndexAttachPartition> ToAttachIndexStatements(bool includeSchema)
+    {
+        foreach (PgInheritedIndex.Existing inherited in InheritedIndexes.OfType<PgInheritedIndex.Existing>())
+        {
+            if (!inherited.ExplicitlyAttached)
+            {
+                continue;
+            }
+            Identifier parentIndexName = inherited.ParentIndexName
+                ?? throw new InvalidOperationException("An explicit index attachment must name the parent index.");
+            SqlValueList<Identifier> parentParts = [];
+            SqlValueList<Identifier> partitionParts = [];
+            if (includeSchema)
+            {
+                parentParts.Add(inherited.ParentTable.Schema.ToSimpleIdentifier());
+                partitionParts.Add(Name.Schema.ToSimpleIdentifier());
+            }
+            parentParts.Add(parentIndexName);
+            partitionParts.Add(inherited.ChildIndexName);
+            yield return new AlterIndexAttachPartition(new ObjectName(parentParts), new ObjectName(partitionParts));
+        }
     }
 
     /// <summary>Reconstructs index adoptions to emit after the backing indexes have been created.</summary>

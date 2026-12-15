@@ -316,10 +316,10 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
         var result = Assert.Single(ToTable(builder).Indexes.Values);
         Assert.Equal("ix", result.Name.Name);
-        var part = Assert.IsType<PgKeyPart.Column>(Assert.Single(result.Columns));
+        var part = Assert.IsType<PgKeyPart.Column>(Assert.Single(result.Definition.Columns));
         Assert.Equal("id", part.Name.Name);
         Assert.NotNull(part.Direction);
-        Assert.Equal("payload", Assert.Single(result.IncludedColumns!.Columns).Name);
+        Assert.Equal("payload", Assert.Single(result.Definition.IncludedColumns!.Columns).Name);
     }
 
     [Fact]
@@ -700,7 +700,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         var index = Assert.IsType<CreateIndex.Standard>(ParseStatement($"CREATE INDEX ix ON items USING HASH ({columns})")) with { Options = [] };
         builder.AddIndex(index, null);
 
-        Assert.Equal(BuiltInIndexMethod.Hash, Assert.Single(ToTable(builder).Indexes.Values).Method);
+        Assert.Equal(BuiltInIndexMethod.Hash, Assert.Single(ToTable(builder).Indexes.Values).Definition.Method);
     }
 
     [Fact]
@@ -1103,13 +1103,13 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData(true)]
     public void IndexEmission_PreservesUnqualifiedTargetsAndUnmanagedTablespaces(bool unique)
     {
-        var index = new PgIndex([new PgKeyPart.Column(new Identifier("id"))])
+        var definition = new PgIndexDefinition([new PgKeyPart.Column(new Identifier("id"))])
         {
-            Name = new Identifier("ix"),
             Unique = unique,
             FillFactor = 70,
             DeduplicateItems = false
         };
+        var index = new PgIndex(definition) { Name = new Identifier("ix") };
 
         CreateIndex statement = index.ToCreateStatement(ObjectIdentifier.FromStrings("catalog", "public", "items"),
             false, PgTestConfig.GetDifferFormatManager());
@@ -1125,8 +1125,8 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
             _ => throw new InvalidOperationException()
         });
         var predicate = new LiteralValue(new Value.Boolean(true));
-        PgIndex printable = index with { Predicate = predicate };
-        PgIndex comparison = index with { NormalizedPredicate = predicate };
+        PgIndex printable = index with { Definition = definition with { Predicate = predicate } };
+        PgIndex comparison = index with { Definition = definition with { NormalizedPredicate = predicate } };
         Assert.Equal(printable, comparison);
         Assert.Equal(printable.GetHashCode(), comparison.GetHashCode());
     }
@@ -1232,8 +1232,7 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
 
     [Theory]
     [InlineData("CREATE INDEX CONCURRENTLY ix ON items (id)", "CONCURRENTLY")]
-    [InlineData("CREATE INDEX ix ON ONLY items (id)", "ON ONLY")]
-    public void AddIndex_RejectsExecutionModifiers(string sql, string clause)
+    public void AddIndex_RejectsConcurrentCreation(string sql, string clause)
     {
         var builder = CreateBuilder();
         var index = Assert.IsType<CreateIndex.Standard>(ParseStatement(sql));

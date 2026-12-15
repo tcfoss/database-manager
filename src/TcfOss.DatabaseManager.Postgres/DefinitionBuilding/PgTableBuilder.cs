@@ -480,16 +480,17 @@ public class PgTableBuilder(
             throw Invalid("the index is not declared on this table");
         }
         PgIndex index = declaration.Index;
+        PgIndexDefinition definition = index.Definition;
         if (declaration.Adopted)
         {
             throw Invalid("the index already backs a constraint");
         }
-        if (!index.Unique || !IndexMethod.IsBtree(index.Method) || index.Predicate != null
-            || index.Columns.Any(key => key is not PgKeyPart.Column { Direction: null, NullsOrder: null, OperatorClass: null }))
+        if (!definition.Unique || !IndexMethod.IsBtree(definition.Method) || definition.Predicate != null
+            || definition.Columns.Any(key => key is not PgKeyPart.Column { Direction: null, NullsOrder: null, OperatorClass: null }))
         {
             throw Invalid("a non-partial unique B-tree index with simple columns and default key options is required");
         }
-        if (constraint.IsPrimaryKey && index.NullsNotDistinct)
+        if (constraint.IsPrimaryKey && definition.NullsNotDistinct)
         {
             throw Invalid("PRIMARY KEY cannot use an index with NULLS NOT DISTINCT");
         }
@@ -511,7 +512,7 @@ public class PgTableBuilder(
         {
             AdoptionHasExplicitConstraintName = constraint.Name != null
         };
-        SqlValueList<Identifier> columns = [.. index.Columns.Cast<PgKeyPart.Column>().Select(column => column.Name)];
+        SqlValueList<Identifier> columns = [.. definition.Columns.Cast<PgKeyPart.Column>().Select(column => column.Name)];
         if (constraint.IsPrimaryKey)
         {
             _primaryKey = new PgPrimaryKey(columns, normalizedName) { BackingIndex = backing, Options = options };
@@ -708,8 +709,9 @@ public class PgTableBuilder(
         var indexes = new DatabaseComponentDict<PgIndex>(NameHandling);
         foreach (IndexDeclaration declaration in _indexes.Values)
         {
-            ValidateIndexColumnReferences(declaration.Index.Columns, declaration.Index.IncludedColumns, declaration.Index.Name, declaration.SourceRef, columnNames);
-            indexes.Add(declaration.Index.Name, declaration.Index);
+            PgIndex index = declaration.Index;
+            ValidateIndexColumnReferences(index.Definition.Columns, index.Definition.IncludedColumns, index.Name, declaration.SourceRef, columnNames);
+            indexes.Add(index.Name, index);
         }
 
         var exclusions = new DatabaseComponentDict<PgTableConstraint.Exclusion>(NameHandling);
@@ -748,7 +750,8 @@ public class PgTableBuilder(
         }
         foreach (IndexDeclaration declaration in _indexes.Values)
         {
-            PgTableBuildingHelper.ValidateIndexExpressions(declaration.Index.Columns, declaration.Index.Predicate, columnNames, NameHandling, declaration.SourceRef);
+            PgIndexDefinition definition = declaration.Index.Definition;
+            PgTableBuildingHelper.ValidateIndexExpressions(definition.Columns, definition.Predicate, columnNames, NameHandling, declaration.SourceRef);
         }
         foreach (ExclusionDeclaration declaration in _exclusions.Values)
         {

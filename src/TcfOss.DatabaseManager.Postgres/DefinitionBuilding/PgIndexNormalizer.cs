@@ -39,9 +39,9 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         RejectNonPostgresIndexOptions(comment, source, organization: organization, storageLocation: location);
 
         PgCreateIndexOptions? pgOptions = statement.PgOptions;
-        if (pgOptions is { Concurrently: true } or { Only: true })
+        if (pgOptions is { Concurrently: true })
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY or ON ONLY in a definition", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY in a definition", source);
         }
         IndexMethod method = indexMethod ?? new IndexMethod.BuiltIn(defaultMethod);
         if (method is IndexMethod.Custom custom)
@@ -90,9 +90,8 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             PgTableBuildingHelper.ValidateExpressionScope(emittedPredicate, target, nameHandling, source);
         }
         name = registerRelationName(name, target.Schema, source).Id.ToSimpleIdentifier();
-        return new PgIndex(parts)
+        var definition = new PgIndexDefinition(parts)
         {
-            Name = name,
             Unique = unique,
             Method = method,
             Tablespace = _componentNormalizer.NormalizeSingleIdentifier(pgOptions?.Tablespace
@@ -106,6 +105,11 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             Predicate = emittedPredicate,
             NormalizedPredicate = predicate == null ? null : _sqlNormalizer.NormalizeExpression(predicate),
             IncludedColumns = NormalizeIncludedColumns(included, parts.OfType<PgKeyPart.Column>().Select(column => column.Name), name, source)
+        };
+        return new PgIndex(definition)
+        {
+            Name = name,
+            Only = pgOptions?.Only == true
         };
     }
 

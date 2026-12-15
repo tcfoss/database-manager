@@ -36,6 +36,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly Dictionary<ObjectHandle, Declaration<CreateSequence>> _sequences = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>> _pendingIndexAdoptions = [];
+    private readonly List<PendingDeclaration<AlterIndexAttachPartition>> _pendingIndexAttachments = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
     private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
@@ -100,7 +101,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     _procedures.Add((new Declaration<CreateProcedure>(GetName(procedure, activeSchemaId).Id, procedure, sourceRef), _nextRoutineOrder++));
                     break;
                 case CreateIndex index:
-                    if (index.PgOptions is { Concurrently: true } or { Only: true })
+                    if (index.PgOptions is { Concurrently: true })
                     {
                         throw new DefinitionException($"{index.GetType().Name} PostgreSQL index options", sourceRef);
                     }
@@ -109,6 +110,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         throw new DefinitionException.TableConstraintNameRequired("INDEX", index.TableName.ToString(), sourceRef);
                     }
                     _pendingIndexes.Add((index, activeSchemaId, sourceRef));
+                    break;
+                case AlterIndexAttachPartition attach:
+                    _pendingIndexAttachments.Add(new PendingDeclaration<AlterIndexAttachPartition>(activeSchemaId, attach, sourceRef));
                     break;
                 case AlterTable alterTable:
                     if (alterTable.IfExists || alterTable.Only || alterTable.Operations.Count == 0
@@ -399,7 +403,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ApplyIndexes();
         ApplyIndexAdoptions();
         DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
-            typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
+            typeDefaultResolver, ComponentNormalizer, SourceManager, _pendingIndexAttachments).Resolve();
         ValidateBackingSequenceNames(tables);
         var sequenceBuilder = new PgSequenceBuilder(Config, ComponentNormalizer, tables, SourceManager);
         var sequences = new DatabaseObjectDict<PgSequence>(Config.NameHandling);
@@ -494,9 +498,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 HashSet<string> columnNames = [.. normalized.OutputColumns.Select(column => column.Name)];
                 foreach ((PgIndex index, SourceRef indexSource) in declarations)
                 {
-                    PgTableBuildingHelper.ValidateIndexColumnReferences(index.Columns, index.IncludedColumns, index.Name,
+                    PgTableBuildingHelper.ValidateIndexColumnReferences(index.Definition.Columns, index.Definition.IncludedColumns, index.Name,
                         normalized.Name, columnNames, indexSource);
-                    PgTableBuildingHelper.ValidateIndexExpressions(index.Columns, index.Predicate, columnNames, Config.NameHandling, indexSource);
+                    PgTableBuildingHelper.ValidateIndexExpressions(index.Definition.Columns, index.Definition.Predicate, columnNames,
+                        Config.NameHandling, indexSource);
                     indexes.Add(index.Name, index);
                 }
                 normalized = normalized with { Indexes = indexes };
@@ -972,11 +977,12 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     !unique.Options.Deferrable
                     && unique.Columns.Count == foreignKey.ReferencedColumns.Count
                     && referencedColumns.SetEquals(unique.Columns.Select(column => column.Name)));
-                backed |= referencedTable.Indexes.Values.Any(index => index is { Unique: true, Predicate: null }
-                                                                      && !referencedTable.IsAdoptedIndex(index.Name)
-                                                                      && index.Columns.Count == foreignKey.ReferencedColumns.Count
-                                                                      && index.Columns.All(part => part is PgKeyPart.Column)
-                                                                      && referencedColumns.SetEquals(index.Columns.Cast<PgKeyPart.Column>().Select(column => column.Name.Name)));
+                backed |= referencedTable.Indexes.Values.Any(index =>
+                    index.Definition is { Unique: true, Predicate: null, Columns: var columns }
+                    && !referencedTable.IsAdoptedIndex(index.Name)
+                    && columns.Count == foreignKey.ReferencedColumns.Count
+                    && columns.All(part => part is PgKeyPart.Column)
+                    && referencedColumns.SetEquals(columns.Cast<PgKeyPart.Column>().Select(column => column.Name.Name)));
                 if (!backed)
                 {
                     errors.Add(new DefinitionException.ForeignKeyNoReferencedBackingIndex(keyName, table.Name, referencedTable.Name, source));
