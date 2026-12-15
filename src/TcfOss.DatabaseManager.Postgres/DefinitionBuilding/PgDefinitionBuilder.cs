@@ -422,8 +422,8 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         (DatabaseObjectDict<PgStoredFunction> functions, DatabaseObjectDict<PgStoredProcedure> procedures) =
             GetRoutines(routineTypeResolver, routineRelations);
         new PgTypeSupportFunctionBinder(Config, typeDefaultResolver, SourceManager, functions, procedures).Bind(types);
-        new PgPartitionFinalizer(Config, typeDefaultResolver, functions, procedures, types,
-            new PgExpressionNormalizer(Config, ComponentNormalizer)).FinalizePartitions(tables);
+        new PgTableFinalizer(Config, typeDefaultResolver, functions, procedures, types,
+            new PgExpressionNormalizer(Config, ComponentNormalizer)).FinalizeTables(tables);
 
         var definition = new PgDefinition
         {

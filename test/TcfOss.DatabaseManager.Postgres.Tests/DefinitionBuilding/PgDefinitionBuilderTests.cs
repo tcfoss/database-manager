@@ -5702,6 +5702,96 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
+    [InlineData("INT", "btree", "int4_ops", "=")]
+    [InlineData("INT4RANGE", "gist", "range_ops", "&&")]
+    [InlineData("INT4MULTIRANGE", "gist", "multirange_ops", "&&")]
+    public void Exclusions_CompareVerifiedDefaultBindingsWithoutRewritingSql(string type, string method, string opClass, string op)
+    {
+        var implicitBuilder = CreateBuilder();
+        implicitBuilder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (
+                id {type},
+                enabled BOOLEAN,
+                CONSTRAINT ex EXCLUDE USING {method} (id WITH {op}) WHERE ((enabled)))
+            """), GetSchema(), 90);
+        var implicitTable = Assert.Single(implicitBuilder.ToDefinition().Tables.Values);
+
+        var explicitBuilder = CreateBuilder();
+        explicitBuilder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (
+                id {type},
+                enabled BOOLEAN,
+                CONSTRAINT ex EXCLUDE USING {method} (id pg_catalog.{opClass} WITH OPERATOR(pg_catalog.{op})) WHERE (enabled))
+            """), GetSchema(), 91);
+        var explicitTable = Assert.Single(explicitBuilder.ToDefinition().Tables.Values);
+
+        Assert.Equal(implicitTable, explicitTable);
+        Assert.Equal(implicitTable.GetHashCode(), explicitTable.GetHashCode());
+
+        var implicitKey = Assert.Single(Assert.Single(implicitTable.Exclusions.Values).Elements);
+        Assert.Equal(["pg_catalog", opClass], implicitKey.ResolvedOperatorClass!.Values.Select(part => part.Name));
+        Assert.Equal("pg_catalog", implicitKey.ResolvedOperator!.Schema!.Name);
+        Assert.Null(implicitKey.Key.OperatorClass);
+        Assert.Null(implicitKey.Operator.Schema);
+        Assert.DoesNotContain(opClass, implicitTable.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
+
+        string explicitSql = explicitTable.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
+        Assert.Contains(opClass, explicitSql);
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(explicitSql), GetSchema(), 92);
+        Assert.Equal(explicitTable, Assert.Single(rebuilt.ToDefinition().Tables.Values));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Exclusions_BindTypedExpressionsUsingFinalizedRoutineResults(bool reverseDeclarations)
+    {
+        var builder = CreateBuilder();
+        Statement[] statements = [.. ParseStatements("""
+            CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE USING btree ((util.key_value(id)) WITH =));
+            CREATE DOMAIN number AS BIGINT;
+            CREATE FUNCTION util.key_value(INT) RETURNS number RETURN 1
+            """)];
+        builder.ProcessStatements(reverseDeclarations ? statements.Reverse() : statements, GetSchema(), 93);
+
+        var element = Assert.Single(Assert.Single(builder.ToDefinition().Tables.GetEntry("items").Exclusions.Values).Elements);
+        Assert.Equal("int8_ops", element.ResolvedOperatorClass!.Values[^1].Name);
+        Assert.Equal("pg_catalog", element.ResolvedOperator!.Schema!.Name);
+    }
+
+    [Fact]
+    public void Exclusions_UseTheSearchPathForRepresentedOperatorsAndKeepUnknownReferences()
+    {
+        var config = PgTestConfig.GetTestConfig([new("extension"), new("pg_catalog"), new("public")]);
+        PgOperatorClassCatalog catalog = config.ServerDefaults.OperatorClasses;
+        config = config with
+        {
+            ServerDefaults = config.ServerDefaults with
+            {
+                OperatorClasses = catalog with
+                {
+                    BinaryOperators = [.. catalog.BinaryOperators, new(new("extension", "="), new("pg_catalog", "int4"))]
+                }
+            }
+        };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT,
+                CONSTRAINT represented EXCLUDE (id WITH =),
+                CONSTRAINT external EXCLUDE (id extension.ops WITH OPERATOR(extension.===)))
+            """), GetSchema(), 94);
+
+        var exclusions = builder.ToDefinition().Tables.GetEntry("items").Exclusions;
+        Assert.Equal("extension", Assert.Single(exclusions[new Identifier("represented")].Elements).ResolvedOperator!.Schema!.Name);
+        var external = Assert.Single(exclusions[new Identifier("external")].Elements);
+        Assert.Null(external.ResolvedOperatorClass);
+        Assert.Null(external.ResolvedOperator);
+        Assert.Equal("extension", external.Operator.Schema!.Name);
+        Assert.Equal("ops", external.Key.OperatorClass!.Name.Values[^1].Name);
+    }
+
+    [Theory]
     [InlineData("", null)]
     [InlineData("WITH (deduplicate_items)", true)]
     [InlineData("WITH (deduplicate_items = on)", true)]
@@ -5809,6 +5899,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE (id WITH =), CONSTRAINT Ex UNIQUE (id))")]
     [InlineData("CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE (id WITH =) NOT DEFERRABLE INITIALLY DEFERRED)")]
     [InlineData("CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE (id WITH =) INCLUDE (id))")]
+    [InlineData("CREATE TABLE items (id INT, CONSTRAINT ex EXCLUDE (id WITH =) WITH (fillfactor = 9))")]
     public void Exclusions_InvalidOptionsAndDuplicateNamesHaveSources(string sql)
     {
         var builder = CreateBuilder();
@@ -8585,7 +8676,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             [
                 new("btree", new("extension", "range_ops"), int4, true),
                 new("hash", new("extension", "hash_ops"), int4, true)
-            ], [], []);
+            ], [], [], []);
         config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
         builder.ProcessStatements(ParseStatements("""
@@ -8616,7 +8707,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                 new("btree", new("pg_catalog", "special_ops"), int4, false),
                 new("btree", new("extension", "special_ops"), int4, false),
                 new("hash", new("extension", "hash_only_ops"), int4, false)
-            ], [], []);
+            ], [], [], []);
         config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
         builder.ProcessStatements(ParseStatements("""
@@ -8743,7 +8834,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             [
                 new(pair, TypeKind.Composite, "C", false, ArrayType: pairArray),
                 new(pairArray, TypeKind.Base, TypeCategory.Array, false, ArrayElement: pair)
-            ], []);
+            ], [], []);
         config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
         builder.ProcessStatements(ParseStatements("""
@@ -8780,7 +8871,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                     [
                         new("btree", new("pg_temp", "special_ops"), int4, false),
                         new("btree", new("public", "special_ops"), int4, false)
-                    ], [], [])
+                    ], [], [], [])
             }
         };
         var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);

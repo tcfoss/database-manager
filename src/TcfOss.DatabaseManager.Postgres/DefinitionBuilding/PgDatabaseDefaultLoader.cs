@@ -82,7 +82,7 @@
 //             TableAccessMethod = new Identifier(tableAccessMethod),
 //             CatalogTablespace = new Identifier(catalogTablespace),
 //             Tablespace = tablespace.Length == 0 ? null : new Identifier(tablespace),
-//             OperatorClasses = new PgOperatorClassCatalog(classes.AsReadOnly(), types.AsReadOnly(), casts.AsReadOnly())
+//             OperatorClasses = new PgOperatorClassCatalog(classes.AsReadOnly(), types.AsReadOnly(), casts.AsReadOnly(), [])
 //         };
 
 //         SchemaQualifiedName ReadName(int offset)

@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
@@ -15,7 +16,7 @@ using UnaryOperator = TcfOss.DatabaseManager.Core.Expressions.UnaryOperator;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
-internal sealed class PgPartitionFinalizer(
+internal sealed class PgTableFinalizer(
     PgConfig config,
     PgTypeDefaultsResolver typeDefaultResolver,
     DatabaseObjectDict<PgStoredFunction> functions,
@@ -27,21 +28,32 @@ internal sealed class PgPartitionFinalizer(
     private readonly PgTypeDefaultsResolver _typeDefaultResolver = typeDefaultResolver;
     private readonly DatabaseObjectDict<PgStoredFunction> _functions = functions;
     private readonly DatabaseObjectDict<PgStoredProcedure> _procedures = procedures;
-    private readonly PgOperatorClassResolver _operatorClasses = new(config, types);
+    private readonly PgOperatorClassResolver _operatorClassResolver = new(config, types);
     private readonly PgExpressionNormalizer _normalizer = normalizer;
 
-    public void FinalizePartitions(DatabaseObjectDict<PgTable> tables)
+    public void FinalizeTables(DatabaseObjectDict<PgTable> tables)
     {
         foreach (ObjectHandle handle in tables.Keys)
         {
             PgTable table = tables[handle];
             if (table.PartitionBy is { } partitioning)
             {
-                tables[handle] = table with
+                table = table with
                 {
                     PartitionBy = partitioning with { KeyBindings = partitioning.Keys.Map(key => BindKey(key, table, partitioning.Strategy)) }
                 };
             }
+            if (table.Exclusions.Count != 0)
+            {
+                table = table with
+                {
+                    Exclusions = table.Exclusions.Map(exclusion => exclusion with
+                    {
+                        Elements = exclusion.Elements.Map(element => BindExclusionElement(element, exclusion.Method, table))
+                    })
+                };
+            }
+            tables[handle] = table;
         }
         foreach (ObjectHandle handle in tables.Keys)
         {
@@ -61,8 +73,36 @@ internal sealed class PgPartitionFinalizer(
             return null;
         }
 
-        ObjectName? opClass = _operatorClasses.Resolve(strategy, result.Type, key.OperatorClass);
+        ObjectName? opClass = _operatorClassResolver.Resolve(strategy == PgPartitionStrategy.Hash ? "hash" : "btree",
+            result.Type, key.OperatorClass);
         return new PgPartitioning.KeyBinding(result.Type, result.Collation, opClass);
+    }
+
+    private PgTableConstraint.Exclusion.Element BindExclusionElement(PgTableConstraint.Exclusion.Element element,
+        IndexMethod method, PgTable table)
+    {
+        DataType? type = element.Key switch
+        {
+            PgKeyPart.Column column => BindColumn(column.Name, table)?.Type,
+            PgKeyPart.IndexExpression expression => BindExpression(expression.Expression, table)?.Type,
+            _ => null
+        };
+        if (type == null)
+        {
+            return element;
+        }
+
+        string methodName = method switch
+        {
+            IndexMethod.BuiltIn builtIn => builtIn.Method.ToString().ToLowerInvariant(),
+            IndexMethod.Custom custom => custom.Method.Name,
+            _ => method.ToSql()
+        };
+        return element with
+        {
+            ResolvedOperatorClass = _operatorClassResolver.Resolve(methodName, type, element.Key.OperatorClass?.Name),
+            ResolvedOperator = _operatorClassResolver.ResolveOperator(type, element.Operator)
+        };
     }
 
     private (DataType Type, ObjectName? Collation)? BindExpression(Expression expression, PgTable table)

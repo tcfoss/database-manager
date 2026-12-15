@@ -108,6 +108,34 @@ public closed record PgTableConstraint(Identifier Name)
             };
         }
 
-        public record Element(PgKeyPart Key, PgOperatorReference Operator);
+        public record Element(PgKeyPart Key, PgOperatorReference Operator)
+        {
+            public ObjectName? ResolvedOperatorClass { get; init; }
+            public PgOperatorReference? ResolvedOperator { get; init; }
+
+            public virtual bool Equals(Element? other)
+            {
+                return other is not null && EqualityContract == other.EqualityContract
+                    && GetComparisonKey() == other.GetComparisonKey()
+                    && (ResolvedOperator ?? Operator) == (other.ResolvedOperator ?? other.Operator);
+            }
+
+            public override int GetHashCode()
+            {
+                return HashCode.Combine(EqualityContract, GetComparisonKey(), ResolvedOperator ?? Operator);
+            }
+
+            private PgKeyPart GetComparisonKey()
+            {
+                return ResolvedOperatorClass == null ? Key : Key with
+                {
+                    OperatorClass = new PgKeyPart.OperatorClassOptions(ResolvedOperatorClass)
+                    {
+                        SignatureLength = Key.OperatorClass?.SignatureLength,
+                        NumberOfRanges = Key.OperatorClass?.NumberOfRanges
+                    }
+                };
+            }
+        }
     }
 }
