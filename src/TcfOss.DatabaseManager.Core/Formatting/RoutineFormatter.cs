@@ -1,3 +1,4 @@
+using System.Text;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
@@ -161,17 +162,27 @@ internal static class RoutineFormatter
         }
     }
 
-    public static void WriteBody(SqlTextWriter writer, Statement body, bool useAsBeforeBody)
+    public static void WriteBody(SqlTextWriter writer, Statement body, bool useAsBeforeBody, bool pgQuoteBody)
     {
         writer.Write(" ");
-        if (useAsBeforeBody)
+        if (useAsBeforeBody || pgQuoteBody)
         {
             writer.Write("AS ");
+        }
+        if (pgQuoteBody)
+        {
+            string sql = body.ToSql();
+            string delimiter = GetPgBodyDelimiter(sql);
+            writer.Write(delimiter);
+            writer.WriteLine(sql);
+            writer.Write(delimiter);
+            return;
         }
         writer.WriteSql($"{body}");
     }
 
-    public static void FormatBody(SqlTextWriter writer, FormatManager manager, Statement body, bool useAsBeforeBody = false)
+    public static void FormatBody(SqlTextWriter writer, FormatManager manager, Statement body,
+        bool useAsBeforeBody = false)
     {
         if (body is not BeginAtomic || body.Meta.PreNonSql?.OfType<NonSql.Newlines>().Any() != true)
         {
@@ -192,5 +203,35 @@ internal static class RoutineFormatter
             body.FormatSql(writer, manager);
             manager.DecreaseIndent();
         }
+    }
+
+    public static void FormatBodyQuoted(SqlTextWriter writer, FormatManager manager, Statement body)
+    {
+        using var bodyWriter = new SqlTextWriter(new StringBuilder(), manager.Indenter);
+        manager.ExpectingNewLineBeforeStatement = false;
+        body.FormatSql(bodyWriter, manager);
+        string sql = bodyWriter.ToString();
+        string delimiter = GetPgBodyDelimiter(sql);
+
+        writer.WriteLine();
+        writer.WriteSqlI($"AS {delimiter}");
+        writer.WriteLine();
+        writer.Write(sql);
+        if (!bodyWriter.EndWithNewLine())
+        {
+            writer.WriteLine();
+        }
+        writer.WriteSqlI($"{delimiter}");
+        manager.ExpectingNewLineBeforeStatement = false;
+    }
+
+    private static string GetPgBodyDelimiter(string sql)
+    {
+        string delimiter = "$$";
+        for (int index = 1; sql.Contains(delimiter, StringComparison.Ordinal); index++)
+        {
+            delimiter = FormattableString.Invariant($"$body{index}$");
+        }
+        return delimiter;
     }
 }

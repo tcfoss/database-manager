@@ -1544,6 +1544,76 @@ public class ControlFlowParser
         return new SetVariable(assignments);
     }
 
+    internal static bool IsPgVariableAssignment(ParserState state)
+    {
+        if (!state.PgPl || !state.Context.HasFlag(ParseContext.PgProceduralBlock)
+            || state.Peek() is not (Word or PositionalParameterToken))
+        {
+            return false;
+        }
+
+        int offset = 1;
+        while (true)
+        {
+            switch (state.PeekNth(offset))
+            {
+                case Equal or Walrus:
+                    return true;
+                case Dot when state.PeekNth(offset + 1) is Word:
+                    offset += 2;
+                    break;
+                case BracketOpen:
+                    int depth = 1;
+                    while (depth > 0)
+                    {
+                        switch (state.PeekNth(++offset))
+                        {
+                            case BracketOpen:
+                                depth++;
+                                break;
+                            case BracketClose:
+                                depth--;
+                                break;
+                            case Semicolon or Eof:
+                                return false;
+                        }
+                    }
+                    offset++;
+                    break;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    internal PgVariableAssignment ParsePgVariableAssignment(ParserState state)
+    {
+        Expression target = state.Peek() is PositionalParameterToken
+            ? ExpressionParser.ParsePositionalParameterValue(state)
+            : new SingleIdentifier(_parseIdentifier(state));
+        while (true)
+        {
+            if (state.ConsumeTokenIs<Dot>())
+            {
+                target = new CompositeAccess.Field(target, _parseIdentifier(state));
+            }
+            else if (state.PeekIs<BracketOpen>())
+            {
+                SqlValueList<ArraySubscriptDimension> dimensions = [];
+                do
+                {
+                    dimensions.Add(_p.ExpressionParser.ParseArraySubscript(state));
+                } while (state.PeekIs<BracketOpen>());
+                target = new ArraySubscript(target, dimensions);
+            }
+            else
+            {
+                PgAssignmentOperator op = ParsePgAssignmentOperator(state);
+                return new PgVariableAssignment(target, op, _parseExpr(state));
+            }
+        }
+    }
+
     public virtual Statement ParseReturn(ParserState state)
     {
         state.ExpectKeyword(Keyword.RETURN);

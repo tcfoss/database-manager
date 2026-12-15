@@ -61,6 +61,55 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void ProceduralAssignments_BindLocalTargetsAndExpressionNames()
+    {
+        PgDefinition definition = BuildProceduralDefinition("""
+            DECLARE result INT; item RECORD; items INT[];
+            BEGIN
+                result := p + 1;
+                item.id := result;
+                items[result] := $1;
+                $1 := result;
+            END
+            """);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        ItemRef[] references = [.. function.GetReferencedItems(CreateProceduralContext(definition))];
+
+        Assert.Collection(references,
+            reference =>
+            {
+                AssertReference(reference, ItemType.Variable, "result");
+                Assert.IsType<ItemRef.LocalTargetRef>(reference);
+                Assert.NotNull(reference.LocalBinding);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.Parameter, "p");
+                Assert.NotNull(reference.LocalBinding);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.RecordField, "item.id");
+                Assert.IsType<ItemRef.LocalTargetRef>(reference);
+                Assert.NotNull(reference.LocalBinding);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.Variable, "result");
+                Assert.NotNull(reference.LocalBinding);
+            },
+            reference => AssertReference(Assert.IsType<ItemRef.LocalTargetRef>(reference), ItemType.Variable, "items"),
+            reference => AssertReference(reference, ItemType.Variable, "result"),
+            reference => AssertReference(reference, ItemType.Parameter, "$1"),
+            reference => AssertReference(Assert.IsType<ItemRef.LocalTargetRef>(reference), ItemType.Parameter, "$1"),
+            reference => AssertReference(reference, ItemType.Variable, "result"));
+        Assert.Same(references[1].LocalBinding, references[7].LocalBinding);
+        Assert.Empty(function.GetReferencedItems(
+            CreateProceduralContext(definition, ObjectNameFilters.AnyObject)));
+    }
+
+    [Fact]
     public void SqlStandardReturnBodies_BindRoutineParameters()
     {
         var builder = CreateBuilder();

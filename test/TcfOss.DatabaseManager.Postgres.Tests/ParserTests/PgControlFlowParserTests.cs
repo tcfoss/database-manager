@@ -22,6 +22,9 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("BEGIN NULL; END")]
     [InlineData("DECLARE x INT; y CONSTANT TEXT NOT NULL DEFAULT 'a'; BEGIN NULL; END")]
     [InlineData("DECLARE x INT := 1; y INT = 2; BEGIN BEGIN NULL; END; END")]
+    [InlineData("DECLARE x INT; BEGIN x := 1; END")]
+    [InlineData("DECLARE x INT; BEGIN x = x + 1; END")]
+    [InlineData("DECLARE items INT[]; BEGIN items[1:2] := ARRAY[3, 4]; $1.id := items[1]; END")]
     [InlineData("DECLARE value TEXT COLLATE app.my_collation; BEGIN NULL; END")]
     [InlineData("BEGIN NULL; EXCEPTION WHEN division_by_zero OR SQLSTATE '22012' THEN NULL; WHEN OTHERS THEN NULL; END")]
     [InlineData("<<outer_label>> DECLARE x INT DEFAULT 1; BEGIN <<inner_label>> BEGIN NULL; END inner_label; EXCEPTION WHEN OTHERS THEN NULL; END outer_label")]
@@ -38,6 +41,32 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(formatted, Format(ParseStatement(formatted)));
         Statement[] statements = [statement];
         Assert.Equal(statements, Serialization.FromJson<Statement[]>(Serialization.ToJson(statements)));
+    }
+
+    [Theory]
+    [InlineData("x", ":=")]
+    [InlineData("x", "=")]
+    [InlineData("items[indexes[1]].id", ":=")]
+    [InlineData("$1", "=")]
+    public void ProceduralAssignments_PreserveTargetOperatorAndValue(string target, string op)
+    {
+        string sql = $"DECLARE x INT; BEGIN {target} {op} value + 1; END";
+        var block = Assert.IsType<BeginEnd>(ParseStatement(sql));
+        var parsed = Assert.IsType<PgVariableAssignment>(Assert.Single(block.Statements.NonInert()));
+
+        Assert.Equal(target, parsed.Target.ToSql());
+        Assert.Equal(op == ":=" ? PgAssignmentOperator.Assignment : PgAssignmentOperator.Equal, parsed.Op);
+        Assert.Equal("value + 1", parsed.Value.ToSql());
+        Assert.Equal(block, Assert.Single(new Parser().Parse(GetTokens(sql))));
+    }
+
+    [Fact]
+    public void ProceduralAssignments_ReportErrorsAfterTheAssignmentOperator()
+    {
+        const string sql = "BEGIN x := ; END";
+        var error = Assert.ThrowsAny<ParseException>(() => ParseStatement(sql));
+
+        Assert.Contains(";", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -35,12 +35,14 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {
+        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd };
         return new CreateFunction(Name.ToObjectName(includeSchema ? 2 : 1),
             Parameters.Map<StatementRoutineParameter>(parameter => parameter.ToStatementParameter()), ReturnType.ToStatementReturn(), Body)
         {
             PgOptionsBeforeBody = Options?.ToStatementOptions(),
             PgOptionsAfterBody = [],
-            UseAsBeforeBody = Body is RoutineBodyLiteral,
+            PgQuoteBody = quoteBody ? true : null,
+            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral,
             Meta = new MetaData { RawText = RawBodyText }
         };
     }

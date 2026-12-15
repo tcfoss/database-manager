@@ -82,6 +82,11 @@ public abstract class ParserBase : IParser
 
     protected virtual Statement ParseNormalStatement(ParserState state, Token token)
     {
+        if (ControlFlowParser.IsPgVariableAssignment(state))
+        {
+            return ControlFlowParser.ParsePgVariableAssignment(state);
+        }
+
         switch (token)
         {
             case Word word:
