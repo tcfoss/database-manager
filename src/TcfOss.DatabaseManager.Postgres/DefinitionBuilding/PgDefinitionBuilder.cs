@@ -42,7 +42,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
     private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
-    private readonly List<PendingDeclaration<DropRoutine>> _pendingRoutineDrops = [];
 
     public override void ProcessStatements(IEnumerable<Statement> statements, SchemaIdentifier activeSchemaId, int sourceId)
     {
@@ -137,9 +136,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         throw new DefinitionException.RoutineAlterRequiresOwnerTo(alter.Kind.ToString(), sourceRef);
                     }
                     _pendingRoutineAlters.Add(new PendingDeclaration<AlterRoutine>(activeSchemaId, alter, sourceRef));
-                    break;
-                case DropRoutine drop:
-                    _pendingRoutineDrops.Add(new PendingDeclaration<DropRoutine>(activeSchemaId, drop, sourceRef));
                     break;
                 default:
                     throw new DefinitionException($"{statement.GetType().Name} statement", sourceRef);
@@ -441,10 +437,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ApplyPolicies(definition);
         _declarativeAlters.Apply(definition);
         ApplyRoutineOwners(definition, routineReferenceResolver);
-        foreach ((SchemaIdentifier schema, DropRoutine drop, SourceRef source) in _pendingRoutineDrops)
-        {
-            routineReferenceResolver.Resolve(drop, schema, source);
-        }
         ApplyComments(definition, routineReferenceResolver);
         List<SourcedException> errors = ValidateDefinition(definition);
         if (errors.Count != 0)

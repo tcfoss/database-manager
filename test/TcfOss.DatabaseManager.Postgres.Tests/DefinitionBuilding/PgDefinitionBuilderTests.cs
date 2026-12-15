@@ -157,6 +157,9 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("ALTER MATERIALIZED VIEW summary ALTER id SET COMPRESSION lz4")]
     [InlineData("ALTER MATERIALIZED VIEW summary NO DEPENDS ON EXTENSION ext")]
     [InlineData("ALTER MATERIALIZED VIEW ALL IN TABLESPACE fast OWNED BY CURRENT_USER SET TABLESPACE slow NOWAIT")]
+    [InlineData("DROP FUNCTION f(INT)")]
+    [InlineData("DROP PROCEDURE IF EXISTS p(INT, TEXT)")]
+    [InlineData("DROP ROUTINE f(), p(IN INTEGER, OUT TEXT)")]
     public void ProcessStatements_RejectsUnsupportedStatements(string sql)
     {
         var builder = CreateBuilder();
@@ -731,28 +734,16 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void RoutineDrops_ResolveForwardReferencesWithoutChangingTheDefinition()
+    public void RoutineComments_ResolveForwardReferencesWithOutputArguments()
     {
         var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("COMMENT ON PROCEDURE p(INT, TEXT) IS 'procedure comment'"), GetSchema(), 1);
         builder.ProcessStatements(ParseStatements("""
-            DROP ROUTINE f(), p(IN INTEGER, OUT TEXT);
-            DROP FUNCTION f(INT);
-            DROP PROCEDURE p(INT, TEXT);
-            DROP ROUTINE table_result(INT, TEXT);
-            COMMENT ON PROCEDURE p(INT, TEXT) IS 'still present'
-            """), GetSchema(), 1);
-        builder.ProcessStatements(ParseStatements("""
-            CREATE FUNCTION f() RETURNS INT RETURN 0;
-            CREATE FUNCTION f(value INT) RETURNS INT RETURN value;
-            CREATE FUNCTION table_result(value INT) RETURNS TABLE (result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque'
             """), GetSchema(), 2);
 
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.Equal(3, definition.Functions.Count);
-        Assert.All(definition.Functions.Values, function => Assert.Equal(PgRoutineVolatility.Volatile, function.Options?.Volatility));
-        Assert.Equal("p", Assert.Single(definition.Procedures.Values).Name.Name);
         var target = Assert.IsType<PgCommentTarget.Routine>(Assert.Single(definition.Comments).Key);
         Assert.IsType<DataType.Int>(Assert.Single(target.ArgumentTypes));
         Assert.Contains("(IN INT)", target.ToStatementTarget().ToSql());
@@ -786,7 +777,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION public.f(TEXT) RETURNS INT RETURN 0;
             CREATE FUNCTION app.f(INT) RETURNS INT RETURN 0;
             ALTER FUNCTION f(INTEGER) OWNER TO writer;
-            DROP FUNCTION f(TEXT);
             COMMENT ON FUNCTION f(INTEGER) IS 'integer';
             COMMENT ON FUNCTION f(TEXT) IS 'text'
             """), GetSchema(), 0);
@@ -805,16 +795,11 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [Theory]
     [InlineData("ALTER FUNCTION f(TEXT) OWNER TO writer", "f(TEXT)")]
     [InlineData("ALTER FUNCTION p(INT) OWNER TO writer", "p(INT)")]
-    [InlineData("DROP ROUTINE f(), missing(INT)", "missing")]
-    [InlineData("DROP FUNCTION p(INT)", "p(INT)")]
-    [InlineData("DROP PROCEDURE IF EXISTS missing()", "missing")]
-    [InlineData("DROP PROCEDURE table_result(INT, TEXT)", "table_result")]
     public void RoutineOperations_ReportMissingTargetsAtTheReference(string sql, string target)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
             CREATE FUNCTION f() RETURNS INT RETURN 0;
-            CREATE FUNCTION table_result(INT) RETURNS TABLE (result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(INT) LANGUAGE sql AS 'opaque'
             """), GetSchema(), sourceId: 12);
         builder.ProcessStatements(ParseStatements(sql, sourceId: 12), GetSchema(), 12);
@@ -826,8 +811,6 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
-    [InlineData("DROP ROUTINE f")]
-    [InlineData("DROP ROUTINE f(INT, TEXT)")]
     [InlineData("ALTER PROCEDURE f OWNER TO writer")]
     [InlineData("ALTER PROCEDURE f(INT, TEXT) OWNER TO writer")]
     public void RoutineOperations_ReportAmbiguousBareAndModeLessTargets(string sql)
