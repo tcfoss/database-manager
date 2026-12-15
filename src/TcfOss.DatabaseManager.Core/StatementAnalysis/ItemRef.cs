@@ -20,6 +20,7 @@ public closed record ItemRef(ItemType Type)
 
     public ObjectHandle? ObjectHandle { get; init; }
     public LocalNameBinding? LocalBinding { get; init; }
+    public ReferenceBindingTime? BindingTime { get; init; }
 
     [MemberNotNullWhen(true, nameof(ColumnIdentifier))]
     [MemberNotNullWhen(true, nameof(ObjectHandle))]
@@ -51,6 +52,11 @@ public closed record ItemRef(ItemType Type)
     public sealed record LocalTargetRef(ItemType Type, ObjectName Target) : ItemRef(Type)
     {
         public override SqlValueList<Identifier> Identifiers => Target.Values;
+    }
+
+    public sealed record UnanalyzedContentRef(UnanalyzedContentKind Kind) : ItemRef(ItemType.UnanalyzedContent)
+    {
+        public override SqlValueList<Identifier> Identifiers => [];
     }
 
     public sealed record PositionalParameterRef(ItemType Type, PositionalParameter Parameter) : ItemRef(Type)

@@ -12,4 +12,9 @@ public class DbObjectNode
     public required List<DependencyNode> Dependencies { get; init; }
     public required HashSet<ObjectHandle> HardDependencyHandles { get; init; }
     public required Statement CreateStatement { get; init; }
+
+    /// <summary>
+    /// Whether the object contains dynamic SQL or opaque content whose dependencies could not be determined.
+    /// </summary>
+    public bool HasUnanalyzedContent { get; init; }
 }

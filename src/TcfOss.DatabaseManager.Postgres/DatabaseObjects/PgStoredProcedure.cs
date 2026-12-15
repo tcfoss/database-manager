@@ -22,9 +22,14 @@ public record PgStoredProcedure(
 
     public PgRoutineOptions.Procedure? Options { get; init; }
 
+    public override ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return Identity;
+    }
+
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, Body, context);
+        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, null, Body, Options?.Language, context);
     }
 
     public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)

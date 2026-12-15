@@ -20,6 +20,11 @@ public abstract record StoredFunction<TParam>(
 
     public Statement? NormalizedBody { get; init; }
 
+    public virtual ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return ObjectHandle.Create(Name, nameHandling);
+    }
+
     public virtual bool Equals(StoredFunction<TParam>? other)
     {
         if (other == null)

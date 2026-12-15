@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -57,6 +58,11 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
     }
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+    {
+        return PgObjectReferences.AtCreation(context, () => GetDeclaredReferences(context));
+    }
+
+    private IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
     {
         foreach (ItemRef item in Body.GetReferencedItems(context))
         {

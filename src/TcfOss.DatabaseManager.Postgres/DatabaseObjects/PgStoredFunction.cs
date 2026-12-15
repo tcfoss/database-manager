@@ -21,10 +21,16 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public PgRoutineOptions.Function? Options { get; init; }
 
+    public override ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return Identity;
+    }
+
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
         bool isTriggerFunction = ReturnType is FunctionReturn.PseudoType { Type.Kind: PgPseudoType.ValueKind.Trigger };
-        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, Body, context, isTriggerFunction);
+        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, ReturnType, Body, Options?.Language, context,
+            isTriggerFunction);
     }
 
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)

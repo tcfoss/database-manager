@@ -19,6 +19,11 @@ public abstract record StoredProcedure<TParam>(
 
     public Statement? NormalizedBody { get; init; }
 
+    public virtual ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return ObjectHandle.Create(Name, nameHandling);
+    }
+
     public virtual bool Equals(StoredProcedure<TParam>? other)
     {
         if (other == null)

@@ -8,6 +8,7 @@ using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -15,11 +16,21 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 {
     public ObjectType ObjectType => ObjectType.Type;
 
+    public ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return ObjectHandle.Create(Name, nameHandling, PgNameScopes.Type);
+    }
+
     public abstract Statement ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return ToCreateStatement(true).GetReferencedItems(context);
+        return PgObjectReferences.AtCreation(context, () => GetDeclaredReferences(context));
+    }
+
+    protected virtual IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+    {
+        return [];
     }
 
     public record Enumerated(ObjectIdentifier Name, SqlValueList<string> Labels) : PgCustomType(Name)
@@ -37,6 +48,11 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
             return new CreateType.Composite(Name.ToObjectName(includeSchema ? 2 : 1),
                 [.. Attributes.Select(field => new CompositeTypeField(field.Name, field.DataType, field.Collation))]);
         }
+
+        protected override IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+        {
+            return Attributes.SelectMany(field => PgObjectReferences.GetTypeReferences(field.DataType, context));
+        }
     }
 
     public record Shell(ObjectIdentifier Name) : PgCustomType(Name)
@@ -53,6 +69,26 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         {
             return new CreateType.PgBase(Name.ToObjectName(includeSchema ? 2 : 1), Options.ToStatementOptions());
         }
+
+        protected override IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+        {
+            PgTypeSupportFunction?[] functions = [Options.Input, Options.Output, Options.Receive, Options.Send,
+                Options.TypmodIn, Options.TypmodOut, Options.Analyze, Options.Subscript];
+            foreach (PgTypeSupportFunction function in functions.OfType<PgTypeSupportFunction>())
+            {
+                if (PgObjectReferences.CreateSupportFunctionRef(function, Name.Schema, context) is { } reference)
+                {
+                    yield return reference;
+                }
+            }
+            foreach (DataType dataType in new[] { Options.Like, Options.Element }.OfType<DataType>())
+            {
+                foreach (ItemRef item in PgObjectReferences.GetTypeReferences(dataType, context))
+                {
+                    yield return item;
+                }
+            }
+        }
     }
 
     public record Range(ObjectIdentifier Name, DataType Subtype) : PgCustomType(Name)
@@ -67,6 +103,21 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         {
             return new CreateType.PgRange(Name.ToObjectName(includeSchema ? 2 : 1), Subtype,
                 SubtypeOpClass, Collation, Canonical?.Name, SubtypeDiff?.Name, MultirangeTypeName);
+        }
+
+        protected override IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+        {
+            foreach (ItemRef item in PgObjectReferences.GetTypeReferences(Subtype, context))
+            {
+                yield return item;
+            }
+            foreach (PgTypeSupportFunction function in new[] { Canonical, SubtypeDiff }.OfType<PgTypeSupportFunction>())
+            {
+                if (PgObjectReferences.CreateSupportFunctionRef(function, Name.Schema, context) is { } reference)
+                {
+                    yield return reference;
+                }
+            }
         }
     }
 
@@ -88,6 +139,18 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         public override int GetHashCode()
         {
             return HashCode.Combine(base.GetHashCode(), BaseType, Collation, NormalizedDefault ?? Default, Constraints);
+        }
+
+        protected override IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+        {
+            foreach (ItemRef item in PgObjectReferences.GetTypeReferences(BaseType, context))
+            {
+                yield return item;
+            }
+            foreach (ItemRef item in ToCreateStatement(true).GetReferencedItems(context))
+            {
+                yield return item;
+            }
         }
 
         public override CreateDomain ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)

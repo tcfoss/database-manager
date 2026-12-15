@@ -601,7 +601,16 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(kind == "literal" ? "'opaque'" : inner.ToSql(), body.ToSql());
         Assert.NotEmpty(Format(body));
         ItemRef[] references = [.. body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })];
-        Assert.Equal(kind == "literal", references.Length == 0);
+        if (kind == "literal")
+        {
+            var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(Assert.Single(references));
+            Assert.Equal(UnanalyzedContentKind.OpaqueBody, marker.Kind);
+        }
+        else
+        {
+            Assert.NotEmpty(references);
+            Assert.DoesNotContain(references, reference => reference is ItemRef.UnanalyzedContentRef);
+        }
     }
 
     [Theory]
@@ -944,7 +953,9 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         var function = Assert.IsType<CreateFunction>(ParseStatement($"CREATE FUNCTION f() RETURNS INT LANGUAGE {language} AS $body${contents}$body$"));
         var body = Assert.IsType<RoutineBodyLiteral>(function.Body);
         Assert.Equal(contents, body.Value);
-        Assert.Empty(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
+        var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(
+            Assert.Single(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })));
+        Assert.Equal(UnanalyzedContentKind.OpaqueBody, marker.Kind);
         Assert.Equal(function, ParseStatement(function.ToSql()));
         Assert.Equal(function, ParseStatement(Format(function)));
     }

@@ -16,5 +16,8 @@ public enum ItemType
     Event,
     BuiltInFunction,
     Parameter,
-    RecordField
+    RecordField,
+    Type,
+    Sequence,
+    UnanalyzedContent
 }

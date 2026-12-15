@@ -1,10 +1,13 @@
 using TcfOss.DatabaseManager.Core;
+using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
-public class PgDefinition
+public class PgDefinition : IHaveObjects
 {
     public DatabaseObjectDict<PgTable> Tables { get; init; } = [];
     public DatabaseObjectDict<PgView> Views { get; init; } = [];
@@ -16,4 +19,52 @@ public class PgDefinition
     public DatabaseObjectDict<PgStoredProcedure> Procedures { get; init; } = [];
     public DatabaseObjectDict<DatabaseComponentDict<PgTrigger>> Triggers { get; init; } = [];
     public ValueDict<PgCommentTarget, string> Comments { get; init; } = [];
+
+    /// <summary>
+    /// Finds relations and routines by their keys. Handles in the <see cref="PgNameScopes.Type"/> scope find
+    /// custom types; routine handles without parameters match any overload.
+    /// </summary>
+    public ObjectType? GetObjectType(ObjectHandle handle)
+    {
+        if (handle.NameScope == PgNameScopes.Type)
+        {
+            return CustomTypes.ContainsKey(handle) ? ObjectType.Type : null;
+        }
+        if (handle.Parameters == null)
+        {
+            if (Tables.ContainsKey(handle))
+            {
+                return ObjectType.Table;
+            }
+            if (Views.ContainsKey(handle))
+            {
+                return ObjectType.View;
+            }
+            if (MaterializedViews.ContainsKey(handle))
+            {
+                return ObjectType.MaterializedView;
+            }
+            if (Sequences.ContainsKey(handle))
+            {
+                return ObjectType.Sequence;
+            }
+            return GetRoutineOverloads(handle).Select(GetObjectType).FirstOrDefault(type => type != null);
+        }
+        if (Functions.ContainsKey(handle))
+        {
+            return ObjectType.Function;
+        }
+        return Procedures.ContainsKey(handle) ? ObjectType.Procedure : null;
+    }
+
+    public ObjectType? GetObjectType(SqlValueList<Identifier> name, SchemaIdentifier activeSchema, NameHandling nameHandling)
+    {
+        return GetObjectType(ObjectHandle.Create(name, activeSchema, nameHandling));
+    }
+
+    public IEnumerable<ObjectHandle> GetRoutineOverloads(ObjectHandle name)
+    {
+        ObjectHandle unparameterized = name with { Parameters = null };
+        return Functions.Keys.Concat(Procedures.Keys).Where(key => key with { Parameters = null } == unparameterized);
+    }
 }

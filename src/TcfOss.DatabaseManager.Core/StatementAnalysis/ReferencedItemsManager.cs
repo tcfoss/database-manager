@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Core.StatementAnalysis;
 
@@ -11,6 +12,7 @@ public partial class ReferencedItemsManager
 {
     private LinkedList<ReferencedItemsContext> ContextStack { get; } = [];
     private readonly List<LocalScope> _localScopes = [];
+    private readonly List<ReferenceBindingTime> _bindingTimes = [];
     private int _tableScopeDepth;
 
     public ObjectNameFilters Filters { get; init; }
@@ -23,6 +25,12 @@ public partial class ReferencedItemsManager
     public NameHandling NameHandling { get; init; }
 
     /// <summary>
+    /// Schemas searched, in order, for unqualified object names. When null, unqualified names resolve in
+    /// <see cref="ActiveSchema"/>.
+    /// </summary>
+    public IReadOnlyList<SchemaIdentifier>? SearchPath { get; init; }
+
+    /// <summary>
     /// Whether BEGIN/END blocks introduce variable scopes. Disable for SQL Server.
     /// Routine and parameter scopes are independent of this policy.
     /// </summary>
@@ -30,6 +38,7 @@ public partial class ReferencedItemsManager
 
     public bool HasLocalScope => _localScopes.Count > 0;
     public ReferencedItemsContext? CurrentContext => ContextStack.First?.Value;
+    public ReferenceBindingTime? CurrentBindingTime => _bindingTimes.Count == 0 ? null : _bindingTimes[^1];
 
     private static ObjectNameFilters TypeToFilter(ItemType type)
     {
@@ -49,6 +58,9 @@ public partial class ReferencedItemsManager
             ItemType.BuiltInFunction => ObjectNameFilters.BuiltInFunction,
             ItemType.Parameter => ObjectNameFilters.Parameter,
             ItemType.RecordField => ObjectNameFilters.RecordField,
+            ItemType.Type => ObjectNameFilters.Type,
+            ItemType.Sequence => ObjectNameFilters.Sequence,
+            ItemType.UnanalyzedContent => ObjectNameFilters.UnanalyzedContent,
             _ => ObjectNameFilters.None,
         };
     }
@@ -125,8 +137,10 @@ public partial class ReferencedItemsManager
             || ctx == ReferencedItemsContext.InsertValueList;
     }
 
-    private ItemType DetermineType(SqlValueList<Identifier> identifiers, out ObjectHandle? objectHandle,
-        out ColumnIdentifier? columnIdentifier, out LocalNameBinding? localBinding)
+    private ItemType DetermineType(SqlValueList<Identifier> identifiers,
+        out ObjectHandle? objectHandle,
+        out ColumnIdentifier? columnIdentifier,
+        out LocalNameBinding? localBinding)
     {
         objectHandle = null;
         columnIdentifier = null;
@@ -148,13 +162,22 @@ public partial class ReferencedItemsManager
                 }
             }
 
-            if (Definition != null && ActiveSchema != null)
+            if (Definition != null)
             {
-                ObjectType? objectType = Definition.GetObjectType(identifiers, ActiveSchema, NameHandling);
-                if (objectType != null)
+                foreach (ObjectHandle candidate in GetCandidateHandles(identifiers))
                 {
-                    objectHandle = ObjectHandle.Create(identifiers, ActiveSchema, NameHandling);
-                    return objectType == ObjectType.View ? ItemType.View : ItemType.Table;
+                    ItemType? relationType = Definition.GetObjectType(candidate) switch
+                    {
+                        ObjectType.Table => ItemType.Table,
+                        ObjectType.View or ObjectType.MaterializedView => ItemType.View,
+                        ObjectType.Sequence => ItemType.Sequence,
+                        _ => null
+                    };
+                    if (relationType is { } found)
+                    {
+                        objectHandle = candidate;
+                        return found;
+                    }
                 }
             }
 
@@ -232,6 +255,22 @@ public partial class ReferencedItemsManager
         return Handle.GetNamePart(identifier, NameHandling);
     }
 
+    private IEnumerable<ObjectHandle> GetCandidateHandles(SqlValueList<Identifier> name)
+    {
+        if (name.Count == 1 && SearchPath != null)
+        {
+            foreach (SchemaIdentifier schema in SearchPath)
+            {
+                yield return ObjectHandle.Create(name, schema, NameHandling);
+            }
+            yield break;
+        }
+        if ((ActiveSchema ?? (SearchPath is [var first, ..] ? first : null)) is { } schemaContext)
+        {
+            yield return ObjectHandle.Create(name, schemaContext, NameHandling);
+        }
+    }
+
     public ItemRef? CreateItemRef(SingleIdentifier identifier)
     {
         SqlValueList<Identifier> identifiers = [identifier.Identifier];
@@ -245,7 +284,8 @@ public partial class ReferencedItemsManager
         {
             ObjectHandle = objectHandle,
             ColumnIdentifier = columnIdentifier,
-            LocalBinding = binding
+            LocalBinding = binding,
+            BindingTime = CurrentBindingTime
         };
     }
 
@@ -265,6 +305,7 @@ public partial class ReferencedItemsManager
             ObjectHandle = objectHandle,
             ColumnIdentifier = columnIdentifier,
             LocalBinding = binding,
+            BindingTime = CurrentBindingTime
         };
     }
 
@@ -276,7 +317,43 @@ public partial class ReferencedItemsManager
             return null;
         }
 
-        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, LocalBinding = binding };
+        return new ItemRef.ObjectNameRef(type, name)
+        {
+            ObjectHandle = objectHandle,
+            LocalBinding = binding,
+            BindingTime = CurrentBindingTime
+        };
+    }
+
+    /// <summary>
+    /// Creates a reference to an object whose identity was resolved before analysis, such as a canonical data type.
+    /// </summary>
+    public ItemRef? CreateResolvedObjectRef(ItemType type, ObjectName name, ObjectHandle? objectHandle)
+    {
+        if (!Filters.HasFlag(TypeToFilter(type)))
+        {
+            return null;
+        }
+        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, BindingTime = CurrentBindingTime };
+    }
+
+    public ItemRef? CreateUnanalyzedContentRef(UnanalyzedContentKind kind)
+    {
+        if (!Filters.HasFlag(ObjectNameFilters.UnanalyzedContent))
+        {
+            return null;
+        }
+        return new ItemRef.UnanalyzedContentRef(kind) { BindingTime = CurrentBindingTime };
+    }
+
+    /// <summary>
+    /// Creates a reference to a sequence named by an already-qualified identifier, such as a resolved column default.
+    /// </summary>
+    public ItemRef? CreateSequenceRef(ObjectIdentifier name)
+    {
+        ObjectHandle handle = ObjectHandle.Create(name, NameHandling);
+        return CreateResolvedObjectRef(ItemType.Sequence, name.ToObjectName(2),
+            Definition?.GetObjectType(handle) == ObjectType.Sequence ? handle : null);
     }
 
     public ItemRef? CreateFunctionOrProcRef(ObjectName name)
@@ -291,34 +368,16 @@ public partial class ReferencedItemsManager
 
     private ItemRef.ObjectNameRef? CreateRoutineRef(ObjectName name, bool procedureOnly)
     {
-        ItemType type;
+        ItemType type = ItemType.Unknown;
         ObjectHandle? objectHandle = null;
 
         if (!procedureOnly && name.Values.Count == 1 && FunctionNameProvider != null && FunctionNameProvider.IsBuiltInFunction(name.Values[0].Name))
         {
             type = ItemType.BuiltInFunction;
         }
-        else if (Definition != null && ActiveSchema != null)
+        else if (Definition != null)
         {
-            ObjectType? objectType = Definition.GetObjectType(name.Values, ActiveSchema, NameHandling);
-            if (!procedureOnly && objectType == ObjectType.Function)
-            {
-                objectHandle = ObjectHandle.Create(name.Values, ActiveSchema, NameHandling);
-                type = ItemType.Function;
-            }
-            else if (objectType == ObjectType.Procedure)
-            {
-                objectHandle = ObjectHandle.Create(name.Values, ActiveSchema, NameHandling);
-                type = ItemType.Procedure;
-            }
-            else
-            {
-                type = ItemType.Unknown;
-            }
-        }
-        else
-        {
-            type = ItemType.Unknown;
+            type = ResolveRoutine(Definition, name.Values, procedureOnly, out objectHandle);
         }
 
         if (!Filters.HasFlag(TypeToFilter(type)))
@@ -326,7 +385,48 @@ public partial class ReferencedItemsManager
             return null;
         }
 
-        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle };
+        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, BindingTime = CurrentBindingTime };
+    }
+
+    /// <summary>
+    /// Resolves a routine only when exactly one visible overload matches. Overloads in earlier search-path
+    /// schemas mask same-signature overloads in later ones. Ambiguous names keep their routine kind but no handle.
+    /// </summary>
+    private ItemType ResolveRoutine(IHaveObjects definition, SqlValueList<Identifier> name, bool procedureOnly,
+        out ObjectHandle? objectHandle)
+    {
+        objectHandle = null;
+        var visibleSignatures = new HashSet<ValueArray<string>?>();
+        ItemType type = ItemType.Unknown;
+        int matches = 0;
+        foreach (ObjectHandle candidate in GetCandidateHandles(name))
+        {
+            foreach (ObjectHandle overload in definition.GetRoutineOverloads(candidate))
+            {
+                if (!visibleSignatures.Add(overload.Parameters))
+                {
+                    continue;
+                }
+                ItemType? overloadType = definition.GetObjectType(overload) switch
+                {
+                    ObjectType.Function when !procedureOnly => ItemType.Function,
+                    ObjectType.Procedure => ItemType.Procedure,
+                    _ => null
+                };
+                if (overloadType is not { } found)
+                {
+                    continue;
+                }
+                matches++;
+                type = matches == 1 || type == found ? found : ItemType.Function;
+                objectHandle = overload;
+            }
+        }
+        if (matches > 1)
+        {
+            objectHandle = null;
+        }
+        return type;
     }
 
     public void AddScopedLocal(Identifier name, ItemType type = ItemType.Variable)
@@ -395,7 +495,7 @@ public partial class ReferencedItemsManager
             LocalNameBinding? binding = FindLocal(target.Values, out ItemType type);
             if (Filters.HasFlag(TypeToFilter(type)))
             {
-                yield return new ItemRef.LocalTargetRef(type, target) { LocalBinding = binding };
+                yield return new ItemRef.LocalTargetRef(type, target) { LocalBinding = binding, BindingTime = CurrentBindingTime };
             }
         }
     }
@@ -409,7 +509,7 @@ public partial class ReferencedItemsManager
         var name = new Identifier(FormattableString.Invariant($"${parameter.Number}")) { Source = parameter.Source };
         LocalNameBinding? binding = FindLocal([name], out ItemType type);
         return Filters.HasFlag(TypeToFilter(type))
-            ? new ItemRef.PositionalParameterRef(type, parameter) { LocalBinding = binding }
+            ? new ItemRef.PositionalParameterRef(type, parameter) { LocalBinding = binding, BindingTime = CurrentBindingTime }
             : null;
     }
 
@@ -421,6 +521,11 @@ public partial class ReferencedItemsManager
     public TableScope EnterTableScope()
     {
         return new TableScope(this);
+    }
+
+    public BindingScope EnterBindingScope(ReferenceBindingTime binding)
+    {
+        return new BindingScope(this, binding);
     }
 
     public LocalScope? EnterBlockScope(Identifier? label = null)
@@ -448,6 +553,22 @@ public partial class ReferencedItemsManager
         public void Dispose()
         {
             _manager.ContextStack.RemoveFirst();
+        }
+    }
+
+    public readonly struct BindingScope : IDisposable
+    {
+        private readonly ReferencedItemsManager _manager;
+
+        internal BindingScope(ReferencedItemsManager manager, ReferenceBindingTime binding)
+        {
+            _manager = manager;
+            _manager._bindingTimes.Add(binding);
+        }
+
+        public void Dispose()
+        {
+            _manager._bindingTimes.RemoveAt(_manager._bindingTimes.Count - 1);
         }
     }
 
