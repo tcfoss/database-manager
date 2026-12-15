@@ -185,7 +185,8 @@ public partial class ReferencedItemsManager
         }
 
         ItemType localType = ItemType.Unknown;
-        if (CurrentContext is not (ReferencedItemsContext.UpdateColumn or ReferencedItemsContext.InsertColumnList))
+        if (CurrentContext is not (ReferencedItemsContext.UpdateColumn or ReferencedItemsContext.InsertColumnList
+            or ReferencedItemsContext.AlterIndexTarget))
         {
             localBinding = FindLocal(identifiers, out localType);
         }

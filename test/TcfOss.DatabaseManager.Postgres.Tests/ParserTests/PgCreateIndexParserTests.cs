@@ -19,6 +19,41 @@ namespace TcfOss.DatabaseManager.Postgres.Tests.ParserTests;
 public class PgCreateIndexParserTests : ParserTestsBase<PgLexer, PgParser>
 {
     [Theory]
+    [InlineData("ALTER INDEX parent_idx ATTACH PARTITION child_idx")]
+    [InlineData("ALTER INDEX app.\"parent\" ATTACH PARTITION other.\"child\"")]
+    public void AlterIndexAttachPartition_RoundTripsSqlJsonAndFormatting(string sql)
+    {
+        var statement = Assert.IsType<AlterIndexAttachPartition>(ParseStatement(sql));
+        Assert.Equal(sql, statement.ToSql());
+        Assert.Equal(statement, ParseStatement(statement.ToSql()));
+        Statement[] statements = [statement];
+        Assert.Equal(statements, Serialization.FromJson<Statement[]>(Serialization.ToJson(statements)));
+        using var formatter = Helpers.CreateFormatter();
+        string formatted = formatter.GetFormatted(sql);
+        Assert.IsType<AlterIndexAttachPartition>(ParseStatement(formatted));
+        Assert.Equal(formatted, formatter.GetFormatted(formatted));
+    }
+
+    [Fact]
+    public void AlterIndexAttachPartition_ReportsBothIndexReferencesOutsideLocalScope()
+    {
+        var statement = Assert.IsType<AlterIndexAttachPartition>(ParseStatement(
+            "ALTER INDEX parent_idx ATTACH PARTITION child_idx"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        using var localScope = context.EnterLocalScope();
+        context.AddScopedLocal(new Identifier("parent_idx"));
+        context.AddScopedLocal(new Identifier("child_idx"));
+        using var scope = context.Enter(ReferencedItemsContext.WhereClause);
+
+        ItemRef.ObjectNameRef[] references = [.. statement.GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>()];
+
+        Assert.Equal(["parent_idx", "child_idx"], references.Select(reference => reference.Name.ToSql()));
+        Assert.All(references, reference => Assert.Equal(ItemType.Unknown, reference.Type));
+        Assert.Equal(ReferencedItemsContext.WhereClause, context.CurrentContext);
+        Assert.Empty(statement.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.None }));
+    }
+
+    [Theory]
     [InlineData("CREATE INDEX items_idx ON items (id)")]
     [InlineData("CREATE INDEX ON items (id)")]
     [InlineData("CREATE UNIQUE INDEX ON items (id)")]

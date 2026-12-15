@@ -1401,6 +1401,14 @@ public class DdlParser
         };
     }
 
+    public AlterIndexAttachPartition ParseAlterIndexAttachPartition(ParserState state)
+    {
+        state.ExpectKeyword(Keyword.INDEX);
+        ObjectName index = _parseObjectName(state);
+        state.ExpectKeywordsAll(Keyword.ATTACH, Keyword.PARTITION);
+        return new AlterIndexAttachPartition(index, _parseObjectName(state));
+    }
+
     public AlterSequence ParseAlterSequence(ParserState state)
     {
         state.ExpectKeyword(Keyword.SEQUENCE);

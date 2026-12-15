@@ -407,8 +407,9 @@ public abstract class ParserBase : IParser
             Word { Keyword: Keyword.TABLE } => TableParser.ParseAlter(state),
             Word { Keyword: Keyword.MATERIALIZED } => DdlParser.ParseAlterMaterializedView(state),
             Word { Keyword: Keyword.SEQUENCE } => DdlParser.ParseAlterSequence(state),
+            Word { Keyword: Keyword.INDEX } => DdlParser.ParseAlterIndexAttachPartition(state),
             Word { Keyword: Keyword.FUNCTION or Keyword.PROCEDURE } => DdlParser.ParseAlterRoutine(state),
-            _ => throw state.ExpectedException("TABLE", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE")
+            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE")
         };
     }
 
