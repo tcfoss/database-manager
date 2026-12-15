@@ -15,3 +15,9 @@ public sealed record PendingDeclaration<TStatement>(
     TStatement Statement,
     SourceRef SourceRef)
     where TStatement : Statement;
+
+public sealed record PendingTargetedDeclaration<TStatement>(
+    ObjectName Target,
+    SchemaIdentifier Schema,
+    TStatement Statement,
+    SourceRef SourceRef);

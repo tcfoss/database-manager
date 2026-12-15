@@ -21,6 +21,9 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public PgRoutineOptions.Function? Options { get; init; }
 
+    /// <summary>The declared owner role, or null when ownership is unmanaged.</summary>
+    public Identifier? Owner { get; init; }
+
     public override ObjectHandle GetHandle(NameHandling nameHandling)
     {
         return Identity;

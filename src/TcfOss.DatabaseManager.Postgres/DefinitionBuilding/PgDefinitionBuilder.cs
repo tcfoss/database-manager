@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -34,6 +35,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly Dictionary<ObjectHandle, PreMaterializedView> _materializedViews = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateSequence>> _sequences = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
+    private readonly List<PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>> _pendingIndexAdoptions = [];
     private readonly List<(CreateTrigger Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingTriggers = [];
     private readonly List<(CommentOn Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingComments = [];
     private readonly List<PendingDeclaration<AlterRoutine>> _pendingRoutineAlters = [];
@@ -108,6 +110,18 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     }
                     _pendingIndexes.Add((index, activeSchemaId, sourceRef));
                     break;
+                case AlterTable alterTable:
+                    if (alterTable.IfExists || alterTable.Only || alterTable.Operations.Count == 0
+                        || alterTable.Operations.Any(operation => operation is not AlterTableOperation.PgAddConstraint { Constraint: StatementTableConstraint.PgUsingIndex }))
+                    {
+                        throw new DefinitionException($"{nameof(AlterTable)} statement", sourceRef);
+                    }
+                    foreach (AlterTableOperation.PgAddConstraint operation in alterTable.Operations.Cast<AlterTableOperation.PgAddConstraint>())
+                    {
+                        var constraint = (StatementTableConstraint.PgUsingIndex)operation.Constraint;
+                        _pendingIndexAdoptions.Add(new PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>(alterTable.Table, activeSchemaId, constraint, sourceRef));
+                    }
+                    break;
                 case CreateTrigger trigger:
                     _pendingTriggers.Add((trigger, activeSchemaId, sourceRef));
                     break;
@@ -115,6 +129,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     _pendingComments.Add((comment, activeSchemaId, sourceRef));
                     break;
                 case AlterRoutine alter:
+                    if (alter.Restrict || alter.Operations is not [PgAlterRoutineOperation.Relation { Value: PgAlterRelationOperation.OwnerTo }])
+                    {
+                        throw new DefinitionException.RoutineAlterRequiresOwnerTo(alter.Kind.ToString(), sourceRef);
+                    }
                     _pendingRoutineAlters.Add(new PendingDeclaration<AlterRoutine>(activeSchemaId, alter, sourceRef));
                     break;
                 case DropRoutine drop:
@@ -379,6 +397,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
         var typeDefaultResolver = new PgTypeDefaultsResolver(Config, manager, declaredTypes, ComponentNormalizer, SourceManager);
         ApplyIndexes();
+        ApplyIndexAdoptions();
         DatabaseObjectDict<PgTable> tables = new PgPartitionResolver(Config, _tableBuilders, manager,
             typeDefaultResolver, ComponentNormalizer, SourceManager).Resolve();
         ValidateBackingSequenceNames(tables);
@@ -416,10 +435,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         };
 
         var routineReferenceResolver = new PgRoutineReferenceResolver(Config, definition, manager);
-        foreach ((SchemaIdentifier schema, AlterRoutine alter, SourceRef source) in _pendingRoutineAlters)
-        {
-            routineReferenceResolver.Resolve(alter, schema, source);
-        }
+        ApplyRoutineOwners(definition, routineReferenceResolver);
         foreach ((SchemaIdentifier schema, DropRoutine drop, SourceRef source) in _pendingRoutineDrops)
         {
             routineReferenceResolver.Resolve(drop, schema, source);
@@ -693,6 +709,41 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return triggers;
     }
 
+    private void ApplyRoutineOwners(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
+    {
+        var declaredOwners = new HashSet<ObjectHandle>();
+        foreach ((SchemaIdentifier schema, AlterRoutine alter, SourceRef source) in _pendingRoutineAlters)
+        {
+            ObjectHandle handle = routineReferenceResolver.Resolve(alter, schema, source);
+            var operation = (PgAlterRelationOperation.OwnerTo)((PgAlterRoutineOperation.Relation)alter.Operations[0]).Value;
+            if (operation.Owner is not Account.Identity { Name: { QuoteStyle: ExtendedQuoteStyle.None or ExtendedQuoteStyle.Ansi } role })
+            {
+                throw new DefinitionException.RoutineOwnerRequiresNamedRole(handle, operation.Owner, source);
+            }
+            var identifier = new Identifier(role.Name, role.QuoteStyle == ExtendedQuoteStyle.Ansi ? QuoteStyle.Ansi : QuoteStyle.None)
+            {
+                Source = role.Source
+            };
+            Identifier owner = ComponentNormalizer.NormalizeSingleIdentifier(identifier, IdentifierQuotationHandling.OnlyIfSpecial);
+            if (owner.Name is "" or "public" or "none")
+            {
+                throw new DefinitionException.RoutineOwnerRequiresNamedRole(handle, operation.Owner, role.Source ?? source);
+            }
+            if (!declaredOwners.Add(handle))
+            {
+                throw new SqlSyntaxException.DuplicateObject($"OWNER TO for {alter.Kind} {handle}", source);
+            }
+            if (alter.Kind == PgRoutineKind.Function)
+            {
+                definition.Functions[handle] = definition.Functions[handle] with { Owner = owner };
+            }
+            else
+            {
+                definition.Procedures[handle] = definition.Procedures[handle] with { Owner = owner };
+            }
+        }
+    }
+
     private void ApplyComments(PgDefinition definition, PgRoutineReferenceResolver routineReferenceResolver)
     {
         var commentResolver = new PgCommentResolutionManager(Config, definition, routineReferenceResolver, SourceManager);
@@ -727,6 +778,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         {
             ApplyIndex(statement, schema, source);
         }
+
         void ApplyIndex(CreateIndex statement, SchemaIdentifier schema, SourceRef source)
         {
             foreach (ObjectHandle handle in Config.GetCandidateHandles(statement.TableName, schema))
@@ -750,6 +802,40 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 }
             }
             throw new SqlSyntaxException.CreateIndexUnknownTable(ObjectIdentifier.FromObjectName(statement.TableName, schema, null), source);
+        }
+    }
+
+    private void ApplyIndexAdoptions()
+    {
+        var renamed = new List<ObjectHandle>();
+        foreach ((ObjectName table, SchemaIdentifier schema, StatementTableConstraint.PgUsingIndex constraint, SourceRef source) in _pendingIndexAdoptions)
+        {
+            PgTableBuilder? tableBuilder = null;
+            foreach (ObjectHandle handle in Config.GetCandidateHandles(table, schema))
+            {
+                if (_tableBuilders.TryGetValue(handle, out tableBuilder))
+                {
+                    break;
+                }
+                if (_materializedViews.ContainsKey(handle) || _views.ContainsKey(handle) || _sequences.ContainsKey(handle))
+                {
+                    break;
+                }
+            }
+            if (tableBuilder == null)
+            {
+                throw new SqlSyntaxException.SelectIdentifierNotFound($"table {table.ToSql()}", table.Source ?? source);
+            }
+            if (tableBuilder.AdoptIndex(constraint, source) is { } originalName)
+            {
+                renamed.Add(GetName(originalName, tableBuilder.Name.Schema).Key);
+            }
+        }
+
+        // Keep original declaration names reserved, but only expose the final names to reference resolution.
+        foreach (ObjectHandle handle in renamed)
+        {
+            SourceManager.UnregisterObject(handle);
         }
     }
 
@@ -887,6 +973,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     && unique.Columns.Count == foreignKey.ReferencedColumns.Count
                     && referencedColumns.SetEquals(unique.Columns.Select(column => column.Name)));
                 backed |= referencedTable.Indexes.Values.Any(index => index is { Unique: true, Predicate: null }
+                                                                      && !referencedTable.IsAdoptedIndex(index.Name)
                                                                       && index.Columns.Count == foreignKey.ReferencedColumns.Count
                                                                       && index.Columns.All(part => part is PgKeyPart.Column)
                                                                       && referencedColumns.SetEquals(index.Columns.Cast<PgKeyPart.Column>().Select(column => column.Name.Name)));

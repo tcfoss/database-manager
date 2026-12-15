@@ -85,7 +85,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("CREATE TABLE items (id INT, CONSTRAINT uq UNIQUE (id) WITH (custom_parameter = 1))")]
     [InlineData("CREATE TABLE items (id INT REFERENCES app.parents (id))")]
     [InlineData("ALTER TABLE items ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES app.parents (id) NOT VALID")]
-    [InlineData("ALTER TABLE items ADD UNIQUE USING INDEX items_idx")]
+    [InlineData("ALTER TABLE items ADD UNIQUE USING INDEX items_idx, ADD COLUMN label TEXT")]
+    [InlineData("ALTER TABLE IF EXISTS items ADD UNIQUE USING INDEX items_idx")]
     [InlineData("ALTER TABLE items ALTER CONSTRAINT fk DEFERRABLE")]
     [InlineData("ALTER TABLE items VALIDATE CONSTRAINT fk")]
     [InlineData("SELECT 1")]
@@ -558,12 +559,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void RoutineOperations_ResolveForwardReferencesWithoutChangingTheDefinition()
+    public void RoutineDrops_ResolveForwardReferencesWithoutChangingTheDefinition()
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            ALTER FUNCTION f(integer) IMMUTABLE;
-            ALTER PROCEDURE p(IN INT) RENAME TO renamed;
             DROP ROUTINE f(), p(IN INTEGER, OUT TEXT);
             DROP FUNCTION f(INT);
             DROP PROCEDURE p(INT, TEXT);
@@ -614,20 +613,26 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION public.f(INT) RETURNS INT RETURN 0;
             CREATE FUNCTION public.f(TEXT) RETURNS INT RETURN 0;
             CREATE FUNCTION app.f(INT) RETURNS INT RETURN 0;
-            ALTER FUNCTION f(INTEGER) IMMUTABLE;
+            ALTER FUNCTION f(INTEGER) OWNER TO writer;
             DROP FUNCTION f(TEXT);
             COMMENT ON FUNCTION f(INTEGER) IS 'integer';
             COMMENT ON FUNCTION f(TEXT) IS 'text'
             """), GetSchema(), 0);
 
-        var comments = builder.ToDefinition().Comments;
+        PgDefinition definition = builder.ToDefinition();
+        var comments = definition.Comments;
 
+        PgStoredFunction owned = Assert.Single(definition.Functions.Values, function => function.Owner != null);
+        Assert.Equal("app", owned.Name.Schema.Name);
+        Assert.Equal("writer", owned.Owner?.Name);
+        Assert.Equal(new ValueArray<string>(["INT"]), owned.Identity.Parameters);
         Assert.Equal("app", Assert.IsType<PgCommentTarget.Routine>(Assert.Single(comments, entry => entry.Value == "integer").Key).Name.Schema.Name);
         Assert.Equal("public", Assert.IsType<PgCommentTarget.Routine>(Assert.Single(comments, entry => entry.Value == "text").Key).Name.Schema.Name);
     }
 
     [Theory]
-    [InlineData("ALTER FUNCTION f(TEXT) IMMUTABLE", "f(TEXT)")]
+    [InlineData("ALTER FUNCTION f(TEXT) OWNER TO writer", "f(TEXT)")]
+    [InlineData("ALTER FUNCTION p(INT) OWNER TO writer", "p(INT)")]
     [InlineData("DROP ROUTINE f(), missing(INT)", "missing")]
     [InlineData("DROP FUNCTION p(INT)", "p(INT)")]
     [InlineData("DROP PROCEDURE IF EXISTS missing()", "missing")]
@@ -651,7 +656,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [Theory]
     [InlineData("DROP ROUTINE f")]
     [InlineData("DROP ROUTINE f(INT, TEXT)")]
-    [InlineData("ALTER PROCEDURE f(INT, TEXT) SECURITY DEFINER")]
+    [InlineData("ALTER PROCEDURE f OWNER TO writer")]
+    [InlineData("ALTER PROCEDURE f(INT, TEXT) OWNER TO writer")]
     public void RoutineOperations_ReportAmbiguousBareAndModeLessTargets(string sql)
     {
         var builder = CreateBuilder();
@@ -675,13 +681,99 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         builder.ProcessStatements(ParseStatements("""
             CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque';
             CREATE PROCEDURE p(IN value INT, IN label TEXT, OUT result BOOLEAN) LANGUAGE sql AS 'opaque';
-            ALTER PROCEDURE p(INT, TEXT) SECURITY DEFINER
+            ALTER PROCEDURE p(INT, TEXT) OWNER TO writer
             """, sourceId: 3), GetSchema(), 3);
 
         var error = Assert.Throws<SqlSyntaxException.AmbiguousRoutine>(builder.ToDefinition);
 
         Assert.Equal(3, error.ObjectSourceRef?.SourceId);
         Assert.Contains("p(INT, TEXT)", error.Message);
+    }
+
+    [Fact]
+    public void RoutineOwners_BindBeforeOrAfterCreateUsingCanonicalSignatures()
+    {
+        const string declarations = """
+            CREATE DOMAIN label AS TEXT;
+            CREATE FUNCTION f() RETURNS INT RETURN 0;
+            CREATE FUNCTION f(label) RETURNS INT RETURN 0;
+            CREATE PROCEDURE p(IN value INT, OUT result TEXT) LANGUAGE sql AS 'opaque'
+            """;
+        const string owners = """
+            ALTER FUNCTION f(public.label) OWNER TO WRITER;
+            ALTER PROCEDURE p(INTEGER, TEXT) OWNER TO "CURRENT_USER"
+            """;
+
+        PgDefinition forward = Build(owners, declarations);
+        PgDefinition reverse = Build(declarations, owners.Replace("WRITER", "\"writer\"", StringComparison.Ordinal));
+
+        Assert.Equal(forward.Functions, reverse.Functions);
+        Assert.Equal(forward.Procedures, reverse.Procedures);
+        Assert.Null(Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 0).Owner);
+        Assert.Equal(new Identifier("writer"), Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 1).Owner);
+        Assert.Equal(new Identifier("CURRENT_USER", QuoteStyle.Ansi), Assert.Single(forward.Procedures.Values).Owner);
+
+        static PgDefinition Build(string first, string second)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements(first), GetSchema(), 0);
+            builder.ProcessStatements(ParseStatements(second), GetSchema(), 1);
+            return builder.ToDefinition();
+        }
+    }
+
+    [Theory]
+    [InlineData("another_owner")]
+    [InlineData("writer")]
+    public void RoutineOwners_RejectMultipleDeclarationsOfTheSameCanonicalTarget(string secondOwner)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f(INT) RETURNS INT RETURN 0;
+            ALTER FUNCTION f(INT) OWNER TO writer
+            """), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements($"ALTER FUNCTION public.f(INTEGER) OWNER TO {secondOwner}", sourceId: 12), GetSchema(), 12);
+
+        var error = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Contains("OWNER TO for FUNCTION catalog.public.f(INT)", error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(0, error.ObjectSourceRef?.Start);
+    }
+
+    [Theory]
+    [InlineData("CURRENT_USER")]
+    [InlineData("CURRENT_ROLE")]
+    [InlineData("SESSION_USER")]
+    [InlineData("PUBLIC")]
+    [InlineData("\"none\"")]
+    public void RoutineOwners_RequireNamedRoles(string role)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0"), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements($"ALTER FUNCTION f() OWNER TO {role}", sourceId: 12), GetSchema(), 12);
+
+        var error = Assert.Throws<DefinitionException.RoutineOwnerRequiresNamedRole>(builder.ToDefinition);
+
+        Assert.Contains(role, error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Theory]
+    [InlineData("IMMUTABLE")]
+    [InlineData("RENAME TO renamed")]
+    public void RoutineOwners_RejectOtherAlterActionsInDefinitions(string action)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS INT RETURN 0"), GetSchema(), 0);
+        string sql = $"ALTER FUNCTION f() {action}";
+
+        var error = Assert.Throws<DefinitionException.RoutineAlterRequiresOwnerTo>(() =>
+            builder.ProcessStatements(ParseStatements(sql, sourceId: 12), GetSchema(), 12));
+
+        Assert.Contains("OWNER TO", error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(sql.IndexOf("ALTER", StringComparison.Ordinal), error.ObjectSourceRef?.Start);
     }
 
     [Fact]
@@ -5125,6 +5217,171 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(expected, actual);
         Assert.Equal(expected.GetHashCode(), actual.GetHashCode());
+    }
+
+    [Fact]
+    public void IndexAdoptions_CanonicalizeBothKindsAndRoundTripAfterIndexCreation()
+    {
+        const string declarations = """
+            CREATE TABLE items (
+                id INT,
+                label TEXT,
+                payload TEXT,
+                CONSTRAINT inline_uq UNIQUE (payload)
+            );
+            CREATE UNIQUE INDEX staging_pk ON items (id ASC NULLS LAST) WITH (fillfactor = 70) TABLESPACE key_space;
+            CREATE UNIQUE INDEX label_idx ON items (label) INCLUDE (payload) NULLS NOT DISTINCT
+            """;
+        const string adoptions = """
+            ALTER TABLE items
+                ADD CONSTRAINT "ItemsKey" PRIMARY KEY USING INDEX staging_pk,
+                ADD UNIQUE USING INDEX label_idx DEFERRABLE INITIALLY DEFERRED
+            """;
+
+        var forward = CreateBuilder();
+        forward.ProcessStatements(ParseStatements(adoptions), GetSchema(), 0);
+        forward.ProcessStatements(ParseStatements(declarations), GetSchema(), 1);
+
+        var reverse = CreateBuilder();
+        reverse.ProcessStatements(ParseStatements(declarations), GetSchema(), 1);
+        reverse.ProcessStatements(ParseStatements(adoptions), GetSchema(), 0);
+
+        PgTable table = Assert.Single(forward.ToDefinition().Tables).Value;
+        Assert.Equal(table, Assert.Single(reverse.ToDefinition().Tables).Value);
+
+        var primary = Assert.IsType<PgPrimaryKey>(table.PrimaryKey);
+        Assert.Equal("ItemsKey", primary.Name.Name);
+        Assert.Equal(primary.Name, primary.BackingIndex.Name);
+
+        Assert.True(primary.BackingIndex.AdoptionHasExplicitConstraintName);
+        Assert.Null(primary.BackingIndex.FillFactor);
+        Assert.Null(primary.BackingIndex.Tablespace);
+
+        Assert.IsType<ColumnOption.Nullability.NotNull>(Assert.Single(table.Columns, column => column.Name.Name == "id").Nullability);
+        Assert.DoesNotContain(table.Indexes.Values, index => index.Name.Name == "staging_pk");
+
+        PgIndex primaryIndex = table.Indexes[primary.Name];
+        Assert.Equal(70u, primaryIndex.FillFactor);
+        Assert.Equal("key_space", primaryIndex.Tablespace?.Name);
+
+        PgTableConstraint.Unique adopted = Assert.Single(table.UniqueConstraints.Values, unique => unique.BackingIndex.Name != null);
+        Assert.Equal("label_idx", adopted.Name.Name);
+        Assert.False(adopted.BackingIndex.AdoptionHasExplicitConstraintName);
+        Assert.Null(adopted.IncludedColumns);
+        Assert.Null(adopted.NullsDistinct);
+        Assert.True(adopted.Options.InitiallyDeferred);
+
+        PgIndex uniqueIndex = table.Indexes[adopted.Name];
+        Assert.True(uniqueIndex.NullsNotDistinct);
+        Assert.Equal("payload", Assert.Single(uniqueIndex.IncludedColumns!.Columns).Name);
+        PgTableConstraint.Unique inline = Assert.Single(table.UniqueConstraints.Values, unique => unique.Name.Name == "inline_uq");
+        Assert.Equal(new PgBackingIndex(), inline.BackingIndex);
+
+        var manager = PgTestConfig.GetDifferFormatManager();
+        CreateTable create = table.ToCreateStatement(true, manager);
+        Assert.Equal("inline_uq", Assert.Single(create.Constraints).Name?.Name);
+        AlterTable[] alters = [.. table.ToAddIndexConstraintStatements(true)];
+        Assert.Equal(2, alters.Length);
+        Assert.Contains("ADD CONSTRAINT \"ItemsKey\" PRIMARY KEY USING INDEX \"ItemsKey\"", alters[0].ToSql());
+        Assert.Contains("ADD UNIQUE USING INDEX \"label_idx\"", alters[1].ToSql());
+
+        var rebuilt = CreateBuilder();
+        string sql = string.Join("; ", new Statement[] { create }.Concat(table.ToCreateIndexStatements(true, manager))
+            .Concat(alters).Select(statement => statement.ToSql()));
+        rebuilt.ProcessStatements(ParseStatements(sql), GetSchema(), 2);
+        Assert.Equal(table, Assert.Single(rebuilt.ToDefinition().Tables).Value);
+    }
+
+    [Fact]
+    public void IndexAdoptions_PreserveExplicitConstraintNameIntentWhenTheEffectiveNamesMatch()
+    {
+        const string declarations = "CREATE TABLE items (id INT); CREATE UNIQUE INDEX ix ON items (id); ";
+
+        var implicitName = CreateBuilder();
+        implicitName.ProcessStatements(ParseStatements(declarations + "ALTER TABLE items ADD UNIQUE USING INDEX ix"), GetSchema(), 0);
+        PgTable implicitTable = Assert.Single(implicitName.ToDefinition().Tables).Value;
+
+        var explicitName = CreateBuilder();
+        explicitName.ProcessStatements(ParseStatements(declarations + "ALTER TABLE items ADD CONSTRAINT ix UNIQUE USING INDEX ix"), GetSchema(), 0);
+        PgTable explicitTable = Assert.Single(explicitName.ToDefinition().Tables).Value;
+
+        Assert.Equal(implicitTable.Indexes, explicitTable.Indexes);
+        Assert.NotEqual(implicitTable.UniqueConstraints, explicitTable.UniqueConstraints);
+
+        Assert.DoesNotContain("ADD CONSTRAINT", Assert.Single(implicitTable.ToAddIndexConstraintStatements(true)).ToSql());
+        Assert.Contains("ADD CONSTRAINT", Assert.Single(explicitTable.ToAddIndexConstraintStatements(true)).ToSql());
+    }
+
+    [Theory]
+    [InlineData("CREATE INDEX ix ON items (id)", "UNIQUE", "unique B-tree")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id) WHERE id > 0", "UNIQUE", "unique B-tree")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items ((id + 1))", "UNIQUE", "simple columns")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id DESC)", "UNIQUE", "default key options")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id int4_ops)", "UNIQUE", "default key options")]
+    [InlineData("CREATE UNIQUE INDEX ix ON items (id) NULLS NOT DISTINCT", "PRIMARY KEY", "NULLS NOT DISTINCT")]
+    [InlineData("CREATE UNIQUE INDEX ix ON other_items (id)", "UNIQUE", "not declared on this table")]
+    public void IndexAdoptions_RejectIneligibleIndexesAtTheReference(string createIndex, string kind, string message)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements($"CREATE TABLE items (id INT); CREATE TABLE other_items (id INT); {createIndex}"), GetSchema(), 0);
+        string sql = $"ALTER TABLE items ADD {kind} USING INDEX ix";
+        builder.ProcessStatements(ParseStatements(sql, sourceId: 12), GetSchema(), 12);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAdoption>(builder.ToDefinition);
+
+        Assert.Contains(message, error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+        Assert.Equal(sql.LastIndexOf("ix", StringComparison.Ordinal), error.ObjectSourceRef?.Start);
+    }
+
+    [Fact]
+    public void IndexAdoptions_RejectRepeatedOwnershipThroughTheOriginalIndexName()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE UNIQUE INDEX ix ON items (id);
+            ALTER TABLE items ADD CONSTRAINT adopted UNIQUE USING INDEX ix
+            """), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements("ALTER TABLE items ADD PRIMARY KEY USING INDEX ix", sourceId: 12), GetSchema(), 12);
+
+        var error = Assert.Throws<DefinitionException.InvalidIndexAdoption>(builder.ToDefinition);
+
+        Assert.Contains("already backs a constraint", error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void IndexAdoptions_RejectRenamingToAnOccupiedRelationName()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE TABLE taken (id INT);
+            CREATE UNIQUE INDEX ix ON items (id)
+            """), GetSchema(), 0);
+        builder.ProcessStatements(ParseStatements("ALTER TABLE items ADD CONSTRAINT taken UNIQUE USING INDEX ix", sourceId: 12), GetSchema(), 12);
+
+        var error = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+
+        Assert.Contains("taken", error.Message);
+        Assert.Equal(12, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void IndexAdoptions_DeferrableBackingIndexesDoNotSupportForeignKeys()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE UNIQUE INDEX ix ON items (id);
+            ALTER TABLE items ADD UNIQUE USING INDEX ix DEFERRABLE;
+            CREATE TABLE child (id INT, CONSTRAINT fk FOREIGN KEY (id) REFERENCES items (id))
+            """), GetSchema(), 0);
+
+        var error = Assert.Throws<ValidationExceptionSet>(builder.ToDefinition);
+
+        Assert.Contains(error.Exceptions, exception => exception is DefinitionException.ForeignKeyNoReferencedBackingIndex);
     }
 
     [Fact]

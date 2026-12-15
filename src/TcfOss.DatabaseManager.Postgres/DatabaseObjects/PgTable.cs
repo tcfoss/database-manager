@@ -32,12 +32,53 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
         return Indexes.Values.Select(index => index.ToCreateStatement(Name, includeSchema, manager));
     }
 
+    /// <summary>Reconstructs index adoptions to emit after the backing indexes have been created.</summary>
+    public IEnumerable<AlterTable> ToAddIndexConstraintStatements(bool includeSchema)
+    {
+        var table = Name.ToObjectName(includeSchema ? 2 : 1);
+        if (PrimaryKey is { } primary && ToAdoption(primary.BackingIndex, primary.Name, primary.Options, true) is { } primaryAdoption)
+        {
+            yield return primaryAdoption;
+        }
+        foreach (PgTableConstraint.Unique unique in UniqueConstraints.Values)
+        {
+            if (ToAdoption(unique.BackingIndex, unique.Name, unique.Options, false) is { } uniqueAdoption)
+            {
+                yield return uniqueAdoption;
+            }
+        }
+
+        AlterTable? ToAdoption(PgBackingIndex index, Identifier name, PgConstraintOptions options, bool isPrimary)
+        {
+            if (index.AdoptionHasExplicitConstraintName is not { } explicitName)
+            {
+                return null;
+            }
+            Identifier indexName = index.Name ?? throw new InvalidOperationException($"Adopted index for constraint '{name}' must have a name.");
+            return new AlterTable(table, [new AlterTableOperation.PgAddConstraint(
+                new StatementTableConstraint.PgUsingIndex(indexName, isPrimary, explicitName ? name : null)
+                {
+                    PgOptions = options.ToStatementOptions()
+                })]);
+        }
+    }
+
+    internal bool IsAdoptedIndex(Identifier name)
+    {
+        return IsAdopted(PrimaryKey?.BackingIndex) || UniqueConstraints.Values.Any(unique => IsAdopted(unique.BackingIndex));
+
+        bool IsAdopted(PgBackingIndex? backing)
+        {
+            return backing is { AdoptionHasExplicitConstraintName: not null } && backing.Name == name;
+        }
+    }
+
     public ObjectType ObjectType => ObjectType.Table;
 
     public CreateTable ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         var constraints = new SqlValueList<StatementTableConstraint>();
-        if (PrimaryKey != null)
+        if (PrimaryKey is { BackingIndex.AdoptionHasExplicitConstraintName: null })
         {
             constraints.Add(PrimaryKey.ToStatementConstraint());
         }
@@ -47,7 +88,8 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
         constraints.AddRange(ForeignKeys.Values
             .Where(foreignKey => PartitionOf?.InheritedForeignKeys.Any(name => name.Name == foreignKey.Name.Name) != true)
             .Select(foreignKey => foreignKey.ToStatementConstraint(omitModifiersIfDefault)));
-        constraints.AddRange(UniqueConstraints.Values.Select(unique => unique.ToStatementConstraint(omitModifiersIfDefault)));
+        constraints.AddRange(UniqueConstraints.Values.Where(unique => unique.BackingIndex.AdoptionHasExplicitConstraintName == null)
+            .Select(unique => unique.ToStatementConstraint(omitModifiersIfDefault)));
         constraints.AddRange(Exclusions.Values.Select(exclusion => exclusion.ToStatementConstraint(omitModifiersIfDefault)));
 
         SqlValueList<StatementColumn> columns = Columns.Map<StatementColumn>(column =>

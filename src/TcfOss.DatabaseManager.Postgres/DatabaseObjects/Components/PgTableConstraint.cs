@@ -17,16 +17,17 @@ public closed record PgTableConstraint(Identifier Name)
     public sealed record Unique(SqlValueList<Identifier> Columns, Identifier Name) : PgTableConstraint(Name)
     {
         public IncludedColumns? IncludedColumns { get; init; }
-        public bool NullsDistinct { get; init; } = true;
+        /// <summary>Null when null treatment is defined by a separately declared backing index.</summary>
+        public bool? NullsDistinct { get; init; } = true;
         public PgBackingIndex BackingIndex { get; init; } = new();
 
         public override StatementTableConstraint.UniqueConstraint ToStatementConstraint(bool removeOptionalElements)
         {
-            return new StatementTableConstraint.UniqueConstraint([.. Columns.Select(column => new StatementKeyPart.Column(column))], Name)
+            return new StatementTableConstraint.UniqueConstraint(Columns.Map<StatementKeyPart>(column => new StatementKeyPart.Column(column)), Name)
             {
                 IncludedColumns = IncludedColumns,
                 IndexParameters = BackingIndex.ToStatementIndexParameters(),
-                NullsDistinct = NullsDistinct ? null : false,
+                NullsDistinct = NullsDistinct == false ? false : null,
                 PgOptions = Options.ToStatementOptions()
             };
         }

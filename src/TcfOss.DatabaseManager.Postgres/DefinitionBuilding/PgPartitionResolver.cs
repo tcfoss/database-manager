@@ -86,10 +86,7 @@ public class PgPartitionResolver(
                     throw new SqlSyntaxException.InvalidPartitionDefinition(builder.Name, "the parent is not partitioned", partition.SourceRef);
                 }
 
-                bool localPrimaryKey = partition.Statement.Constraints.Any(constraint => constraint is StatementTableConstraint.PrimaryKey)
-                    || partition.Statement.Columns.Any(column => column.Options.Any(option => option is StatementColumnOption.PrimaryKey));
-
-                if (localPrimaryKey && HasInheritedPrimaryKey(parent))
+                if (builder.HasPrimaryKey && HasInheritedPrimaryKey(parent))
                 {
                     throw new SqlSyntaxException.InvalidPartitionDefinition(builder.Name,
                         "a local primary key conflicts with the automatically inherited primary key", partition.SourceRef);

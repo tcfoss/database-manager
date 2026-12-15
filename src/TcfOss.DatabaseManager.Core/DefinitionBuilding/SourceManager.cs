@@ -34,6 +34,11 @@ public class SourceManager
         _objectToSourceRef[handle] = sourceRef;
     }
 
+    public void UnregisterObject(ObjectHandle handle)
+    {
+        _objectToSourceRef.TryRemove(handle, out _);
+    }
+
     public SourceRef? GetSourceRef(ObjectHandle handle)
     {
         if (_objectToSourceRef.TryGetValue(handle, out SourceRef sourceRef))
