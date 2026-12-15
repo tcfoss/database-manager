@@ -16,6 +16,11 @@ namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : IDatabaseObject<CreateTable>
 {
     public bool Unlogged { get; init; }
+    public Identifier? Owner { get; init; }
+    public PgReplicaIdentity? ReplicaIdentity { get; init; }
+    public bool? RowSecurityEnabled { get; init; }
+    public bool? RowSecurityForced { get; init; }
+    public DatabaseComponentDict<PgPolicy> Policies { get; init; } = [];
     public Identifier? AccessMethod { get; init; }
     public Identifier? Tablespace { get; init; }
     public PgPartitioning? PartitionBy { get; init; }
@@ -26,10 +31,108 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
     public DatabaseComponentDict<PgTableConstraint.Check> Checks { get; init; } = [];
     public DatabaseComponentDict<PgTableConstraint.Exclusion> Exclusions { get; init; } = [];
     public DatabaseComponentDict<PgIndex> Indexes { get; init; } = [];
+    public SqlValueList<PgInheritedIndex> InheritedIndexes { get; init; } = [];
+    public SqlValueList<PgInheritedConstraint> InheritedConstraints { get; init; } = [];
 
     public IEnumerable<CreateIndex> ToCreateIndexStatements(bool includeSchema, DifferFormatManager manager)
     {
         return Indexes.Values.Select(index => index.ToCreateStatement(Name, includeSchema, manager));
+    }
+
+    public IEnumerable<CreatePolicy> ToCreatePolicyStatements(bool includeSchema)
+    {
+        ObjectName table = Name.ToObjectName(includeSchema ? 2 : 1);
+        return Policies.Values.Select(policy => policy.ToCreateStatement(table));
+    }
+
+    public AlterTable? ToAlterStateStatement(bool includeSchema)
+    {
+        SqlValueList<AlterTableOperation> operations = [];
+        if (ReplicaIdentity is { } identity)
+        {
+            operations.Add(identity switch
+            {
+                PgReplicaIdentity.Mode mode => new AlterTableOperation.PgReplicaIdentity(mode.Value),
+                PgReplicaIdentity.UsingIndex index => new AlterTableOperation.PgReplicaIdentityUsingIndex(index.Index)
+            });
+        }
+        if (RowSecurityEnabled is { } enabled)
+        {
+            operations.Add(new AlterTableOperation.PgRowSecurity(enabled ? PgRowSecurityMode.Enable : PgRowSecurityMode.Disable));
+        }
+        if (RowSecurityForced is { } forced)
+        {
+            operations.Add(new AlterTableOperation.PgRowSecurity(forced ? PgRowSecurityMode.Force : PgRowSecurityMode.NoForce));
+        }
+        if (Owner is { } owner)
+        {
+            operations.Add(new AlterTableOperation.PgRelation(new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner))));
+        }
+        return operations.Count == 0 ? null : new AlterTable(Name.ToObjectName(includeSchema ? 2 : 1), operations);
+    }
+
+    public IEnumerable<AlterIndexAttachPartition> ToAttachIndexStatements(bool includeSchema)
+    {
+        foreach (PgInheritedIndex.Existing inherited in InheritedIndexes.OfType<PgInheritedIndex.Existing>())
+        {
+            if (!inherited.ExplicitlyAttached)
+            {
+                continue;
+            }
+            Identifier parentIndexName = inherited.ParentIndexName
+                ?? throw new InvalidOperationException("An explicit index attachment must name the parent index.");
+            SqlValueList<Identifier> parentParts = [];
+            SqlValueList<Identifier> partitionParts = [];
+            if (includeSchema)
+            {
+                parentParts.Add(inherited.ParentTable.Schema.ToSimpleIdentifier());
+                partitionParts.Add(Name.Schema.ToSimpleIdentifier());
+            }
+            parentParts.Add(parentIndexName);
+            partitionParts.Add(inherited.ChildIndexName);
+            yield return new AlterIndexAttachPartition(new ObjectName(parentParts), new ObjectName(partitionParts));
+        }
+    }
+
+    /// <summary>Reconstructs index adoptions to emit after the backing indexes have been created.</summary>
+    public IEnumerable<AlterTable> ToAddIndexConstraintStatements(bool includeSchema)
+    {
+        var table = Name.ToObjectName(includeSchema ? 2 : 1);
+        if (PrimaryKey is { } primary && ToAdoption(primary.BackingIndex, primary.Name, primary.Options, true) is { } primaryAdoption)
+        {
+            yield return primaryAdoption;
+        }
+        foreach (PgTableConstraint.Unique unique in UniqueConstraints.Values)
+        {
+            if (ToAdoption(unique.BackingIndex, unique.Name, unique.Options, false) is { } uniqueAdoption)
+            {
+                yield return uniqueAdoption;
+            }
+        }
+
+        AlterTable? ToAdoption(PgBackingIndex index, Identifier name, PgConstraintOptions options, bool isPrimary)
+        {
+            if (index.AdoptionHasExplicitConstraintName is not { } explicitName)
+            {
+                return null;
+            }
+            Identifier indexName = index.Name ?? throw new InvalidOperationException($"Adopted index for constraint '{name}' must have a name.");
+            return new AlterTable(table, [new AlterTableOperation.PgAddConstraint(
+                new StatementTableConstraint.PgUsingIndex(indexName, isPrimary, explicitName ? name : null)
+                {
+                    PgOptions = options.ToStatementOptions()
+                })]);
+        }
+    }
+
+    internal bool IsAdoptedIndex(Identifier name)
+    {
+        return IsAdopted(PrimaryKey?.BackingIndex) || UniqueConstraints.Values.Any(unique => IsAdopted(unique.BackingIndex));
+
+        bool IsAdopted(PgBackingIndex? backing)
+        {
+            return backing is { AdoptionHasExplicitConstraintName: not null } && backing.Name == name;
+        }
     }
 
     public ObjectType ObjectType => ObjectType.Table;
@@ -37,7 +140,7 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
     public CreateTable ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         var constraints = new SqlValueList<StatementTableConstraint>();
-        if (PrimaryKey != null)
+        if (PrimaryKey != null && PrimaryKey.BackingIndex.AdoptionHasExplicitConstraintName == null)
         {
             constraints.Add(PrimaryKey.ToStatementConstraint());
         }
@@ -47,7 +150,8 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
         constraints.AddRange(ForeignKeys.Values
             .Where(foreignKey => PartitionOf?.InheritedForeignKeys.Any(name => name.Name == foreignKey.Name.Name) != true)
             .Select(foreignKey => foreignKey.ToStatementConstraint(omitModifiersIfDefault)));
-        constraints.AddRange(UniqueConstraints.Values.Select(unique => unique.ToStatementConstraint(omitModifiersIfDefault)));
+        constraints.AddRange(UniqueConstraints.Values.Where(unique => unique.BackingIndex.AdoptionHasExplicitConstraintName == null)
+            .Select(unique => unique.ToStatementConstraint(omitModifiersIfDefault)));
         constraints.AddRange(Exclusions.Values.Select(exclusion => exclusion.ToStatementConstraint(omitModifiersIfDefault)));
 
         SqlValueList<StatementColumn> columns = Columns.Map<StatementColumn>(column =>
@@ -182,6 +286,17 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
             foreach (ItemRef item in index.GetReferencedItems(Name, context))
             {
                 yield return item;
+            }
+        }
+        foreach (PgPolicy policy in Policies.Values)
+        {
+            using (context.Enter(ReferencedItemsContext.ConstraintExpression))
+            {
+                Expression?[] expressions = [policy.Using, policy.WithCheck];
+                foreach (ItemRef item in GetExpressionReferences(expressions.OfType<Expression>(), context))
+                {
+                    yield return item;
+                }
             }
         }
     }

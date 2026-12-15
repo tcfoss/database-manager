@@ -39,9 +39,9 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         RejectNonPostgresIndexOptions(comment, source, organization: organization, storageLocation: location);
 
         PgCreateIndexOptions? pgOptions = statement.PgOptions;
-        if (pgOptions is { Concurrently: true } or { Only: true })
+        if (pgOptions is { Concurrently: true })
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY or ON ONLY in a definition", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY in a definition", source);
         }
         IndexMethod method = indexMethod ?? new IndexMethod.BuiltIn(defaultMethod);
         if (method is IndexMethod.Custom custom)
@@ -72,41 +72,44 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             throw new SqlSyntaxException.EmptyIndexColumnList("An index", source);
         }
         SqlValueList<PgKeyPart> parts = statement.Columns.Map(part => NormalizeKeyPart(part, method, source));
-        PgBackingIndex storage = ApplyStorageParameters(new PgBackingIndex(), options, name, source, "index");
-        uint? fillFactor = GetFillFactor(method, storage.FillFactor, source);
-        if (method is IndexMethod.BuiltIn known
-            && (storage.Buffering != null && known.Method != BuiltInIndexMethod.Gist
-                || storage.DeduplicateItems != null && known.Method != BuiltInIndexMethod.Btree))
-        {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", source);
-        }
+        PgBackingIndex storage = NormalizeStorage(ApplyStorageParameters(new PgBackingIndex(), options, name, source, "index"),
+            method, source, preserveExplicitDefaults: false);
         foreach (PgKeyPart.IndexExpression part in parts.OfType<PgKeyPart.IndexExpression>())
         {
             PgTableBuildingHelper.ValidateExpressionScope(part.Expression, target, nameHandling, source);
         }
-        Expression? emittedPredicate = predicate == null ? null : _sqlNormalizer.NormalizeExpressionNoFlatten(predicate);
+        (Expression? emittedPredicate, Expression? normalizedPredicate) = NormalizePredicate(predicate);
         if (emittedPredicate != null)
         {
             PgTableBuildingHelper.ValidateExpressionScope(emittedPredicate, target, nameHandling, source);
         }
         name = registerRelationName(name, target.Schema, source).Id.ToSimpleIdentifier();
-        return new PgIndex(parts)
+        var definition = new PgIndexDefinition(parts)
         {
-            Name = name,
             Unique = unique,
             Method = method,
             Tablespace = _componentNormalizer.NormalizeSingleIdentifier(pgOptions?.Tablespace
                 ?? serverDefaults.Tablespace ?? serverDefaults.CatalogTablespace),
             NullsNotDistinct = pgOptions?.NullsDistinct == false,
-            FillFactor = fillFactor,
-            Buffering = storage.Buffering == PgIndexBufferingMode.Auto
-                && method is IndexMethod.BuiltIn { Method: var actualMethod } && actualMethod == BuiltInIndexMethod.Gist
-                ? null : storage.Buffering,
-            DeduplicateItems = storage.DeduplicateItems == true && IndexMethod.IsBtree(method) ? null : storage.DeduplicateItems,
+            FillFactor = storage.FillFactor,
+            Buffering = storage.Buffering,
+            DeduplicateItems = storage.DeduplicateItems,
             Predicate = emittedPredicate,
-            NormalizedPredicate = predicate == null ? null : _sqlNormalizer.NormalizeExpression(predicate),
+            NormalizedPredicate = normalizedPredicate,
             IncludedColumns = NormalizeIncludedColumns(included, parts.OfType<PgKeyPart.Column>().Select(column => column.Name), name, source)
         };
+        return new PgIndex(definition)
+        {
+            Name = name,
+            Only = pgOptions?.Only == true
+        };
+    }
+
+    internal (Expression? Printable, Expression? Comparable) NormalizePredicate(Expression? predicate)
+    {
+        return predicate == null
+            ? (null, null)
+            : (_sqlNormalizer.NormalizeExpressionNoFlatten(predicate), _sqlNormalizer.NormalizeExpression(predicate));
     }
 
     internal static void RejectNonPostgresIndexOptions(Comment? comment, SourceRef? source, IndexMethod? method = null,
@@ -255,7 +258,26 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         return index;
     }
 
-    public static uint? GetFillFactor(IndexMethod method, uint? givenFillFactor, SourceRef sourceRef)
+    internal static PgBackingIndex NormalizeStorage(PgBackingIndex storage, IndexMethod method, SourceRef? source,
+        bool preserveExplicitDefaults)
+    {
+        uint? fillFactor = GetFillFactor(method, storage.FillFactor, source);
+        if (method is IndexMethod.BuiltIn known
+            && (storage.Buffering != null && known.Method != BuiltInIndexMethod.Gist
+                || storage.DeduplicateItems != null && known.Method != BuiltInIndexMethod.Btree))
+        {
+            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", source);
+        }
+        return preserveExplicitDefaults ? storage : storage with
+        {
+            FillFactor = fillFactor,
+            // Built-in methods other than GiST rejected buffering above.
+            Buffering = storage.Buffering == PgIndexBufferingMode.Auto && method is IndexMethod.BuiltIn ? null : storage.Buffering,
+            DeduplicateItems = storage.DeduplicateItems == true && IndexMethod.IsBtree(method) ? null : storage.DeduplicateItems
+        };
+    }
+
+    public static uint? GetFillFactor(IndexMethod method, uint? givenFillFactor, SourceRef? sourceRef)
     {
         uint? defaultFillFactor = method is IndexMethod.BuiltIn builtIn ? builtIn.Method.Kind switch
         {

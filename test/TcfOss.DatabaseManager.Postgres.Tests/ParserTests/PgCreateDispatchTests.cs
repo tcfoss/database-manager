@@ -34,6 +34,70 @@ public class PgCreateDispatchTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("CREATE POLICY p ON app.items", "CREATE POLICY p ON app.items", null)]
+    [InlineData("CREATE POLICY p ON app.items AS PERMISSIVE FOR ALL TO PUBLIC",
+        "CREATE POLICY p ON app.items AS PERMISSIVE TO PUBLIC", PgPolicyMode.ValueKind.Permissive)]
+    [InlineData("CREATE POLICY p ON app.items AS RESTRICTIVE FOR UPDATE TO PUBLIC, \"Writer\" USING (id > 0) WITH CHECK (id > 1)",
+        "CREATE POLICY p ON app.items AS RESTRICTIVE FOR UPDATE TO PUBLIC, \"Writer\" USING (id > 0) WITH CHECK (id > 1)",
+        PgPolicyMode.ValueKind.Restrictive)]
+    public void CreatePolicy_RoundTripsSqlAndFormatting(string sql, string expectedSql, PgPolicyMode.ValueKind? mode)
+    {
+        var statement = Assert.IsType<CreatePolicy>(ParseStatement(sql));
+        Assert.Equal(mode, statement.Mode?.Kind);
+        Assert.Equal(expectedSql, statement.ToSql());
+        Statement[] statements = [statement];
+        Assert.Equal(statements, Serialization.FromJson<Statement[]>(Serialization.ToJson(statements)));
+        using var formatter = IO.Formatting.Helpers.CreateFormatter();
+        string formatted = formatter.GetFormatted(sql);
+        var reparsed = Assert.IsType<CreatePolicy>(ParseStatement(formatted));
+        Assert.Equal(statement.Roles, reparsed.Roles);
+        Assert.Equal(statement.Command, reparsed.Command);
+        Assert.Equal(statement.Mode, reparsed.Mode);
+        Assert.Equal(formatted, formatter.GetFormatted(formatted));
+    }
+
+    [Fact]
+    public void CreatePolicy_ReportsTableAndBothExpressionReferences()
+    {
+        var statement = Assert.IsType<CreatePolicy>(ParseStatement(
+            "CREATE POLICY p ON app.items USING (app.visible(id)) WITH CHECK (app.writable(id))"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+
+        Assert.Equal(["app.items", "app.visible", "app.writable"], statement.GetReferencedItems(context)
+            .OfType<ItemRef.ObjectNameRef>().Select(reference => reference.Name.ToSql()));
+        Assert.Empty(statement.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.None }));
+    }
+
+    [Theory]
+    [InlineData("CREATE POLICY p ON items AS invalid")]
+    [InlineData("CREATE POLICY p ON items WITH (id > 0)")]
+    public void CreatePolicy_RejectsMalformedClauses(string sql)
+    {
+        Assert.ThrowsAny<ParseException>(() => ParseStatement(sql));
+    }
+
+    [Theory]
+    [InlineData("ALTER VIEW IF EXISTS app.target OWNER TO \"Writer\"", ItemType.View)]
+    [InlineData("ALTER TYPE app.target OWNER TO \"Writer\"", ItemType.Type)]
+    [InlineData("ALTER DOMAIN app.target OWNER TO \"Writer\"", ItemType.Type)]
+    public void AlterObjectOwner_RoundTripsAndReportsOnlyTarget(string sql, ItemType targetType)
+    {
+        var statement = Assert.IsType<PgAlterObjectOwner>(ParseStatement(sql));
+        Assert.Equal(sql, statement.ToSql());
+        using var formatter = IO.Formatting.Helpers.CreateFormatter();
+        string formatted = formatter.GetFormatted(sql);
+        Assert.IsType<PgAlterObjectOwner>(ParseStatement(formatted));
+        Assert.Contains("OWNER TO \"Writer\"", formatted);
+        Assert.Equal(formatted, formatter.GetFormatted(formatted));
+
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        var reference = Assert.IsType<ItemRef.ObjectNameRef>(Assert.Single(statement.GetReferencedItems(context)));
+        Assert.Equal("app.target", reference.Name.ToSql());
+        Assert.Equal(targetType, reference.Type);
+        Assert.Empty(statement.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.None }));
+    }
+
+    [Theory]
     [InlineData("CREATE TABLE items (total INT DEFAULT 1 + 2 NOT NULL, other INT)", "CREATE TABLE items (total INT DEFAULT (1 + 2) NOT NULL, other INT)")]
     [InlineData("CREATE TABLE items (total INT DEFAULT (1) + 2)", "CREATE TABLE items (total INT DEFAULT ((1) + 2))")]
     [InlineData("CREATE TABLE items (total INT DEFAULT (1 + 2))", "CREATE TABLE items (total INT DEFAULT (1 + 2))")]

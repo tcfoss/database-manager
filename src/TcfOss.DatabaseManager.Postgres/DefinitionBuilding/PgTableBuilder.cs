@@ -15,7 +15,7 @@ using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
-using static TcfOss.DatabaseManager.Postgres.DefinitionBuilding.PgIndexNormalizer;
+// using static TcfOss.DatabaseManager.Postgres.DefinitionBuilding.PgIndexNormalizer;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -49,6 +49,7 @@ public class PgTableBuilder(
     private readonly HashSet<string> _constraintNames = [];
 
     public IReadOnlyList<PreColumn> Columns => _columns;
+    internal bool HasPrimaryKey => _primaryKey != null;
     public PgPartitioning? PartitionBy { get; private set; }
     public PrePartition? PartitionOf { get; private set; }
 
@@ -378,7 +379,7 @@ public class PgTableBuilder(
 
     private void AddTableForeignKey(StatementTableConstraint.ForeignKey foreignKey, SourceRef sourceRef)
     {
-        RejectNonPostgresIndexOptions(foreignKey.Comment, sourceRef);
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(foreignKey.Comment, sourceRef);
         Identifier constraintName = AddConstraintName(foreignKey.Name, "FOREIGN KEY", sourceRef);
         _foreignKeys.Add(constraintName, new PreForeignKey(constraintName,
             NormalizeConstraintColumns([.. foreignKey.Columns.Select(column => new StatementKeyPart.Column(column))], constraintName, sourceRef),
@@ -391,7 +392,7 @@ public class PgTableBuilder(
 
     private void AddTableCheck(StatementTableConstraint.Check check, SourceRef sourceRef)
     {
-        RejectNonPostgresIndexOptions(check.Comment, sourceRef);
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(check.Comment, sourceRef);
         Identifier constraintName = AddConstraintName(check.Name, "CHECK", sourceRef);
         (Expression expression, Expression flattened) = _helper.GetNormalizedExpressions(check.Expression);
         ValidateExpressionScope(expression, sourceRef);
@@ -404,7 +405,7 @@ public class PgTableBuilder(
 
     private void AddTableExclusion(StatementTableConstraint.PgExclusion exclusion, SourceRef sourceRef)
     {
-        RejectNonPostgresIndexOptions(exclusion.Comment, sourceRef);
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(exclusion.Comment, sourceRef);
         Identifier name = AddConstraintName(exclusion.Name, "EXCLUDE", sourceRef, hasBackingIndex: true);
         IndexMethod method = exclusion.Method ?? new IndexMethod.BuiltIn(attributeDefaults.IndexMethod);
         if (method is IndexMethod.Custom custom)
@@ -412,7 +413,7 @@ public class PgTableBuilder(
             method = custom with { Method = ComponentNormalizer.NormalizeSingleIdentifier(custom.Method) };
         }
 
-        ValidateIncludedColumnMethod(method, exclusion.IncludedColumns, sourceRef);
+        PgIndexNormalizer.ValidateIncludedColumnMethod(method, exclusion.IncludedColumns, sourceRef);
 
         PgTableConstraint.Exclusion normalized = _exclusionNormalizer.Normalize(exclusion, name, method,
             ComponentNormalizer.NormalizeSingleIdentifierNullable(exclusion.IndexParameters?.Tablespace), sourceRef);
@@ -440,7 +441,7 @@ public class PgTableBuilder(
         {
             throw new DefinitionException($"{nameof(CreateTable)} PostgreSQL primary key index parameters", sourceRef);
         }
-        RejectNonPostgresIndexOptions(primaryKey.Comment, sourceRef, primaryKey.IndexMethod != null ? new IndexMethod.BuiltIn(primaryKey.IndexMethod) : null,
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(primaryKey.Comment, sourceRef, primaryKey.IndexMethod != null ? new IndexMethod.BuiltIn(primaryKey.IndexMethod) : null,
             primaryKey.IndexOrganization, primaryKey.Options, primaryKey.StorageLocation);
     }
 
@@ -450,7 +451,7 @@ public class PgTableBuilder(
         {
             throw new DefinitionException($"{nameof(CreateTable)} PostgreSQL unique constraint options", sourceRef);
         }
-        RejectNonPostgresIndexOptions(unique.Comment, sourceRef, unique.IndexMethod,
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(unique.Comment, sourceRef, unique.IndexMethod,
             unique.IndexOrganization, unique.Options, unique.StorageLocation);
         if (unique.IndexName != null)
         {
@@ -464,6 +465,75 @@ public class PgTableBuilder(
         PgIndex index = _indexNormalizer.NormalizeIndex(statement, Name, attributeDefaults.IndexMethod, serverDefaults,
             NameHandling, actualSource, _registerRelationName);
         _indexes.Add(index.Name, new IndexDeclaration(index, actualSource));
+    }
+
+    internal Identifier? AdoptIndex(StatementTableConstraint.PgUsingIndex constraint, SourceRef source)
+    {
+        SourceRef indexSource = constraint.Index.Source ?? source;
+        if (PartitionBy != null)
+        {
+            throw Invalid("partitioned tables do not support USING INDEX");
+        }
+        PgIndexNormalizer.RejectNonPostgresIndexOptions(constraint.Comment, source);
+        if (!_indexes.TryGetValue(constraint.Index, out IndexDeclaration? declaration))
+        {
+            throw Invalid("the index is not declared on this table");
+        }
+        PgIndex index = declaration.Index;
+        PgIndexDefinition definition = index.Definition;
+        if (declaration.Adopted)
+        {
+            throw Invalid("the index already backs a constraint");
+        }
+        // PgIndexNormalizer rejects unique non-B-tree indexes, so uniqueness implies a B-tree here.
+        if (!definition.Unique || definition.Predicate != null
+            || definition.Columns.Any(key => key is not PgKeyPart.Column { Direction: null, NullsOrder: null, OperatorClass: null }))
+        {
+            throw Invalid("a non-partial unique B-tree index with simple columns and default key options is required");
+        }
+        if (constraint.IsPrimaryKey && definition.NullsNotDistinct)
+        {
+            throw Invalid("PRIMARY KEY cannot use an index with NULLS NOT DISTINCT");
+        }
+        if (constraint.IsPrimaryKey && HasPrimaryKey)
+        {
+            throw new SqlSyntaxException.SpecifiedMoreThanOnce("PRIMARY KEY", "table", Name, source);
+        }
+
+        Identifier name = constraint.Name ?? index.Name;
+        bool rename = Handle.Create(name, NameHandling) != Handle.Create(index.Name, NameHandling);
+        string kind = constraint.IsPrimaryKey ? "PRIMARY KEY" : "UNIQUE";
+        PgConstraintOptions options = PgConstraintNormalizer.Normalize(constraint.PgOptions, kind, name, source, allowDeferrable: true);
+        Identifier normalizedName = AddConstraintName(name, kind, source, hasBackingIndex: rename);
+        if (!rename)
+        {
+            normalizedName = index.Name;
+        }
+        var backing = new PgBackingIndex(normalizedName)
+        {
+            AdoptionHasExplicitConstraintName = constraint.Name != null
+        };
+        SqlValueList<Identifier> columns = [.. definition.Columns.Cast<PgKeyPart.Column>().Select(column => column.Name)];
+        if (constraint.IsPrimaryKey)
+        {
+            _primaryKey = new PgPrimaryKey(columns, normalizedName) { BackingIndex = backing, Options = options };
+        }
+        else
+        {
+            _uniqueConstraints.Add(normalizedName, new PgTableConstraint.Unique(columns, normalizedName)
+            {
+                BackingIndex = backing,
+                Options = options,
+                NullsDistinct = null
+            });
+        }
+        _indexes[constraint.Index] = declaration with { Index = index with { Name = normalizedName }, Adopted = true };
+        return rename ? index.Name : null;
+
+        DefinitionException.InvalidIndexAdoption Invalid(string reason)
+        {
+            return new DefinitionException.InvalidIndexAdoption(constraint.Index, Name, reason, indexSource);
+        }
     }
 
     private Identifier AddConstraintName(Identifier? name, string constraintType, SourceRef sourceRef, bool hasBackingIndex = false)
@@ -640,8 +710,9 @@ public class PgTableBuilder(
         var indexes = new DatabaseComponentDict<PgIndex>(NameHandling);
         foreach (IndexDeclaration declaration in _indexes.Values)
         {
-            ValidateIndexColumnReferences(declaration.Index.Columns, declaration.Index.IncludedColumns, declaration.Index.Name, declaration.SourceRef, columnNames);
-            indexes.Add(declaration.Index.Name, declaration.Index);
+            PgIndex index = declaration.Index;
+            ValidateIndexColumnReferences(index.Definition.Columns, index.Definition.IncludedColumns, index.Name, declaration.SourceRef, columnNames);
+            indexes.Add(index.Name, index);
         }
 
         var exclusions = new DatabaseComponentDict<PgTableConstraint.Exclusion>(NameHandling);
@@ -680,7 +751,8 @@ public class PgTableBuilder(
         }
         foreach (IndexDeclaration declaration in _indexes.Values)
         {
-            PgTableBuildingHelper.ValidateIndexExpressions(declaration.Index.Columns, declaration.Index.Predicate, columnNames, NameHandling, declaration.SourceRef);
+            PgIndexDefinition definition = declaration.Index.Definition;
+            PgTableBuildingHelper.ValidateIndexExpressions(definition.Columns, definition.Predicate, columnNames, NameHandling, declaration.SourceRef);
         }
         foreach (ExclusionDeclaration declaration in _exclusions.Values)
         {
@@ -780,5 +852,5 @@ public class PgTableBuilder(
         PgConstraintOptions Options,
         SourceRef? SourceRef);
 
-    private sealed record IndexDeclaration(PgIndex Index, SourceRef? SourceRef);
+    private sealed record IndexDeclaration(PgIndex Index, SourceRef? SourceRef, bool Adopted = false);
 }

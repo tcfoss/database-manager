@@ -7,6 +7,7 @@ using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
+using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
@@ -21,7 +22,8 @@ public class PgPartitionResolver(
     PgTypeResolutionManager typeManager,
     PgTypeDefaultsResolver typeDefaultResolver,
     ComponentNormalizer componentNormalizer,
-    SourceManager sources)
+    SourceManager sources,
+    IReadOnlyList<PendingDeclaration<AlterIndexAttachPartition>> indexAttachments)
 {
     private readonly PgConfig _config = config;
     private readonly IReadOnlyDictionary<ObjectHandle, PgTableBuilder> _tableBuilders = tableBuilders;
@@ -29,6 +31,7 @@ public class PgPartitionResolver(
     private readonly PgTypeDefaultsResolver _typeDefaultResolver = typeDefaultResolver;
     private readonly ComponentNormalizer _componentNormalizer = componentNormalizer;
     private readonly SourceManager _sources = sources;
+    private readonly IReadOnlyList<PendingDeclaration<AlterIndexAttachPartition>> _indexAttachments = indexAttachments;
 
     private readonly DatabaseObjectDict<PgTable> _tables = [with(config.NameHandling)];
     private readonly List<ObjectHandle> _resolving = [];
@@ -39,6 +42,10 @@ public class PgPartitionResolver(
         foreach (ObjectHandle handle in _tableBuilders.Keys)
         {
             Resolve(handle);
+        }
+        foreach (PendingDeclaration<AlterIndexAttachPartition> attachment in _indexAttachments)
+        {
+            AttachIndex(attachment);
         }
         return _tables;
     }
@@ -86,10 +93,7 @@ public class PgPartitionResolver(
                     throw new SqlSyntaxException.InvalidPartitionDefinition(builder.Name, "the parent is not partitioned", partition.SourceRef);
                 }
 
-                bool localPrimaryKey = partition.Statement.Constraints.Any(constraint => constraint is StatementTableConstraint.PrimaryKey)
-                    || partition.Statement.Columns.Any(column => column.Options.Any(option => option is StatementColumnOption.PrimaryKey));
-
-                if (localPrimaryKey && HasInheritedPrimaryKey(parent))
+                if (builder.HasPrimaryKey && HasInheritedPrimaryKey(parent))
                 {
                     throw new SqlSyntaxException.InvalidPartitionDefinition(builder.Name,
                         "a local primary key conflicts with the automatically inherited primary key", partition.SourceRef);
@@ -267,6 +271,8 @@ public class PgPartitionResolver(
             Predicate = e.Predicate == null ? null : inheritedExpressionNormalizer.NormalizeExpressionNoFlatten(e.Predicate),
             NormalizedPredicate = e.Predicate == null ? null : inheritedExpressionNormalizer.NormalizeExpression(e.Predicate)
         });
+        (SqlValueList<PgInheritedIndex> inheritedIndexes, SqlValueList<PgInheritedConstraint> inheritedConstraints) =
+            InheritIndexesAndConstraints(result, parent, inheritedExpressionNormalizer);
 
         HashSet<string> constraintNames =
         [
@@ -319,6 +325,8 @@ public class PgPartitionResolver(
             Tablespace = partitionOf.Statement.PgOptions?.Tablespace == null ? parent.Tablespace ?? result.Tablespace : result.Tablespace,
             Checks = checks,
             Exclusions = exclusions,
+            InheritedIndexes = inheritedIndexes,
+            InheritedConstraints = inheritedConstraints,
             PartitionOf = new PgTablePartition(parent.Name, partitionOf.Bound)
             {
                 InheritedForeignKeys = [.. parent.ForeignKeys.Values.Select(foreignKey => foreignKey.Name)],
@@ -328,6 +336,186 @@ public class PgPartitionResolver(
                     .Select(local => _componentNormalizer.NormalizeSingleIdentifier(local.Name))]
             }
         };
+    }
+
+    private static (SqlValueList<PgInheritedIndex> Indexes, SqlValueList<PgInheritedConstraint> Constraints) InheritIndexesAndConstraints(PgTable child, PgTable parent, INormalizeSql expressionNormalizer)
+    {
+        SqlValueList<PgInheritedIndex> indexes = [];
+        SqlValueList<PgInheritedConstraint> constraints = [];
+        List<(PgIndexDefinition Definition, Identifier? Name, PgInheritedConstraint? Constraint)> parentIndexes =
+        [
+            .. GetLocalIndexes(parent).Where(item => !item.Index.Only)
+                .Select(item => (item.Index.Definition, (Identifier?)item.Index.Name, item.Constraint)),
+            .. parent.InheritedIndexes.OfType<PgInheritedIndex.Generated>()
+                .Select(inherited => (inherited.Definition, (Identifier?)null, inherited.Constraint))
+        ];
+        List<(PgIndex Index, PgInheritedConstraint? Constraint)> localIndexes = [.. GetLocalIndexes(child)];
+        var usedLocalIndexes = new HashSet<Identifier>();
+
+        foreach ((PgIndexDefinition parentDefinition, Identifier? parentName, PgInheritedConstraint? constraint) in parentIndexes)
+        {
+            PgIndexDefinition inheritedDefinition = RemapIndex(parentDefinition, expressionNormalizer);
+            PgIndex? local = localIndexes.FirstOrDefault(item =>
+                (constraint == null || item.Constraint != null)
+                && !usedLocalIndexes.Contains(item.Index.Name)
+                && item.Index.Definition.IsPartitionCompatibleWith(inheritedDefinition)).Index;
+            PgInheritedConstraint? inheritedConstraint = constraint == null
+                ? null
+                : constraint with { ParentTable = parent.Name };
+            if (local == null)
+            {
+                indexes.Add(new PgInheritedIndex.Generated(inheritedDefinition, parent.Name, parentName) { Constraint = inheritedConstraint });
+            }
+            else
+            {
+                usedLocalIndexes.Add(local.Name);
+                indexes.Add(new PgInheritedIndex.Existing(local.Definition, parent.Name, parentName, local.Name) { Constraint = inheritedConstraint });
+            }
+            // Parent entries carry distinct constraint names, so no deduplication is needed.
+            if (inheritedConstraint != null)
+            {
+                constraints.Add(inheritedConstraint);
+            }
+        }
+
+        return (indexes, constraints);
+    }
+
+    private static IEnumerable<(PgIndex Index, PgInheritedConstraint? Constraint)> GetLocalIndexes(PgTable table)
+    {
+        List<PgInheritedConstraint> constraints = GetLocalConstraints(table);
+        foreach (PgIndex index in table.Indexes.Values)
+        {
+            PgInheritedConstraint? constraint = constraints.FirstOrDefault(candidate => candidate.ParentName == index.Name);
+            yield return (index, constraint == null ? null : constraint with { NullsNotDistinct = index.Definition.NullsNotDistinct });
+        }
+        foreach (PgInheritedConstraint constraint in constraints)
+        {
+            if (constraint.ParentName is not { } name)
+            {
+                throw new DefensiveGuardException("local constraint index name", "null", "GetLocalConstraints always names constraint indexes.");
+            }
+            if (!table.Indexes.ContainsKey(name))
+            {
+                yield return (CreateConstraintIndex(table, name, constraint), constraint);
+            }
+        }
+    }
+
+    private static List<PgInheritedConstraint> GetLocalConstraints(PgTable table)
+    {
+        List<PgInheritedConstraint> constraints = [];
+        if (table.PrimaryKey is { } primary)
+        {
+            constraints.Add(new PgInheritedConstraint(table.Name,
+                primary.BackingIndex.Name ?? primary.Name, true, primary.Columns, primary.IncludedColumns, primary.Options));
+        }
+        constraints.AddRange(table.UniqueConstraints.Values.Select(unique =>
+            new PgInheritedConstraint(table.Name, unique.BackingIndex.Name ?? unique.Name, false,
+                unique.Columns, unique.IncludedColumns, unique.Options)
+            {
+                NullsNotDistinct = unique.NullsDistinct == false
+            }));
+        return constraints;
+    }
+
+    private static PgIndex CreateConstraintIndex(PgTable table, Identifier name, PgInheritedConstraint constraint)
+    {
+        SqlValueList<PgKeyPart> columns = [.. constraint.Columns.Select(column => (PgKeyPart)new PgKeyPart.Column(column))];
+        PgBackingIndex backing = constraint.IsPrimary
+            ? table.PrimaryKey!.BackingIndex
+            : table.UniqueConstraints.Values.Single(unique => (unique.BackingIndex.Name ?? unique.Name) == name).BackingIndex;
+        var definition = new PgIndexDefinition(columns)
+        {
+            Unique = true,
+            Method = IndexMethod.Default,
+            NullsNotDistinct = constraint.NullsNotDistinct,
+            Tablespace = backing.Tablespace,
+            FillFactor = backing.FillFactor,
+            Buffering = backing.Buffering,
+            DeduplicateItems = backing.DeduplicateItems,
+            IncludedColumns = constraint.IncludedColumns
+        };
+        return new PgIndex(definition) { Name = name };
+    }
+
+    private static PgIndexDefinition RemapIndex(PgIndexDefinition index, INormalizeSql expressionNormalizer)
+    {
+        return index with
+        {
+            Columns = index.Columns.Map(part => part is PgKeyPart.IndexExpression expression
+                ? expression with
+                {
+                    Expression = expressionNormalizer.NormalizeExpressionNoFlatten(expression.Expression),
+                    NormalizedExpression = expressionNormalizer.NormalizeExpression(expression.Expression)
+                }
+                : part),
+            Predicate = index.Predicate == null ? null : expressionNormalizer.NormalizeExpressionNoFlatten(index.Predicate),
+            NormalizedPredicate = index.Predicate == null ? null : expressionNormalizer.NormalizeExpression(index.Predicate)
+        };
+    }
+
+    private void AttachIndex(PendingDeclaration<AlterIndexAttachPartition> pending)
+    {
+        (PgTable parent, PgIndex parentIndex) = ResolveIndex(pending.Statement.Index, pending.Schema, pending.SourceRef);
+        (PgTable child, PgIndex childIndex) = ResolveIndex(pending.Statement.Partition, pending.Schema, pending.SourceRef);
+        if (parent.PartitionBy == null || child.PartitionOf?.Parent != parent.Name)
+        {
+            throw Invalid("the target index is not on a direct partition of the parent table");
+        }
+
+        PgInheritedIndex? prior = child.InheritedIndexes.FirstOrDefault(index =>
+            index.ParentTable == parent.Name && index.ParentIndexName == parentIndex.Name);
+        if (prior is PgInheritedIndex.Existing existing && existing.ChildIndexName == childIndex.Name)
+        {
+            int priorIndex = child.InheritedIndexes.IndexOf(prior);
+            child.InheritedIndexes[priorIndex] = existing with { ExplicitlyAttached = true };
+            return;
+        }
+        if (prior != null)
+        {
+            throw Invalid("another index is already attached for this partition");
+        }
+        if (child.InheritedIndexes.OfType<PgInheritedIndex.Existing>().Any(index => index.ChildIndexName == childIndex.Name))
+        {
+            throw Invalid("the child index is already attached to another parent index");
+        }
+
+        var expressionNormalizer = new InheritedExpressionNormalizer(_config, _componentNormalizer, parent.Name, child.Name);
+        PgIndexDefinition expected = RemapIndex(parentIndex.Definition, expressionNormalizer);
+        if (!expected.IsPartitionCompatibleWith(childIndex.Definition))
+        {
+            throw Invalid("the index definitions do not match");
+        }
+        // Constraint-backed parent indexes already took the implicit attachment path above.
+        child.InheritedIndexes.Add(new PgInheritedIndex.Existing(childIndex.Definition, parent.Name, parentIndex.Name, childIndex.Name)
+        {
+            ExplicitlyAttached = true
+        });
+
+        DefinitionException.InvalidIndexAttachment Invalid(string reason)
+        {
+            return new DefinitionException.InvalidIndexAttachment(pending.Statement.Partition, pending.Statement.Index, reason, pending.SourceRef);
+        }
+    }
+
+    private (PgTable Table, PgIndex Index) ResolveIndex(ObjectName name, SchemaIdentifier schema, SourceRef source)
+    {
+        foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
+        {
+            foreach (PgTable table in _tables.Values)
+            {
+                foreach ((PgIndex index, _) in GetLocalIndexes(table))
+                {
+                    if (ObjectHandle.Create(new ObjectIdentifier(index.Name.Name, table.Name.Schema, index.Name.QuoteStyle),
+                        _config.NameHandling) == candidate)
+                    {
+                        return (table, index);
+                    }
+                }
+            }
+        }
+        throw new DefinitionException.InvalidIndexAttachment(name, name, "the index was not declared", source);
     }
 
     private void ValidatePartitionLocalExpression(Expression expression, ObjectIdentifier name, SourceRef? source)

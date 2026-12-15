@@ -7,6 +7,8 @@ namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 public sealed record PgBackingIndex(Identifier? Name = null)
 {
+    /// <summary>Null for inline backing indexes; otherwise whether USING INDEX named the constraint explicitly.</summary>
+    public bool? AdoptionHasExplicitConstraintName { get; init; }
     public Identifier? Tablespace { get; init; }
     public uint? FillFactor { get; init; }
     public PgIndexBufferingMode? Buffering { get; init; }

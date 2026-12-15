@@ -26,11 +26,6 @@ public class PgRoutineReferenceResolver(PgConfig config, PgDefinition definition
         return Resolve(statement.Routine, kind, schema, source);
     }
 
-    public IReadOnlyList<ObjectHandle> Resolve(DropRoutine statement, SchemaIdentifier schema, SourceRef source)
-    {
-        return statement.Routines.Select(routine => Resolve(routine, statement.ObjectType, schema, source)).ToArray();
-    }
-
     public ObjectHandle Resolve(PgRoutineReference reference, DroppableObject kind, SchemaIdentifier schema, SourceRef source)
     {
         SourceRef location = reference.Name.Source ?? source;

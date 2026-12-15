@@ -30,6 +30,8 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
             label TEXT,
             CONSTRAINT items_pk PRIMARY KEY (id),
             CONSTRAINT items_label_key UNIQUE (label));
+        CREATE UNIQUE INDEX items_code_idx ON items (code) WITH (fillfactor = 80);
+        ALTER TABLE items ADD CONSTRAINT items_code_key UNIQUE USING INDEX items_code_idx DEFERRABLE;
         CREATE VIEW item_moods AS SELECT id, m FROM items;
         CREATE FUNCTION mood_count(target mood) RETURNS BIGINT
             BEGIN ATOMIC SELECT count(*) FROM item_moods WHERE m = target; END;
@@ -95,8 +97,19 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
         Assert.Equal(items.Columns[2].Name, counter.OwnedBy);
         Assert.Equal("items_pk", items.PrimaryKey?.Name?.Name);
         Assert.Null(items.PrimaryKey?.BackingIndex.Name);
+        PgTableConstraint.Unique adopted = Assert.Single(items.UniqueConstraints.Values, unique => unique.BackingIndex.Name != null);
+        Assert.Equal("items_code_key", adopted.Name.Name);
+        Assert.True(adopted.BackingIndex.AdoptionHasExplicitConstraintName);
+        Assert.True(adopted.Options.Deferrable);
+        Assert.Null(adopted.BackingIndex.FillFactor);
+        Assert.Equal(80u, items.Indexes[adopted.Name].Definition.FillFactor);
 
-        AssertEquivalent(definition, BuildEachStatement(ReparseEmitted(EmitDefinition(definition))));
+        List<Statement> emitted = EmitDefinition(definition);
+        int createIndex = emitted.FindIndex(statement => statement is CreateIndex);
+        int adoption = emitted.FindIndex(statement => statement is AlterTable);
+        Assert.InRange(createIndex, 0, adoption - 1);
+        Assert.Contains("ADD CONSTRAINT \"items_code_key\" UNIQUE USING INDEX \"items_code_key\" DEFERRABLE", emitted[adoption].ToSql());
+        AssertEquivalent(definition, BuildEachStatement(ReparseEmitted(emitted)));
     }
 
     [Fact]
@@ -270,7 +283,12 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
             .. definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, manager)),
             .. definition.Sequences.Values.Select(sequence => sequence.ToCreateStatement(true, manager)),
             .. definition.Tables.Values.SelectMany<PgTable, Statement>(table =>
-                [table.ToCreateStatement(true, manager), .. table.ToCreateIndexStatements(true, manager)]),
+                [
+                    table.ToCreateStatement(true, manager),
+                    .. table.ToCreateIndexStatements(true, manager),
+                    .. table.ToAddIndexConstraintStatements(true),
+                    .. table.ToAttachIndexStatements(true)
+                ]),
             .. definition.Views.Values.Select(view => view.ToCreateStatement(true, manager)),
             .. definition.Functions.Values.Select(function => function.ToCreateStatement(true, manager)),
             .. definition.Procedures.Values.Select(procedure => procedure.ToCreateStatement(true, manager)),

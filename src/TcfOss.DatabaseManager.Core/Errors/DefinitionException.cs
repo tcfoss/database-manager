@@ -233,6 +233,42 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_DataTypeStringInvalidCollation);
     }
 
+    public class RoutineAlterRequiresOwnerTo(string routineKind, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(routineKind), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_RoutineAlterRequiresOwnerTo);
+    }
+
+    public class OwnerRequiresNamedRole(string objectType, string objectName, Account owner, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(objectType, objectName, owner.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_OwnerRequiresNamedRole);
+    }
+
+    public class InvalidReplicaIdentity(ObjectIdentifier table, Identifier index, string reason, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(table, index, reason), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidReplicaIdentity);
+    }
+
+    public class ConflictingOwnedSequenceOwner(ObjectIdentifier sequence, ObjectIdentifier table, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(sequence, table), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_ConflictingOwnedSequenceOwner);
+    }
+
+    public class InvalidIndexAdoption(Identifier index, ObjectIdentifier table, string reason, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(index, table, reason), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidIndexAdoption);
+    }
+
+    public class InvalidIndexAttachment(ObjectName index, ObjectName parentIndex, string reason, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(index, parentIndex, reason), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidIndexAttachment);
+    }
+
     private static string GetMessage(string message)
     {
         return s_errorWithType.Apply(ErrorMessages.Err_Def, message);

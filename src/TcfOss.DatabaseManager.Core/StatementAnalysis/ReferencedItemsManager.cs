@@ -185,7 +185,8 @@ public partial class ReferencedItemsManager
         }
 
         ItemType localType = ItemType.Unknown;
-        if (CurrentContext is not (ReferencedItemsContext.UpdateColumn or ReferencedItemsContext.InsertColumnList))
+        if (CurrentContext is not (ReferencedItemsContext.UpdateColumn or ReferencedItemsContext.InsertColumnList
+            or ReferencedItemsContext.AlterIndexTarget))
         {
             localBinding = FindLocal(identifiers, out localType);
         }
@@ -323,6 +324,18 @@ public partial class ReferencedItemsManager
             LocalBinding = binding,
             BindingTime = CurrentBindingTime
         };
+    }
+
+    internal ItemRef? CreateDeclaredObjectRef(ObjectName name, ObjectType objectType, ItemType itemType)
+    {
+        foreach (ObjectHandle candidate in GetCandidateHandles(name.Values))
+        {
+            if (Definition?.GetObjectType(candidate) == objectType)
+            {
+                return CreateResolvedObjectRef(itemType, name, candidate);
+            }
+        }
+        return CreateResolvedObjectRef(itemType, name, null);
     }
 
     /// <summary>

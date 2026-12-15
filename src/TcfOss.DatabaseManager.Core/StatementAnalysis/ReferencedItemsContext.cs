@@ -30,6 +30,7 @@ public enum ReferencedItemsContext
     DropTypeTarget,
     DropRoutineTarget,
     AlterRoutineTarget,
+    AlterIndexTarget,
     DropTriggerTarget,
     AlterColumnType,
     AlterColumnExpression,

@@ -347,6 +347,18 @@ public class ParserTests : ParserTestsBase<GenericLexer, Parser>
         Assert.ThrowsAny<ParseException>(() => ParseStatement("@label: SELECT 1"));
     }
 
+    [Theory]
+    [InlineData("CREATE POLICY p ON app.items FOR SELECT USING (id > 0)", typeof(CreatePolicy))]
+    [InlineData("ALTER INDEX app.parent_idx ATTACH PARTITION app.child_idx", typeof(AlterIndexAttachPartition))]
+    [InlineData("ALTER DOMAIN app.amount OWNER TO writer", typeof(PgAlterObjectOwner))]
+    public void Statement_PostgresDeclarativeDdl_RoundTripsInGenericParser(string sql, Type statementType)
+    {
+        IWriteSql statement = ParseStatement(sql);
+
+        Assert.IsType(statementType, statement);
+        Assert.Equal(sql, statement.ToSql());
+    }
+
     private static Select GetStatementWithNonSqlTestStatement()
     {
         //       = "0    5   10    15   20   25   30   35    40   45   50   55    60   65";
@@ -435,7 +447,7 @@ public class ParserTests : ParserTestsBase<GenericLexer, Parser>
         var parser = new Parser();
         var tokens = lexer.Tokenize("CREATE UNKNOWN OBJECT");
         var exception = Assert.Throws<ParseException.ExpectedOneOfButFound>(() => parser.Parse([.. tokens]));
-        var expectedMessage = "Expected one of { TABLE | TRIGGER | CONSTRAINT TRIGGER | VIEW | MATERIALIZED VIEW | FUNCTION | PROCEDURE | EVENT | INDEX | TYPE | DOMAIN | SEQUENCE }. Found UNKNOWN.";
+        var expectedMessage = "Expected one of { TABLE | TRIGGER | CONSTRAINT TRIGGER | VIEW | MATERIALIZED VIEW | FUNCTION | PROCEDURE | EVENT | INDEX | TYPE | DOMAIN | SEQUENCE | POLICY }. Found UNKNOWN.";
 
         Assert.Equal(expectedMessage, exception.Message);
     }

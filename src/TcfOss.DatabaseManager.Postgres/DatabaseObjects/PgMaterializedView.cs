@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -20,6 +21,7 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
     public required Identifier Tablespace { get; init; }
     public SqlValueList<ObjectNameKvp> StorageParameters { get; init; } = [];
     public required bool WithData { get; init; }
+    public Identifier? Owner { get; init; }
     public DatabaseComponentDict<PgIndex> Indexes { get; init; } = [];
 
     public bool Equals(PgMaterializedView? other)
@@ -32,12 +34,21 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
             && Tablespace == other.Tablespace
             && StorageParameters.Equals(other.StorageParameters)
             && WithData == other.WithData
-            && Indexes.Equals(other.Indexes);
+            && Indexes.Equals(other.Indexes)
+            && Owner == other.Owner;
     }
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, NormalizedBody ?? Body, OutputColumns, AccessMethod, Tablespace, StorageParameters, WithData, Indexes);
+        return HashCode.Combine(HashCode.Combine(Name, NormalizedBody ?? Body, OutputColumns, AccessMethod, Tablespace,
+            StorageParameters, WithData, Indexes), Owner);
+    }
+
+    public AlterMaterializedView? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new AlterMaterializedView(Name.ToObjectName(includeSchema ? 2 : 1), [new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner))])
+            : null;
     }
 
     public PseudoTable ToPseudoTable()

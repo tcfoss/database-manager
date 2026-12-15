@@ -36,9 +36,15 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
             ("time", "time_ops"), ("anyarray", "array_ops"), ("anyenum", "enum_ops")
         ];
 
+        (string Input, string Name)[] gistDefaults =
+        [
+            ("box", "box_ops"), ("anyrange", "range_ops"), ("anymultirange", "multirange_ops"), ("tsvector", "tsvector_ops")
+        ];
+
         return new PgOperatorClassCatalog(
             [.. defaults.SelectMany(entry => methods.Select(method =>
-                new OperatorClass(method, SystemName(entry.Name), SystemName(entry.Input), true)))],
+                new OperatorClass(method, SystemName(entry.Name), SystemName(entry.Input), true))),
+                .. gistDefaults.Select(entry => new OperatorClass("gist", SystemName(entry.Name), SystemName(entry.Input), true))],
             [
                 new CatalogType(SystemName("varchar"), TypeKind.Base, TypeCategory.StringTypes, false),
                 new CatalogType(SystemName("bpchar"), TypeKind.Base, TypeCategory.StringTypes, false),
@@ -47,6 +53,13 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
             [
                 new BinaryCast(SystemName("varchar"), SystemName("text")),
                 new BinaryCast(SystemName("varchar"), SystemName("bpchar"))
+            ],
+            [
+                .. defaults.Select(entry => new BinaryOperator(SystemName("="), SystemName(entry.Input))),
+                new BinaryOperator(SystemName("&&"), SystemName("box")),
+                new BinaryOperator(SystemName("&&"), SystemName("anyrange")),
+                new BinaryOperator(SystemName("&&"), SystemName("anymultirange")),
+                new BinaryOperator(SystemName("~="), SystemName("box"))
             ]);
 
         static SchemaQualifiedName SystemName(string name)

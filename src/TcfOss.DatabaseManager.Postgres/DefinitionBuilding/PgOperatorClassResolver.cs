@@ -1,13 +1,14 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using static TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog;
+using BinaryOperator = TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog.BinaryOperator;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
@@ -24,10 +25,12 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
     private readonly ILookup<string, OperatorClass> _classes = config.ServerDefaults.OperatorClasses.Classes.ToLookup(entry => entry.AccessMethod);
     private readonly Dictionary<SchemaQualifiedName, CatalogType> _types = config.ServerDefaults.OperatorClasses.Types.ToDictionary(entry => entry.Name);
     private readonly HashSet<BinaryCast> _binaryCasts = [.. config.ServerDefaults.OperatorClasses.BinaryCasts];
+    private readonly ILookup<string, BinaryOperator> _operators = config.ServerDefaults.OperatorClasses.BinaryOperators
+        .ToLookup(entry => entry.Name.Name, StringComparer.Ordinal);
 
-    public ObjectName? Resolve(PgPartitionStrategy strategy, DataType type, ObjectName? explicitName)
+    public ObjectName? Resolve(string method, DataType type, ObjectName? explicitName)
     {
-        IEnumerable<OperatorClass> classes = _classes[strategy == PgPartitionStrategy.Hash ? "hash" : "btree"];
+        IEnumerable<OperatorClass> classes = _classes[method];
         TypeInfo source = GetTypeInfo(type);
         TypeInfo baseType = source.BaseType ?? source;
         OperatorClass? result;
@@ -47,6 +50,32 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
             [new Identifier(result.Name.Schema, _config.QuoteStyle), new Identifier(result.Name.Name, _config.QuoteStyle)]);
     }
 
+    public PgOperatorReference? ResolveOperator(DataType type, PgOperatorReference reference)
+    {
+        TypeInfo source = GetTypeInfo(type);
+        TypeInfo baseType = source.BaseType ?? source;
+        IEnumerable<string> schemas = reference.Schema == null
+            ? GetSearchPath()
+            : [Handle.GetNamePart(reference.Schema, _config.NameHandling)];
+
+        BinaryOperator[] visible = [.. schemas.SelectMany(schema => _operators[reference.Name].Where(op => op.Name.Schema == schema))
+            .DistinctBy(op => op.InputType)];
+
+        BinaryOperator? match = visible.FirstOrDefault(op => op.InputType == source.Name)
+            ?? visible.FirstOrDefault(op => op.InputType == baseType.Name);
+
+        if (match == null)
+        {
+            BinaryOperator[] compatible = [.. visible.Where(op => IsBinaryCoercible(baseType, op.InputType))];
+            match = compatible is [var only] ? only : null;
+        }
+        return match == null ? null : new PgOperatorReference(match.Name.Name)
+        {
+            Schema = new Identifier(match.Name.Schema, _config.QuoteStyle),
+            UseOperatorSyntax = true
+        };
+    }
+
     private OperatorClass? FindNamedClass(IEnumerable<OperatorClass> classes, ObjectName name)
     {
         string Part(int index)
@@ -62,20 +91,21 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
         {
             return null;
         }
-        IEnumerable<string> searchPath = _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling));
-        if (!searchPath.Contains("pg_catalog", StringComparer.Ordinal))
+        foreach (string schema in GetSearchPath())
         {
-            searchPath = searchPath.Prepend("pg_catalog");
-        }
-        foreach (string schema in searchPath)
-        {
-            // PostgreSQL skips the session's temporary namespace for unqualified operator classes.
-            if (schema != "pg_temp" && classes.SingleOrDefault(entry => entry.Name == new SchemaQualifiedName(schema, Part(0))) is { } match)
+            if (classes.SingleOrDefault(entry => entry.Name == new SchemaQualifiedName(schema, Part(0))) is { } match)
             {
                 return match;
             }
         }
         return null;
+    }
+
+    private IEnumerable<string> GetSearchPath()
+    {
+        IEnumerable<string> path = _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling))
+            .Where(schema => schema != "pg_temp");
+        return path.Contains("pg_catalog", StringComparer.Ordinal) ? path : path.Prepend("pg_catalog");
     }
 
     private OperatorClass? FindDefaultClass(IEnumerable<OperatorClass> classes, TypeInfo type)
@@ -127,7 +157,13 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
 
         if (type is not PgDataType.Custom custom)
         {
-            return GetTypeInfo(GetBuiltInName(type));
+            TypeInfo builtIn = GetTypeInfo(GetBuiltInName(type));
+            return builtIn.Kind != null ? builtIn : type.Class switch
+            {
+                DataTypeClass.Range => builtIn with { Kind = TypeKind.Range },
+                DataTypeClass.Multirange => builtIn with { Kind = TypeKind.Multirange },
+                _ => builtIn
+            };
         }
 
         var customName = new SchemaQualifiedName(custom.Name.Schema.Name, custom.Name.Name);

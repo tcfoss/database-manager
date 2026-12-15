@@ -22,7 +22,15 @@ public sealed record PgSequence(
 {
     public ObjectType ObjectType => ObjectType.Sequence;
     public bool Unlogged { get; init; }
+    public Identifier? Owner { get; init; }
     public ColumnIdentifier? OwnedBy { get; init; }
+
+    public AlterSequence? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new AlterSequence(Name.ToObjectName(includeSchema ? 2 : 1), new PgAlterSequenceOperation.OwnerTo(new Account.Identity(owner)))
+            : null;
+    }
 
     public CreateSequence ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {

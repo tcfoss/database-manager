@@ -1401,6 +1401,14 @@ public class DdlParser
         };
     }
 
+    public AlterIndexAttachPartition ParseAlterIndexAttachPartition(ParserState state)
+    {
+        state.ExpectKeyword(Keyword.INDEX);
+        ObjectName index = _parseObjectName(state);
+        state.ExpectKeywordsAll(Keyword.ATTACH, Keyword.PARTITION);
+        return new AlterIndexAttachPartition(index, _parseObjectName(state));
+    }
+
     public AlterSequence ParseAlterSequence(ParserState state)
     {
         state.ExpectKeyword(Keyword.SEQUENCE);
@@ -1637,6 +1645,58 @@ public class DdlParser
             }
         }
         return new AlterMaterializedView(name, operations) { IfExists = ifExists };
+    }
+
+    public CreatePolicy ParseCreatePolicy(ParserState state)
+    {
+        state.ExpectKeyword(Keyword.POLICY);
+        Identifier name = _parseIdentifier(state);
+        state.ExpectKeyword(Keyword.ON);
+        ObjectName table = _parseObjectName(state);
+
+        PgPolicyMode? mode = state.ParseKeyword(Keyword.AS) ? state.ParseStringEnum<PgPolicyMode>() : null;
+
+        PgPolicyCommand command = PgPolicyCommand.All;
+        if (state.ParseKeyword(Keyword.FOR))
+        {
+            command = state.ParseStringEnum<PgPolicyCommand>();
+        }
+
+        SqlValueList<Account>? roles = state.ParseKeyword(Keyword.TO)
+            ? state.ParseCommaSeparated(ParsePostgresOwner)
+            : null;
+
+        Expression? usingExpression = state.ParseKeyword(Keyword.USING)
+            ? state.ParseParenthesized(_p.ExpressionParser.ParseExpr)
+            : null;
+
+        Expression? check = null;
+        if (state.ParseKeyword(Keyword.WITH))
+        {
+            state.ExpectKeyword(Keyword.CHECK);
+            check = state.ParseParenthesized(_p.ExpressionParser.ParseExpr);
+        }
+
+        return new CreatePolicy(name, table)
+        {
+            Mode = mode,
+            Command = command,
+            Roles = roles,
+            Using = usingExpression,
+            WithCheck = check,
+        };
+    }
+
+    public PgAlterObjectOwner ParseAlterObjectOwner(ParserState state)
+    {
+        PgOwnerObjectKind kind = state.ParseStringEnum<PgOwnerObjectKind>();
+        bool ifExists = kind == PgOwnerObjectKind.View && state.ParseKeywordsAll(Keyword.IF, Keyword.EXISTS);
+        ObjectName name = _parseObjectName(state);
+        state.ExpectKeywordsAll(Keyword.OWNER, Keyword.TO);
+        return new PgAlterObjectOwner(name, kind, ParsePostgresOwner(state))
+        {
+            IfExists = ifExists,
+        };
     }
 
     private static bool IsCombinableMaterializedViewOperation(PgAlterRelationOperation operation)
