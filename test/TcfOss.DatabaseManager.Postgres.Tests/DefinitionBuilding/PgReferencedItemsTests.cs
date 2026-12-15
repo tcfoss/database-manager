@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
+using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.DefinitionMapping;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -8,6 +10,7 @@ using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
@@ -274,6 +277,28 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void ProceduralNames_BindSelectIntoAfterOrderByAsALocalTarget()
+    {
+        PgDefinition definition = BuildProceduralDefinition("""
+            DECLARE result INT;
+            BEGIN
+                SELECT id FROM items ORDER BY id INTO STRICT result;
+                RETURN result;
+            END
+            """);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        ItemRef[] references = [.. function.GetReferencedItems(
+            CreateProceduralContext(definition, ObjectNameFilters.Variable))];
+
+        Assert.Collection(references,
+            reference => AssertReference(Assert.IsType<ItemRef.LocalTargetRef>(reference), ItemType.Variable, "result"),
+            reference => AssertReference(reference, ItemType.Variable, "result"));
+        Assert.NotNull(references[0].LocalBinding);
+        Assert.Same(references[0].LocalBinding, references[1].LocalBinding);
+    }
+
+    [Fact]
     public void ProceduralNames_ProceduresAndCursorParametersKeepTheirOwnScopes()
     {
         PgDefinition definition = BuildProceduralDefinition("""
@@ -291,6 +316,23 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             reference => AssertReference(reference, ItemType.Parameter, "$1"));
         Assert.NotSame(references[0].LocalBinding, references[1].LocalBinding);
         Assert.Same(references[1].LocalBinding, references[2].LocalBinding);
+    }
+
+    [Fact]
+    public void ProceduralNames_RejectDuplicateCursorParametersWithoutLeakingTheScope()
+    {
+        const string body = "DECLARE c CURSOR (arg INT, ARG TEXT) FOR SELECT arg; BEGIN NULL; END";
+        PgDefinition definition = BuildProceduralDefinition(body);
+        ReferencedItemsManager context = CreateProceduralContext(definition);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+
+        var exception = Assert.Throws<SqlSyntaxException.DuplicateProceduralName>(
+            () => function.GetReferencedItems(context).ToArray());
+
+        int start = body.IndexOf("ARG", StringComparison.Ordinal);
+        Assert.Equal(new SourceRef(271, start, start + "ARG".Length), exception.ObjectSourceRef);
+        Assert.False(context.HasLocalScope);
+        Assert.Null(context.CurrentBindingTime);
     }
 
     [Fact]
@@ -573,7 +615,9 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION masked(a INT) RETURNS INT LANGUAGE sql RETURN a;
             CREATE FUNCTION ambiguous(a INT) RETURNS INT LANGUAGE sql RETURN a;
             CREATE FUNCTION ambiguous(a TEXT) RETURNS INT LANGUAGE sql RETURN 1;
-            CREATE FUNCTION caller() RETURNS INT LANGUAGE sql RETURN masked(1) + ambiguous(1);
+            CREATE PROCEDURE app.mixed(a TEXT) LANGUAGE plpgsql AS 'opaque';
+            CREATE FUNCTION mixed(a INT) RETURNS INT LANGUAGE sql RETURN a;
+            CREATE FUNCTION caller() RETURNS INT LANGUAGE sql RETURN masked(1) + ambiguous(1) + mixed(1);
             """);
         SchemaIdentifier app = new("app", GetSchema().Catalog);
         PgStoredFunction caller = definition.Functions.Values.Single(function => function.Name.Name == "caller");
@@ -592,6 +636,11 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             reference =>
             {
                 AssertReference(reference, ItemType.Function, "ambiguous");
+                Assert.Null(reference.ObjectHandle);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.Function, "mixed");
                 Assert.Null(reference.ObjectHandle);
             });
     }
@@ -616,6 +665,264 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
                 AssertResolved(reference, ItemType.Function, "public.audit_fn", "audit_fn");
                 Assert.Empty(Assert.NotNull(reference.ObjectHandle?.Parameters));
             });
+    }
+
+    [Fact]
+    public void Dependencies_TypeDeclarationsPreserveSupportOverloadsAndRespectReferenceFilters()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TYPE widget (
+                INPUT = read_widget, OUTPUT = write_widget, ELEMENT = template, SUBSCRIPT = widget_subscript);
+            CREATE TYPE template (
+                INPUT = read_template, OUTPUT = write_template);
+            CREATE FUNCTION read_widget(CSTRING) RETURNS widget LANGUAGE C AS 'opaque';
+            CREATE FUNCTION read_widget(INT) RETURNS widget LANGUAGE C AS 'opaque';
+            CREATE FUNCTION write_widget(widget) RETURNS CSTRING LANGUAGE C AS 'opaque';
+            CREATE FUNCTION widget_subscript(INTERNAL) RETURNS INTERNAL LANGUAGE C AS 'opaque';
+            CREATE FUNCTION read_template(CSTRING) RETURNS template LANGUAGE C AS 'opaque';
+            CREATE FUNCTION write_template(template) RETURNS CSTRING LANGUAGE C AS 'opaque';
+            CREATE TYPE span AS RANGE (SUBTYPE = INT, SUBTYPE_DIFF = int4range_subdiff);
+            CREATE TYPE widget_span AS RANGE (SUBTYPE = widget);
+            CREATE TYPE pair AS (value widget);
+            """);
+        PgCustomType widget = definition.CustomTypes.Values.Single(type => type.Name.Name == "widget");
+        var input = definition.Functions.Values.Single(function =>
+            function.Name.Name == "read_widget" && function.Identity.Parameters!.Value[0] == "CSTRING");
+        var output = definition.Functions.Values.Single(function => function.Name.Name == "write_widget");
+        PgCustomType range = definition.CustomTypes.Values.Single(type => type.Name.Name == "span");
+        PgCustomType customRange = definition.CustomTypes.Values.Single(type => type.Name.Name == "widget_span");
+        PgCustomType pair = definition.CustomTypes.Values.Single(type => type.Name.Name == "pair");
+
+        ItemRef[] references = [.. widget.GetReferencedItems(CreateDependencyContext(definition))];
+
+        Assert.Collection(references,
+            reference => Assert.Equal(input.Identity, reference.ObjectHandle),
+            reference => Assert.Equal(output.Identity, reference.ObjectHandle),
+            reference => AssertResolved(reference, ItemType.Function, "public.widget_subscript", "widget_subscript"),
+            reference => AssertResolved(reference, ItemType.Type, "public.template", "template"));
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+        AssertResolved(Assert.Single(widget.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.Type))),
+            ItemType.Type, "public.template", "template");
+        AssertResolved(Assert.Single(pair.GetReferencedItems(CreateDependencyContext(definition))),
+            ItemType.Type, "public.widget", "widget");
+        AssertResolved(Assert.Single(customRange.GetReferencedItems(CreateDependencyContext(definition))),
+            ItemType.Type, "public.widget", "widget");
+        ItemRef builtIn = Assert.Single(range.GetReferencedItems(CreateDependencyContext(definition)));
+        AssertReference(builtIn, ItemType.BuiltInFunction, "pg_catalog.int4range_subdiff");
+        Assert.Null(builtIn.ObjectHandle);
+        Assert.Empty(range.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.AnyObject)));
+    }
+
+    [Fact]
+    public void Dependencies_RoutineDefaultsAndReturnTypesRetainTheirOwnDependencies()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TYPE mood AS ENUM ('ok');
+            CREATE TABLE items (id INT);
+            CREATE FUNCTION default_mood() RETURNS mood LANGUAGE sql RETURN 'ok';
+            CREATE FUNCTION report(input mood DEFAULT default_mood())
+                RETURNS TABLE (status mood, row_value items) LANGUAGE sql AS 'SELECT NULL';
+            CREATE FUNCTION rows() RETURNS SETOF items LANGUAGE sql AS 'SELECT * FROM items';
+            """);
+        PgStoredFunction report = definition.Functions.Values.Single(function => function.Name.Name == "report");
+        PgStoredFunction rows = definition.Functions.Values.Single(function => function.Name.Name == "rows");
+        ReferencedItemsManager context = CreateDependencyContext(definition, ObjectNameFilters.AnyObject);
+
+        ItemRef[] references = [.. report.GetReferencedItems(context)];
+
+        Assert.Collection(references,
+            reference => AssertResolved(reference, ItemType.Type, "public.mood", "mood"),
+            reference => AssertResolved(reference, ItemType.Function, "default_mood", "default_mood"),
+            reference => AssertResolved(reference, ItemType.Type, "public.mood", "mood"),
+            reference => AssertResolved(reference, ItemType.Table, "public.items", "items"));
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+        AssertResolved(Assert.Single(rows.GetReferencedItems(context)), ItemType.Table, "public.items", "items");
+
+        var partialContext = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            Filters = ObjectNameFilters.Type
+        };
+        ItemRef unresolved = Assert.Single(rows.GetReferencedItems(partialContext));
+        AssertReference(unresolved, ItemType.Type, "public.items");
+        Assert.Null(unresolved.ObjectHandle);
+    }
+
+    [Fact]
+    public void Dependencies_RelationReferencesPreserveSequenceAndMaterializedViewKinds()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE SEQUENCE counter;
+            CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
+            """);
+        PgStoredFunction consumer = Assert.Single(
+            BuildProceduralDefinition("BEGIN PERFORM id FROM mv CROSS JOIN counter; END").Functions.Values);
+
+        ItemRef[] references = [.. consumer.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.AnyObject))];
+
+        Assert.Collection(references,
+            reference => AssertResolved(reference, ItemType.View, "mv", "mv"),
+            reference => AssertResolved(reference, ItemType.Sequence, "counter", "counter"));
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Execution, reference.BindingTime));
+    }
+
+    [Fact]
+    public void Dependencies_StoredViewRowTypesReferenceRelationsNotCustomTypes()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE VIEW live_items AS SELECT 1 AS id;
+            CREATE MATERIALIZED VIEW cached_items AS SELECT 1 AS id;
+            CREATE FUNCTION report() RETURNS RECORD LANGUAGE sql AS 'SELECT NULL';
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+        PgMaterializedView cachedView = Assert.Single(definition.MaterializedViews.Values);
+        var report = Assert.Single(definition.Functions.Values) with
+        {
+            ReturnType = new FunctionReturn.Table(
+            [
+                new(new Identifier("live_row"), new PgDataType.Custom(view.Name)),
+                new(new Identifier("cached_row"), new PgDataType.Custom(cachedView.Name))
+            ])
+        };
+
+        ItemRef[] references = [.. report.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.View))];
+
+        Assert.Collection(references,
+            reference => AssertResolved(reference, ItemType.View, "public.live_items", "live_items"),
+            reference => AssertResolved(reference, ItemType.View, "public.cached_items", "cached_items"));
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+        Assert.Empty(report.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.Type)));
+    }
+
+    [Fact]
+    public void Dependencies_PartialDefinitionPreservesUnresolvedSequenceAndTriggerFunctionNames()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE SEQUENCE counter;
+            CREATE TABLE items (id INT DEFAULT nextval('counter'));
+            CREATE FUNCTION fire() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
+            CREATE TRIGGER audit AFTER INSERT ON items EXECUTE FUNCTION fire();
+            """);
+        PgTable table = Assert.Single(definition.Tables.Values);
+        PgTrigger trigger = Assert.Single(Assert.Single(definition.Triggers.Values).Values);
+        var partialContext = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            Filters = ObjectNameFilters.Sequence | ObjectNameFilters.Function
+        };
+
+        ItemRef sequence = Assert.Single(table.GetReferencedItems(partialContext));
+        ItemRef function = Assert.Single(trigger.GetReferencedItems(partialContext));
+
+        AssertReference(sequence, ItemType.Sequence, "public.counter");
+        AssertReference(function, ItemType.Function, "public.fire");
+        Assert.Null(sequence.ObjectHandle);
+        Assert.Null(function.ObjectHandle);
+        Assert.Equal(ReferenceBindingTime.Creation, sequence.BindingTime);
+        Assert.Equal(ReferenceBindingTime.Creation, function.BindingTime);
+    }
+
+    [Fact]
+    public void Dependencies_ProcedureCallsResolveOnlyProcedureOverloads()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE PROCEDURE app.unique_call(a INT) LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE app.multiple_calls(a INT) LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE app.multiple_calls(a TEXT) LANGUAGE plpgsql AS 'opaque';
+            CREATE FUNCTION app.only_function() RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE PROCEDURE caller() LANGUAGE sql BEGIN ATOMIC
+                CALL app.unique_call(1);
+                CALL app.multiple_calls(1);
+                CALL app.only_function();
+            END;
+            """);
+        PgStoredProcedure caller = definition.Procedures.Values.Single(procedure => procedure.Name.Name == "caller");
+        PgStoredProcedure unique = definition.Procedures.Values.Single(procedure => procedure.Name.Name == "unique_call");
+
+        ItemRef[] references = [.. caller.GetReferencedItems(CreateDependencyContext(definition))];
+
+        Assert.Collection(references,
+            reference =>
+            {
+                AssertReference(reference, ItemType.Procedure, "app.unique_call");
+                Assert.Equal(unique.Identity, reference.ObjectHandle);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.Procedure, "app.multiple_calls");
+                Assert.Null(reference.ObjectHandle);
+            },
+            reference =>
+            {
+                AssertReference(reference, ItemType.Unknown, "app.only_function");
+                Assert.Null(reference.ObjectHandle);
+            });
+        Assert.All(references, reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+    }
+
+    [Fact]
+    public void Dependencies_QualifiedCallsUseSearchPathCatalogWithoutAnActiveSchema()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION app.target() RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION caller() RETURNS INT LANGUAGE sql RETURN app.target();
+            """);
+        PgStoredFunction caller = definition.Functions.Values.Single(function => function.Name.Name == "caller");
+        var context = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            Filters = ObjectNameFilters.All,
+            Definition = definition,
+            SearchPath = [GetSchema()]
+        };
+        var noSchemaContext = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            Filters = ObjectNameFilters.All,
+            Definition = definition,
+            SearchPath = []
+        };
+
+        AssertResolved(Assert.Single(caller.GetReferencedItems(context)), ItemType.Function, "app.target", "target");
+        ItemRef unresolved = Assert.Single(caller.GetReferencedItems(noSchemaContext));
+        AssertReference(unresolved, ItemType.Unknown, "app.target");
+        Assert.Null(unresolved.ObjectHandle);
+    }
+
+    [Fact]
+    public void Dependencies_TypeSupportFunctionWithoutSignatureUsesVisibleOverload()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION app.span_diff(INT, INT) RETURNS FLOAT8 IMMUTABLE LANGUAGE C AS 'opaque';
+            CREATE TYPE span AS RANGE (SUBTYPE = INT, SUBTYPE_DIFF = app.span_diff);
+            """);
+        var type = Assert.IsType<PgCustomType.Range>(Assert.Single(definition.CustomTypes.Values));
+        Assert.NotNull(type.SubtypeDiff);
+        var nameOnly = type with { SubtypeDiff = type.SubtypeDiff with { Parameters = null } };
+
+        ItemRef reference = Assert.Single(nameOnly.GetReferencedItems(CreateDependencyContext(definition)));
+
+        AssertResolved(reference, ItemType.Function, "app.span_diff", "span_diff");
+        Assert.Equal(Assert.Single(definition.Functions.Values).Identity, reference.ObjectHandle);
+        Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime);
+    }
+
+    [Fact]
+    public void Dependencies_DefinitionLookupDistinguishesRoutineSignaturesFromRelationNames()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TABLE items (id INT);
+            CREATE FUNCTION items(a INT) RETURNS INT LANGUAGE sql RETURN a;
+            CREATE FUNCTION items(a TEXT) RETURNS TEXT LANGUAGE sql RETURN a;
+            CREATE PROCEDURE refresh(a INT) LANGUAGE plpgsql AS 'opaque';
+            """);
+        PgStoredProcedure procedure = Assert.Single(definition.Procedures.Values);
+
+        Assert.Equal(ObjectType.Table, definition.GetObjectType([new Identifier("items")], GetSchema(), NameHandling.Postgres));
+        Assert.Equal(ObjectType.Procedure, definition.GetObjectType([new Identifier("refresh")], GetSchema(), NameHandling.Postgres));
+        Assert.Equal(ObjectType.Procedure, definition.GetObjectType(procedure.Identity));
+        Assert.Null(definition.GetObjectType(procedure.Identity with { Parameters = [] }));
+        Assert.All(definition.Functions.Values, function => Assert.Equal(ObjectType.Function, definition.GetObjectType(function.Identity)));
     }
 
     [Fact]

@@ -47,6 +47,7 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("x", ":=")]
     [InlineData("x", "=")]
     [InlineData("items[indexes[1]].id", ":=")]
+    [InlineData("items[1][2].id", ":=")]
     [InlineData("$1", "=")]
     public void ProceduralAssignments_PreserveTargetOperatorAndValue(string target, string op)
     {
@@ -60,6 +61,16 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(block, Assert.Single(new Parser().Parse(GetTokens(sql))));
     }
 
+    [Theory]
+    [InlineData("BEGIN items[index; END")]
+    [InlineData("BEGIN items[index")]
+    public void ProceduralAssignments_RejectUnterminatedSubscriptWithoutScanningPastStatement(string sql)
+    {
+        var error = Assert.ThrowsAny<ParseException>(() => ParseStatements(sql));
+
+        Assert.Contains("items", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ProceduralAssignments_ReportErrorsAfterTheAssignmentOperator()
     {
@@ -67,6 +78,21 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
         var error = Assert.ThrowsAny<ParseException>(() => ParseStatement(sql));
 
         Assert.Contains(";", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProceduralSelectWithTrailingInto_ReferencesDeclaredTarget()
+    {
+        var block = Assert.IsType<BeginEnd>(ParseStatement(
+            "DECLARE result INT; BEGIN SELECT 1 LIMIT 1 INTO STRICT result; END"));
+        var statement = Assert.IsType<Select>(Assert.Single(block.Statements.NonInert()));
+        Assert.IsType<SelectInto.PgVariables>(statement.SelectInto);
+
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.Variable };
+        var target = Assert.IsType<ItemRef.LocalTargetRef>(Assert.Single(block.GetReferencedItems(context)));
+
+        Assert.Equal("result", target.Target.ToSql());
+        Assert.Equal("result", target.LocalBinding!.Name.Name);
     }
 
     [Theory]
@@ -877,6 +903,40 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("FOR i IN 1 .. 2", "i")]
+    [InlineData("FOR i IN source_cursor", "i")]
+    [InlineData("FOR i, j IN SELECT 1, 2", null)]
+    public void ProceduralFor_OnlyRangeAndCursorTargetsIntroduceLoopLocals(string header, string? implicitName)
+    {
+        var labeled = Assert.IsType<LabeledStatement.Pg>(
+            ParseStatement($"<<iteration>> {header} LOOP CALL app.visit(i); END LOOP iteration"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.Variable };
+
+        ItemRef.LocalTargetRef[] targets = [.. labeled.GetReferencedItems(context).OfType<ItemRef.LocalTargetRef>()];
+
+        if (implicitName == null)
+        {
+            Assert.Empty(targets);
+            return;
+        }
+        var target = Assert.Single(targets);
+        Assert.Equal(implicitName, target.Target.ToSql());
+        Assert.Equal("iteration", target.LocalBinding!.Label!.Name);
+    }
+
+    [Fact]
+    public void ProceduralWhile_WithLabelStillExposesItsConditionAndBodyReferences()
+    {
+        var labeled = Assert.IsType<LabeledStatement.Pg>(
+            ParseStatement("<<retry>> WHILE app.should_retry() LOOP CALL app.retry(); END LOOP retry"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        string[] names = [.. labeled.GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>()
+            .Select(reference => reference.Name.ToSql())];
+
+        Assert.Equal(["app.should_retry", "app.retry"], names);
+    }
+
+    [Theory]
     [InlineData("FOR IN 1 .. 2 LOOP END LOOP")]
     [InlineData("FOR i 1 .. 2 LOOP END LOOP")]
     [InlineData("FOR i IN 1 .. LOOP END LOOP")]
@@ -896,6 +956,7 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("FOR row_value IN UPDATE app.items SET id = 1 LOOP END LOOP")]
     [InlineData("FOR row_value IN DELETE FROM app.items LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 INTO other_value LOOP END LOOP")]
+    [InlineData("FOR row_value IN SELECT 1 LIMIT 1 INTO other_value LOOP END LOOP")]
     [InlineData("FOR row_value IN (SELECT 1 INTO other_value) LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 INTO other_value UNION ALL SELECT 2 LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 UNION ALL SELECT 2 INTO other_value LOOP END LOOP")]

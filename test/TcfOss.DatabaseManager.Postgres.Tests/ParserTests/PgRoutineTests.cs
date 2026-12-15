@@ -605,6 +605,7 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         {
             var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(Assert.Single(references));
             Assert.Equal(UnanalyzedContentKind.OpaqueBody, marker.Kind);
+            Assert.Empty(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.AnyObject }));
         }
         else
         {
@@ -927,6 +928,54 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         Assert.DoesNotContain("/* closing */;", formatted);
         Assert.Equal(canonical, ParseStatement(formatted).ToSql());
         Assert.Equal(formatted, Format(ParseStatement(formatted)));
+    }
+
+    [Theory]
+    [InlineData("FUNCTION app.show_text() RETURNS TEXT LANGUAGE SQL RETURN", true)]
+    [InlineData("PROCEDURE app.show_text() LANGUAGE SQL BEGIN ATOMIC SELECT", false)]
+    public void QuotedRoutineBodies_SelectDelimiterAbsentFromBody(string declaration, bool isFunction)
+    {
+        const string literal = "'$$ and $body1$'";
+        var parsed = Assert.IsType<Statement>(
+            ParseStatement($"CREATE {declaration} {literal}{(isFunction ? "" : "; END")}"), exactMatch: false);
+        Statement quoted = parsed switch
+        {
+            CreateFunction function => function with { PgQuoteBody = true },
+            CreateProcedure procedure => procedure with { PgQuoteBody = true },
+            _ => throw new InvalidOperationException()
+        };
+
+        foreach (string sql in new[] { quoted.ToSql(), Format(quoted) })
+        {
+            Assert.Contains("AS $body2$", sql);
+            IWriteSql reparsed = ParseStatement(sql);
+            var body = Assert.IsType<RoutineBodyLiteral>(reparsed switch
+            {
+                CreateFunction function => function.Body,
+                CreateProcedure procedure => procedure.Body,
+                _ => throw new InvalidOperationException()
+            });
+            Assert.Equal("body2", body.DollarQuoteTag);
+            Assert.Contains(literal, body.Value);
+        }
+    }
+
+    [Fact]
+    public void AtomicBody_SelectIntoTableRoundTripsSqlAndFormatting()
+    {
+        var parsed = Assert.IsType<CreateProcedure>(
+            ParseStatement("CREATE PROCEDURE copy_items() LANGUAGE SQL BEGIN ATOMIC SELECT id INTO copied FROM items; END"));
+        var body = Assert.IsType<BeginAtomic>(parsed.Body);
+        var select = Assert.IsType<Select>(Assert.Single(body.Statements, statement => statement is not InertOnly));
+        SimpleSelect query = Assert.IsType<SelectBody.SimpleSelectQuery>(select.Body).Query;
+        var into = Assert.IsType<SelectInto.SelectIntoTable>(query.SelectInto);
+
+        Assert.Equal("copied", into.Name.ToSql());
+        Assert.Contains("INTO copied", parsed.ToSql());
+        Assert.Equal(parsed, ParseStatement(parsed.ToSql()));
+        string formatted = Format(parsed);
+        Assert.Contains("INTO copied", formatted);
+        Assert.Equal(parsed, ParseStatement(formatted));
     }
 
     [Theory]

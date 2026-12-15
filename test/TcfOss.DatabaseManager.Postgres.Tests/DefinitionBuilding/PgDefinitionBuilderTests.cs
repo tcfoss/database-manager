@@ -10,6 +10,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
+using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -858,11 +859,90 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void ToDefinition_BindsZeroParameterTypeOnlyForPolymorphicReturns()
+    public void ToDefinition_BindsAnchoredDeclarationsInsideProceduralLoops()
+    {
+        const string nested = "DECLARE copied index_value%TYPE; BEGIN NULL; END";
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored(TEXT) RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        var body = Assert.IsType<BeginEnd>(ParseStatement($"""
+            DECLARE index_value $1%TYPE; c CURSOR FOR SELECT 1;
+            BEGIN
+                <<counting>>
+                FOR index_value IN 1 .. 2 LOOP
+                    DECLARE copied counting.index_value%TYPE; BEGIN NULL; END;
+                END LOOP counting;
+                LOOP {nested}; END LOOP;
+                WHILE FALSE LOOP {nested}; END LOOP;
+                FOREACH index_value IN ARRAY ARRAY['a'] LOOP {nested}; END LOOP;
+                DECLARE copied index_value%TYPE[]; BEGIN NULL; END;
+            END
+            """));
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 0);
+
+        var resolved = Assert.IsType<BeginEnd>(Assert.Single(builder.ToDefinition().Functions.Values).Body);
+
+        Assert.Collection(resolved.Statements.NonInert(),
+            statement => Assert.IsType<DataType.Int>(GetNestedDeclarationType(Assert.Single(
+                Assert.IsType<PgFor>(Assert.IsType<LabeledStatement.Pg>(statement).SubStatement).Statements.NonInert()))),
+            statement => Assert.IsType<DataType.Text>(GetNestedDeclarationType(Assert.Single(Assert.IsType<Loop>(statement).Statements.NonInert()))),
+            statement => Assert.IsType<DataType.Text>(GetNestedDeclarationType(Assert.Single(Assert.IsType<While.Pg>(statement).Statements.NonInert()))),
+            statement => Assert.IsType<DataType.Text>(GetNestedDeclarationType(Assert.Single(Assert.IsType<PgForeach>(statement).Statements.NonInert()))),
+            statement => Assert.IsType<DataType.Text>(Assert.IsType<PgDataType.Array>(GetNestedDeclarationType(statement)).ElementType));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ToDefinition_BindsAnchoredDeclarationsInsideConditionalBranchesAndHandlers(bool includeElse)
+    {
+        const string nested = "DECLARE copied outer_value%TYPE; BEGIN NULL; END";
+        string elsif = includeElse ? $"ELSIF FALSE THEN {nested};" : "";
+        string otherwise = includeElse ? $"ELSE {nested};" : "";
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored() RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        var body = Assert.IsType<BeginEnd>(ParseStatement($"""
+            DECLARE outer_value INT;
+            BEGIN
+                IF TRUE THEN {nested}; {elsif} {otherwise} END IF;
+                CASE outer_value WHEN 1 THEN {nested}; {otherwise} END CASE;
+                CASE WHEN TRUE THEN {nested}; {otherwise} END CASE;
+            EXCEPTION WHEN OTHERS THEN {nested};
+            END
+            """));
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 0);
+
+        var resolved = Assert.IsType<BeginEnd>(Assert.Single(builder.ToDefinition().Functions.Values).Body);
+        Statement[] statements = [.. resolved.Statements.NonInert()];
+        var conditional = Assert.IsType<If.My>(statements[0]);
+        var simple = Assert.IsType<SimpleCase>(statements[1]);
+        var searched = Assert.IsType<SearchedCase>(statements[2]);
+        Statement[] nestedBlocks =
+        [
+            Assert.Single(conditional.Statements.NonInert()),
+            Assert.Single(Assert.Single(simple.Cases).Statements.NonInert()),
+            Assert.Single(Assert.Single(searched.Cases).Statements.NonInert()),
+            Assert.Single(Assert.Single(resolved.PgOptions!.Handlers!).Statements.NonInert())
+        ];
+        Assert.All(nestedBlocks, statement => Assert.IsType<DataType.Int>(GetNestedDeclarationType(statement)));
+        if (includeElse)
+        {
+            Assert.IsType<DataType.Int>(GetNestedDeclarationType(Assert.Single(Assert.Single(conditional.ElseIfs!).Statements.NonInert())));
+            Assert.IsType<DataType.Int>(GetNestedDeclarationType(Assert.Single(conditional.ElseStatements!.NonInert())));
+            Assert.IsType<DataType.Int>(GetNestedDeclarationType(Assert.Single(simple.ElseStatements!.NonInert())));
+            Assert.IsType<DataType.Int>(GetNestedDeclarationType(Assert.Single(searched.ElseStatements!.NonInert())));
+        }
+    }
+
+    [Theory]
+    [InlineData("anyelement")]
+    [InlineData("SETOF anyelement")]
+    public void ToDefinition_BindsZeroParameterTypeOnlyForPolymorphicReturns(string returnType)
     {
         var builder = CreateBuilder();
         var function = Assert.IsType<CreateFunction>(ParseStatement(
-            "CREATE FUNCTION anchored(p anyelement) RETURNS anyelement LANGUAGE plpgsql AS 'opaque'"));
+            $"CREATE FUNCTION anchored(p anyelement) RETURNS {returnType} LANGUAGE plpgsql AS 'opaque'"));
         var body = Assert.IsType<BeginEnd>(ParseStatement("DECLARE result $0%TYPE; BEGIN NULL; END"));
         function = function with { Body = new PgRoutineBody.StatementBody(body, new Identifier("plpgsql")) };
         builder.ProcessStatements([function], GetSchema(), 0);
@@ -891,13 +971,15 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
-    [InlineData("$0")]
-    [InlineData("$2")]
-    public void ToDefinition_ReportsUnboundPositionalTypeReferences(string parameter)
+    [InlineData("p INT", "INT", "$0")]
+    [InlineData("p INT", "INT", "$2")]
+    [InlineData("p anyelement, OUT result anyelement", "anyelement", "$0")]
+    [InlineData("INOUT p anyelement", "anyelement", "$0")]
+    public void ToDefinition_ReportsUnboundPositionalTypeReferences(string parameters, string returnType, string parameter)
     {
         var builder = CreateBuilder();
         var function = Assert.IsType<CreateFunction>(ParseStatement(
-            "CREATE FUNCTION anchored(p INT) RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+            $"CREATE FUNCTION anchored({parameters}) RETURNS {returnType} LANGUAGE plpgsql AS 'opaque'"));
         string bodySql = $"DECLARE result {parameter}%TYPE; BEGIN NULL; END";
         var body = Assert.IsType<BeginEnd>(ParseStatement(bodySql, sourceId: 271));
         function = function with { Body = new PgRoutineBody.StatementBody(body, new Identifier("plpgsql")) };
@@ -908,6 +990,62 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Contains(parameter, exception.Message, StringComparison.Ordinal);
         int start = bodySql.IndexOf(parameter, StringComparison.Ordinal);
         Assert.Equal(new SourceRef(271, start, start + parameter.Length), exception.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData("missing%TYPE", typeof(SqlSyntaxException.TypeOfVariableNotFound))]
+    [InlineData("missing%ROWTYPE", typeof(SqlSyntaxException.TypeOfRelationNotFound))]
+    public void ToDefinition_ReportsUnboundDeclarationAnchors(string anchor, Type diagnostic)
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored() RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        const string prefix = "DECLARE copied ";
+        var body = Assert.IsType<BeginEnd>(ParseStatement($"{prefix}{anchor}; BEGIN NULL; END", sourceId: 271));
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 0);
+
+        var error = Assert.IsType<SqlSyntaxException>(
+            Assert.Throws(diagnostic, () => builder.ToDefinition()), exactMatch: false);
+
+        Assert.Equal(new SourceRef(271, prefix.Length, prefix.Length + "missing".Length), error.ObjectSourceRef);
+    }
+
+    [Fact]
+    public void ToDefinition_RejectsOverqualifiedProceduralRowTypeAnchor()
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored() RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        const string prefix = "DECLARE copied ";
+        const string reference = "extra.catalog.app.items";
+        var body = Assert.IsType<BeginEnd>(ParseStatement($"{prefix}{reference}%ROWTYPE; BEGIN NULL; END", sourceId: 271));
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 0);
+
+        var error = Assert.Throws<SqlSyntaxException.UnsupportedDialectClause>(() => builder.ToDefinition());
+
+        Assert.Equal(new SourceRef(271, prefix.Length, prefix.Length + reference.Length), error.ObjectSourceRef);
+    }
+
+    [Theory]
+    [InlineData(true, typeof(SqlSyntaxException.UnsupportedDialectClause))]
+    [InlineData(false, typeof(SqlSyntaxException.TypeOfVariableNotFound))]
+    public void ToDefinition_UsesRoutineSourceForInvalidDeclarationAnchorsWithoutSpans(bool rowType, Type diagnostic)
+    {
+        var builder = CreateBuilder();
+        var function = Assert.IsType<CreateFunction>(ParseStatement(
+            "CREATE FUNCTION anchored() RETURNS INT LANGUAGE plpgsql AS 'opaque'"));
+        var body = Assert.IsType<BeginEnd>(ParseStatement("DECLARE copied INT; BEGIN NULL; END"));
+        var declaration = Assert.Single(body.PgOptions!.Declarations!.OfType<SubVariableDeclaration>());
+        DataTypeReference reference = rowType
+            ? new DataTypeReference.PgRowTypeOf(new ObjectName([]))
+            : new DataTypeReference.PgTypeOf(new ObjectName(new Identifier("missing")));
+        body = body with { PgOptions = body.PgOptions with { Declarations = [declaration with { DataType = reference }] } };
+        builder.ProcessStatements([function with { Body = body }], GetSchema(), 271);
+
+        var error = Assert.IsType<SqlSyntaxException>(
+            Assert.Throws(diagnostic, () => builder.ToDefinition()), exactMatch: false);
+
+        Assert.Equal(271, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -2819,6 +2957,49 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredFunction withParameter = BuildFunction("WITH q AS (SELECT p) SELECT p FROM q");
 
         Assert.IsType<BeginAtomic>(withParameter.NormalizedBody);
+    }
+
+    [Fact]
+    public void SqlStandardAtomicBodies_ResolveViewsThroughTheConfiguredSearchPath()
+    {
+        PgConfig config = PgTestConfig.GetTestConfig(searchPath:
+            [new Identifier("pg_catalog"), new Identifier("preferred"), new Identifier("public")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE VIEW public.report AS SELECT 1 AS id;
+            CREATE VIEW preferred.report AS SELECT 2 AS id;
+            CREATE FUNCTION get_report() RETURNS INT LANGUAGE sql
+                BEGIN ATOMIC SELECT id FROM report; END;
+            """), GetSchema(), 0);
+
+        PgStoredFunction function = Assert.Single(builder.ToDefinition().Functions.Values);
+
+        Assert.Contains("FROM \"preferred\".\"report\"", Assert.IsType<BeginAtomic>(function.NormalizedBody).ToSql());
+        Assert.Contains("FROM report", function.Body.ToSql());
+    }
+
+    [Fact]
+    public void SqlStandardAtomicBodies_NormalizeRowsFromWithRoutineParameters()
+    {
+        static PgStoredProcedure BuildProcedure(string name, string argument)
+        {
+            var builder = CreateBuilder();
+            builder.ProcessStatements(ParseStatements($"""
+                CREATE PROCEDURE sample(p INT) LANGUAGE sql BEGIN ATOMIC
+                    SELECT result.value FROM ROWS FROM (app.{name}({argument}) AS (value INT)) AS result (value);
+                END;
+                """), GetSchema(), 0);
+            return Assert.Single(builder.ToDefinition().Procedures.Values);
+        }
+
+        PgStoredProcedure plain = BuildProcedure("fetch_rows", "p");
+        PgStoredProcedure equivalent = BuildProcedure("FETCH_ROWS", "(P)");
+        PgStoredProcedure distinct = BuildProcedure("fetch_rows", "p + 1");
+
+        Assert.IsType<BeginAtomic>(plain.NormalizedBody);
+        Assert.Equal(plain, equivalent);
+        Assert.NotEqual(plain, distinct);
+        Assert.NotEqual(plain.Body, equivalent.Body);
     }
 
     [Fact]
@@ -9282,6 +9463,12 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(264, error.ObjectSourceRef?.SourceId);
     }
 
+
+    private static DataType? GetNestedDeclarationType(Statement statement)
+    {
+        var block = Assert.IsType<BeginEnd>(statement);
+        return Assert.IsType<SubVariableDeclaration>(Assert.Single(block.PgOptions!.Declarations!.NonInert())).PgResolvedDataType;
+    }
 
     private static void AddBaseTypeIo(PgDefinitionBuilder builder, string type, string input, string output)
     {
