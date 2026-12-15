@@ -10,7 +10,7 @@ public closed record ItemRef(ItemType Type)
     public abstract SqlValueList<Identifier> Identifiers { get; }
     // public abstract SourceRef? Source { get; }
 
-    public bool IsTable => Type == ItemType.Table;
+    // public bool IsTable => Type == ItemType.Table;
 
     // [MemberNotNullWhen(true, nameof(ObjectHandle))]
     // public bool IsObject => Type == ItemType.Table

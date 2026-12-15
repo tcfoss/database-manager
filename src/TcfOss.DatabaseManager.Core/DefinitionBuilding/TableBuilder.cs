@@ -13,7 +13,7 @@ public abstract class TableBuilder<TTable>(ObjectIdentifier name, NameHandling n
     public ObjectIdentifier Name { get; } = name;
     protected NameHandling NameHandling { get; } = nameHandling;
     protected INormalizeComponents ComponentNormalizer { get; } = componentNormalizer;
-    protected SourceRef SourceRef { get; } = sourceRef;
+    public SourceRef SourceRef { get; } = sourceRef;
     protected HashSet<string> ColumnNames { get; } = [];
 
     public virtual void ApplyCreateTable(CreateTable createTable)

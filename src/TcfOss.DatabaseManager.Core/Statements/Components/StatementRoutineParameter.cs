@@ -6,7 +6,7 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record StatementRoutineParameter(DataTypeReference DataType) : IWriteSql
+public closed record StatementRoutineParameter(DataTypeReference DataType) : IWriteSql
 {
     public abstract Identifier? Name { get; }
     public abstract RoutineParameterDirection? Direction { get; }

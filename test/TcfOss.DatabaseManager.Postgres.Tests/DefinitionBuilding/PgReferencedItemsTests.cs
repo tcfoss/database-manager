@@ -1022,7 +1022,9 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
 
     private static void AssertMarker(ItemRef reference, UnanalyzedContentKind expectedKind)
     {
-        Assert.Equal(expectedKind, Assert.IsType<ItemRef.UnanalyzedContentRef>(reference).Kind);
+        var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(reference);
+        Assert.Equal(expectedKind, marker.Kind);
+        Assert.Empty(marker.Identifiers);
     }
 
     private static PgDefinition BuildDefinition(string sql)

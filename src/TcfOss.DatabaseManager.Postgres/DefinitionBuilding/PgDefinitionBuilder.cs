@@ -583,6 +583,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         {
             return null;
         }
+        if (body is Return { Body: null })
+        {
+            throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a SQL-standard RETURN body without an expression", source);
+        }
         if (body is BeginAtomic atomicBody
             && atomicBody.Statements.Any(statement => statement is not (InertOnly or Select or SimpleSelect or Insert or Update or Delete)))
         {
@@ -615,7 +619,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         ? statement
                         : normalizer.NormalizeStatement(statement, name.Schema, context, name, source, routineParameters))
             },
-            _ => body
+            _ => throw new DefensiveGuardException("SQL-standard routine body", body.GetType())
         };
     }
 
@@ -642,33 +646,25 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 names.Add(ObjectHandle.Create(new ObjectIdentifier(index.Name, table.Name.Schema, index.QuoteStyle), Config.NameHandling));
             }
         }
-        foreach (PgTable table in tables.Values)
+        foreach ((ObjectHandle tableHandle, PgTable table) in tables)
         {
             if (table.PartitionOf != null)
             {
                 continue;
             }
+            SourceRef source = _tableBuilders[tableHandle].SourceRef;
             foreach (PgColumn column in table.Columns)
             {
                 if (column.Identity?.BackingSequence.Name is not { } name)
                 {
                     continue;
                 }
-                Register(name, table);
-            }
-        }
-
-        void Register(ObjectIdentifier name, PgTable table)
-        {
-            var handle = ObjectHandle.Create(name, Config.NameHandling);
-            SourceRef? source = SourceManager.GetSourceRef(ObjectHandle.Create(table.Name, Config.NameHandling));
-            if (!names.Add(handle))
-            {
-                throw new SqlSyntaxException.DuplicateObject(name, source);
-            }
-            if (source != null && SourceManager.GetSourceRef(handle) == null)
-            {
-                SourceManager.RegisterObject(handle, source.Value);
+                var handle = ObjectHandle.Create(name, Config.NameHandling);
+                if (!names.Add(handle))
+                {
+                    throw new SqlSyntaxException.DuplicateObject(name, source);
+                }
+                SourceManager.RegisterObject(handle, source);
             }
         }
     }
@@ -779,19 +775,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             seenNames.AddGuarded(name?.Name, sourceRef);
 
             DataType dataType = resolver.Resolve(parameter.DataType, routineId.Schema, sourceRef);
-            switch (parameter)
+            if (parameter is StatementRoutineParameter.Undirected or StatementRoutineParameter.General { Options: not null })
             {
-                case StatementRoutineParameter.General { Options: not null }:
-                case StatementRoutineParameter.Undirected:
-                    throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "SQL Server routine parameter options", sourceRef);
-                case StatementRoutineParameter.General or StatementRoutineParameter.Directed:
-                    break;
-                default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"routine parameter {parameter.GetType().Name}", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "SQL Server routine parameter options", sourceRef);
             }
 
             RoutineParameterDirection direction = parameter.Direction ?? defaultDirection ?? RoutineParameterDirection.In;
-            Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault, sourceRef);
+            Expression? defaultExpression = ResolveRoutineParameterDefault(parameter.ParameterDefault);
 
             bool isInput = direction != RoutineParameterDirection.Out;
             DataType? variadicElementType = null;
@@ -842,14 +832,13 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         return result;
     }
 
-    private static Expression? ResolveRoutineParameterDefault(ParameterDefault? parameterDefault, SourceRef sourceRef)
+    private static Expression? ResolveRoutineParameterDefault(ParameterDefault? parameterDefault)
     {
         return parameterDefault switch
         {
             ParameterDefault.ExpressionDefault expression => expression.Expression,
             ParameterDefault.ValueDefault value => new LiteralValue(value.Value),
-            null => null,
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "routine parameter default", sourceRef)
+            null => null
         };
     }
 
@@ -933,11 +922,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             }
         }
         return errors;
-    }
-
-    protected override List<PseudoTable> GetPseudoTables()
-    {
-        return [.. _tableBuilders.Values.Select(table => table.ToPseudoTable())];
     }
 
     private sealed record PreMaterializedView(

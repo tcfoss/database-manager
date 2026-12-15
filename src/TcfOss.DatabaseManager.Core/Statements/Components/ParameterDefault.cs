@@ -5,7 +5,7 @@ using TcfOss.DatabaseManager.Core.IO;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record ParameterDefault(bool UseDefaultKeyword) : IWriteSql
+public closed record ParameterDefault(bool UseDefaultKeyword) : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
     public abstract void FormatSql(SqlTextWriter writer, FormatManager manager);
