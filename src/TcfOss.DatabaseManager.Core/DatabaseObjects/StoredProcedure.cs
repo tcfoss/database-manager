@@ -17,6 +17,13 @@ public abstract record StoredProcedure<TParam>(
 
     public string? RawBodyText { get; init; }
 
+    public Statement? NormalizedBody { get; init; }
+
+    public virtual ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return ObjectHandle.Create(Name, nameHandling);
+    }
+
     public virtual bool Equals(StoredProcedure<TParam>? other)
     {
         if (other == null)
@@ -27,12 +34,12 @@ public abstract record StoredProcedure<TParam>(
         // `RawBodyText` is excluded from the equality contract.
         return Name == other.Name
             && Parameters.Equals(other.Parameters)
-            && Body == other.Body;
+            && (NormalizedBody ?? Body) == (other.NormalizedBody ?? other.Body);
     }
 
     public override int GetHashCode()
     {
-        return HashCode.Combine(Name, Parameters, Body);
+        return HashCode.Combine(Name, Parameters, NormalizedBody ?? Body);
     }
 
     public abstract CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);

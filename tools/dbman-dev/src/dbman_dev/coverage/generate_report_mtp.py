@@ -291,13 +291,19 @@ def _filter_coverage_reports(config: _RunConfig, coverage_files: list[str]) -> l
         if project_directory is None:
             print(f"No source project found for coverage module {module_name}; it may be skipped.")
             continue
-        project_output_dir = project_directory / "bin" / configuration / "net10.0"
-        if not (project_output_dir / module_name).is_file():
+        project_output_root_dir = project_directory / "bin" / configuration
+        # The coverage run rebuilds first, so the newest TFM output is the one that was measured.
+        candidates = sorted(
+            project_output_root_dir.glob(f"*/{module_name}"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        if not candidates:
             print(
-                f"Built assembly not found for coverage module {module_name}: {project_output_dir}"
+                f"Built assembly not found for coverage module {module_name}: {project_output_root_dir}"
             )
             continue
-        module_assemblies[module_name] = project_output_dir / module_name
+        module_assemblies[module_name] = candidates[0]
 
     if not module_assemblies and any(not _p.Path(name).is_absolute() for name in module_names):
         print(

@@ -128,6 +128,10 @@ public record Select(SelectBody Body) : Statement, IAddTablesToContext
             {
                 yield return r;
             }
+            foreach (ItemRef item in SelectInto?.GetReferencedItems(context) ?? [])
+            {
+                yield return item;
+            }
             if (OrderBy != null)
             {
                 foreach (OrderBy order in OrderBy)

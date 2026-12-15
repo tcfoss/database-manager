@@ -40,6 +40,9 @@ public record RoutineBodyLiteral(string Value) : Statement
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        yield break;
+        if (context.CreateUnanalyzedContentRef(UnanalyzedContentKind.OpaqueBody) is { } opaqueBody)
+        {
+            yield return opaqueBody;
+        }
     }
 }

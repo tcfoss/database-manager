@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
@@ -77,6 +78,12 @@ public record BeginEnd(SqlValueList<Statement> Statements) : Statement
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
+        return GetReferencedItems(context, null);
+    }
+
+    public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context, Identifier? label)
+    {
+        using ReferencedItemsManager.LocalScope? scope = context.EnterBlockScope(label);
         if (PgOptions?.Declarations != null)
         {
             foreach (Statement declaration in PgOptions.Declarations)

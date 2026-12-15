@@ -389,6 +389,21 @@ public class DependencyResolverTests
         Assert.Equal(expected, result);
     }
 
+    [Theory]
+    [InlineData(ObjectType.Procedure, ItemType.Table, ReferenceBindingTime.Creation, DependencyType.Hard)]
+    [InlineData(ObjectType.View, ItemType.View, ReferenceBindingTime.Execution, DependencyType.Soft)]
+    [InlineData(ObjectType.View, ItemType.View, null, DependencyType.Hard)]
+    [InlineData(ObjectType.View, ItemType.Table, null, DependencyType.Soft)]
+    public void ClassifyDependency_PrefersReferenceBinding(
+        ObjectType objectType, ItemType dependencyType, ReferenceBindingTime? binding, DependencyType expected)
+    {
+        ItemRef reference = Reference(dependencyType, null) with { BindingTime = binding };
+
+        DependencyType result = DependencyResolver.ClassifyDependency(objectType, reference);
+
+        Assert.Equal(expected, result);
+    }
+
     #endregion
 
     [Theory]
@@ -452,5 +467,41 @@ public class DependencyResolverTests
         }
         Assert.Empty(actual[viewHandle].Dependencies);
         Assert.Empty(actual[tableHandle].Dependencies);
+        Assert.False(node.HasUnanalyzedContent);
+    }
+
+    [Fact]
+    public void ConstructNodeMap_RecordsUnanalyzedContentWithoutDependency()
+    {
+        var ownerName = ObjectIdentifier.FromStrings("def", "s", "owner");
+        var tableName = ObjectIdentifier.FromStrings("def", "s", "target_table");
+        var ownerHandle = ObjectHandle.Create(ownerName, NameHandling.None);
+        var tableHandle = ObjectHandle.Create(tableName, NameHandling.None);
+        var owner = new ReferencingObject(ownerName, ObjectType.Procedure,
+        [
+            new ItemRef.UnanalyzedContentRef(UnanalyzedContentKind.DynamicSql),
+            Reference(ItemType.Table, tableHandle) with { BindingTime = ReferenceBindingTime.Creation },
+        ]);
+        var targetTable = new ReferencingObject(tableName, ObjectType.Table, []);
+        var manager = new DifferFormatManager
+        {
+            QuoteStyle = QuoteStyle.Ansi,
+            Formatting = new DifferFormattingSettings(),
+            AttributeDefaults = new AttributeDefaults(),
+        };
+        var provider = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType>
+        {
+            [ownerHandle] = ObjectType.Procedure,
+            [tableHandle] = ObjectType.Table,
+        });
+
+        var actual = _resolver.ConstructNodeMap([owner, targetTable], provider, new PseudoTableSet(ownerName.Schema, []), new FunctionNameProvider(), manager, NameHandling.None);
+
+        DbObjectNode node = actual[ownerHandle];
+        Assert.True(node.HasUnanalyzedContent);
+        DependencyNode dependency = Assert.Single(node.Dependencies);
+        Assert.Equal((tableHandle, DependencyType.Hard), (dependency.Handle, dependency.DependencyType));
+        Assert.Equal(tableHandle, Assert.Single(node.HardDependencyHandles));
+        Assert.False(actual[tableHandle].HasUnanalyzedContent);
     }
 }

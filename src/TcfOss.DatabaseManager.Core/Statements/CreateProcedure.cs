@@ -20,6 +20,9 @@ public record CreateProcedure(ObjectName Name, SqlValueList<StatementRoutinePara
     public SqlValueList<PgStatementRoutineOption>? PgOptionsBeforeBody { get; init; }
     public SqlValueList<PgStatementRoutineOption>? PgOptionsAfterBody { get; init; }
 
+    /// <summary>Emit the structured body as a PostgreSQL dollar-quoted string.</summary>
+    public bool? PgQuoteBody { get; init; }
+
     /// <summary>
     /// PostgreSQL can have additional keywords after the statement body, pushing the real
     /// end of the statement to a later point.
@@ -71,7 +74,7 @@ public record CreateProcedure(ObjectName Name, SqlValueList<StatementRoutinePara
         else
         {
             RoutineFormatter.WritePgOptions(writer, PgOptionsBeforeBody);
-            RoutineFormatter.WriteBody(writer, Body, UseAsBeforeBody);
+            RoutineFormatter.WriteBody(writer, Body, UseAsBeforeBody, PgQuoteBody == true);
             RoutineFormatter.WritePgOptions(writer, PgOptionsAfterBody);
         }
     }
@@ -80,7 +83,14 @@ public record CreateProcedure(ObjectName Name, SqlValueList<StatementRoutinePara
     {
         Meta.FormatPreNonSql(writer, manager);
         RoutineFormatter.FormatHeader(writer, manager, CreateOrLabel, Definer, "PROCEDURE", Name, Parameters, IfNotExists, null, MyCharacteristic, MsOptions, PgOptionsBeforeBody);
-        RoutineFormatter.FormatBody(writer, manager, Body, UseAsBeforeBody);
+        if (PgQuoteBody == true)
+        {
+            RoutineFormatter.FormatBodyQuoted(writer, manager, Body);
+        }
+        else
+        {
+            RoutineFormatter.FormatBody(writer, manager, Body, UseAsBeforeBody);
+        }
         RoutineFormatter.FormatPgOptions(writer, manager, PgOptionsAfterBody);
         Meta.FormatPostNonSql(writer, manager);
     }

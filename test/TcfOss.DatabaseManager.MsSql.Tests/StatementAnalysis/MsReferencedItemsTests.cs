@@ -392,6 +392,24 @@ public class MsReferencedItemsTests
         Assert.Equal("col3", items[4].N());
     }
 
+    [Fact]
+    public void BeginEnd_DoesNotLimitSqlServerVariableLifetime()
+    {
+        Statement statement = ParseStatement("""
+            BEGIN
+                BEGIN DECLARE @nested_value INT; END;
+                SELECT @nested_value;
+            END
+            """);
+        ReferencedItemsManager manager = CreateReferencedItemsManager();
+
+        ItemRef reference = Assert.Single(statement.GetReferencedItems(manager));
+
+        Assert.Equal(ItemType.Variable, reference.Type);
+        Assert.Equal("nested_value", Assert.Single(manager.LocalVariables).Name);
+        Assert.False(manager.HasLocalScope);
+    }
+
     // ===== Parse helpers =====
 
     private static Statement ParseStatement(string sql)
@@ -412,6 +430,7 @@ public class MsReferencedItemsTests
     {
         return new ReferencedItemsManager()
         {
+            BlockScopedVariables = false,
             Filters = filters,
             Definition = CreateSimpleObjectProvider(),
             PseudoTables = new PseudoTableSet(

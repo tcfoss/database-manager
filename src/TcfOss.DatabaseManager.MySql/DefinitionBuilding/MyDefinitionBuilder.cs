@@ -159,7 +159,7 @@ public partial class MyDefinitionBuilder
         return errors;
     }
 
-    protected override List<PseudoTable> GetPseudoTables()
+    private List<PseudoTable> GetPseudoTables()
     {
         var pseudoTables = new List<PseudoTable>();
         foreach (MyTableBuilder tableBuilder in _tableBuilders.Values)

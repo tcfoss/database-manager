@@ -3,9 +3,12 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -19,14 +22,26 @@ public record PgStoredProcedure(
 
     public PgRoutineOptions.Procedure? Options { get; init; }
 
+    public override ObjectHandle GetHandle(NameHandling nameHandling)
+    {
+        return Identity;
+    }
+
+    public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+    {
+        return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, null, Body, Options?.Language, context);
+    }
+
     public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {
+        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd };
         return new CreateProcedure(Name.ToObjectName(includeSchema ? 2 : 1),
-            [.. Parameters.Select(parameter => parameter.ToStatementParameter())], Body)
+            Parameters.Map<StatementRoutineParameter>(parameter => parameter.ToStatementParameter()), Body)
         {
             PgOptionsBeforeBody = Options?.ToStatementOptions(),
             PgOptionsAfterBody = [],
-            UseAsBeforeBody = Body is RoutineBodyLiteral,
+            PgQuoteBody = quoteBody ? true : null,
+            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral,
             Meta = new MetaData { RawText = RawBodyText }
         };
     }

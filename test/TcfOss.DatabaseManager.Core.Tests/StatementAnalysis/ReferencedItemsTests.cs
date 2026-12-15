@@ -3,11 +3,13 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.DefinitionMapping;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 
 namespace TcfOss.DatabaseManager.Core.Tests.StatementAnalysis;
 
@@ -1300,6 +1302,102 @@ public class ReferencedItemsTests
             .Select(reference => reference.N())];
 
         Assert.Equal(["app.condition", "app.step"], names);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ColumnNames_UseNameHandlingIndependentlyOfLocalScopes(bool blockScopedVariables)
+    {
+        var schema = new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
+        var table = new PseudoTable("items", new ObjectIdentifier("items", schema),
+            ["value", "Value"], PseudoTableType.Table);
+        var manager = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            BlockScopedVariables = blockScopedVariables,
+            Filters = ObjectNameFilters.All,
+            PseudoTables = new PseudoTableSet(schema, [table], [[table]])
+        };
+
+        var unquoted = new SingleIdentifier(new Identifier("VALUE"));
+        var quoted = new SingleIdentifier(new Identifier("Value", QuoteStyle.Ansi));
+
+        using ReferencedItemsManager.ContextScope context = manager.Enter(ReferencedItemsContext.SelectItem);
+
+        ItemRef? before = manager.CreateItemRef(unquoted);
+        Assert.NotNull(before);
+        Assert.Equal(ItemType.TableColumn, before.Type);
+        Assert.Equal("value", before.ColumnIdentifier?.Name);
+        Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+
+        using (manager.EnterLocalScope())
+        {
+            Assert.Equal(before, manager.CreateItemRef(unquoted));
+            Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+        }
+
+        Assert.Equal(before, manager.CreateItemRef(unquoted));
+        Assert.Equal("Value", manager.CreateItemRef(quoted)?.ColumnIdentifier?.Name);
+    }
+
+    [Fact]
+    public void DmlColumnContexts_ResolveColumnsInsteadOfShadowingLocals()
+    {
+        var schema = new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
+        var table = new PseudoTable("items", new ObjectIdentifier("items", schema), ["id"], PseudoTableType.Table);
+        var manager = new ReferencedItemsManager
+        {
+            NameHandling = NameHandling.Postgres,
+            Filters = ObjectNameFilters.All,
+            PseudoTables = new PseudoTableSet(schema, [table], [[table]])
+        };
+        var identifier = new SingleIdentifier(new Identifier("id"));
+        using ReferencedItemsManager.LocalScope scope = manager.EnterLocalScope();
+        manager.AddScopedLocal(identifier.Identifier);
+
+        foreach (ReferencedItemsContext targetContext in new[] { ReferencedItemsContext.UpdateColumn, ReferencedItemsContext.InsertColumnList })
+        {
+            using ReferencedItemsManager.ContextScope context = manager.Enter(targetContext);
+            var reference = Assert.IsType<ItemRef.SingleIdentifierRef>(manager.CreateItemRef(identifier));
+            Assert.Equal(ItemType.TableColumn, reference.Type);
+            Assert.Equal(table.Identifier, reference.ColumnIdentifier?.Table);
+            Assert.Null(reference.LocalBinding);
+        }
+
+        Assert.Equal(ItemType.Variable, manager.CreateItemRef(identifier)?.Type);
+    }
+
+    [Fact]
+    public void ProceduralScope_RejectsInvalidDeclarationsWithoutDiscardingBindings()
+    {
+        var manager = new ReferencedItemsManager { NameHandling = NameHandling.Postgres, Filters = ObjectNameFilters.All };
+        var name = new Identifier("value");
+        Assert.Throws<InvalidOperationException>(() => manager.AddScopedLocal(name));
+
+        using (manager.EnterLocalScope())
+        {
+            Assert.Throws<ArgumentOutOfRangeException>("type", () => manager.AddScopedLocal(name, ItemType.Table));
+            manager.AddScopedLocal(name);
+            Assert.Throws<SqlSyntaxException.DuplicateProceduralName>(
+                () => manager.AddScopedLocal(new Identifier("VALUE")));
+
+            var reference = Assert.IsType<ItemRef.SingleIdentifierRef>(manager.CreateItemRef(new SingleIdentifier(name)));
+            Assert.Equal(ItemType.Variable, reference.Type);
+            Assert.Equal(name, reference.LocalBinding?.Name);
+        }
+
+        Assert.Equal(ItemType.Unknown, manager.CreateItemRef(new SingleIdentifier(name))?.Type);
+    }
+
+    [Fact]
+    public void ProceduralAssignment_RejectsManuallyConstructedNonAssignableTargets()
+    {
+        var assignment = new PgVariableAssignment(ParseExpression("1"), PgAssignmentOperator.Assignment,
+            ParseExpression("value"));
+        var manager = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+
+        Assert.Throws<ArgumentException>("target", () => assignment.GetReferencedItems(manager).ToArray());
     }
 
     // ===== Parse helpers =====

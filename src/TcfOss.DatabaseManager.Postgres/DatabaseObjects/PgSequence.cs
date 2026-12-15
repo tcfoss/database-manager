@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -44,7 +45,9 @@ public sealed record PgSequence(
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return OwnedBy is { } column ? GetOwnershipOption(column, true).GetReferencedItems(context) : [];
+        return OwnedBy is { } column
+            ? PgObjectReferences.AtCreation(context, () => GetOwnershipOption(column, true).GetReferencedItems(context))
+            : [];
     }
 
     private static PgStatementSequenceOption.OwnedBy GetOwnershipOption(ColumnIdentifier column, bool includeSchema)

@@ -30,8 +30,6 @@ public abstract class DefinitionBuilder<TDefinition, TConfig, TSchemaMapping>(TC
     public abstract TDefinition ToDefinition();
 
     public abstract void ProcessStatements(IEnumerable<Statement> statements, SchemaIdentifier activeSchemaId, int sourceId);
-
-    protected abstract List<PseudoTable> GetPseudoTables();
     // ReSharper restore MemberCanBeProtected.Global
     // ReSharper restore UnusedMemberInSuper.Global
 

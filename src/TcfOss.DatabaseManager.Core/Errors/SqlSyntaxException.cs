@@ -2,6 +2,7 @@ using System.Text;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Resources;
@@ -148,10 +149,11 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeNotFound);
     }
 
-    public class TypeOfRelationNotFound(ObjectName reference, SourceRef? sourceRef = null)
-        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql()), sourceRef)
+    public class TypeOfRelationNotFound(ObjectName reference, string anchorType = "TYPE", SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql(), anchorType), sourceRef)
     {
         public ObjectName Reference { get; } = reference;
+        public string AnchorType { get; } = anchorType;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfRelationNotFound);
     }
@@ -163,6 +165,22 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         public ObjectIdentifier Relation { get; } = relation;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfColumnNotFound);
+    }
+
+    public class TypeOfVariableNotFound(ObjectName reference, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(reference.ToSql()), sourceRef)
+    {
+        public ObjectName Reference { get; } = reference;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfVariableNotFound);
+    }
+
+    public class TypeOfParameterNotFound(PositionalParameter parameter, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(parameter.ToSql()), sourceRef)
+    {
+        public PositionalParameter Parameter { get; } = parameter;
+
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TypeOfParameterNotFound);
     }
 
     public class RoutineResultTypeRequiresInput(ObjectIdentifier routine, PgPseudoType resultType,
@@ -211,6 +229,18 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
     {
         public string Reason { get; } = reason;
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_InvalidPartitionDefinition);
+    }
+
+    public class AmbiguousProceduralName(ObjectName name, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_AmbiguousProceduralName);
+    }
+
+    public class DuplicateProceduralName(Identifier name, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(name.ToSql()), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_DuplicateProceduralName);
     }
 
     public class ViewNonUniqueReferenceName(string identifier, SourceRef? sourceRef = null)

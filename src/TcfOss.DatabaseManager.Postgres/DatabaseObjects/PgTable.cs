@@ -9,6 +9,7 @@ using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -88,6 +89,11 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
+        return PgObjectReferences.AtCreation(context, () => GetDeclaredReferences(context));
+    }
+
+    private IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+    {
         if (PartitionOf != null)
         {
             using (context.Enter(ReferencedItemsContext.CreateTablePartitionParent))
@@ -121,6 +127,14 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
         {
             foreach (PgColumn column in Columns)
             {
+                foreach (ItemRef item in PgObjectReferences.GetTypeReferences(column.DataType, context))
+                {
+                    yield return item;
+                }
+                if (column.DefaultSequence is { } sequence && context.CreateSequenceRef(sequence) is { } sequenceRef)
+                {
+                    yield return sequenceRef;
+                }
                 if (column.Default is ColumnOption.ColumnDefault.DefaultExpression defaultExpression)
                 {
                     foreach (ItemRef item in GetExpressionReferences([defaultExpression.Expression], context))

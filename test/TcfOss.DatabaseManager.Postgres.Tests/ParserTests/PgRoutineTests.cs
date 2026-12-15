@@ -601,7 +601,17 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(kind == "literal" ? "'opaque'" : inner.ToSql(), body.ToSql());
         Assert.NotEmpty(Format(body));
         ItemRef[] references = [.. body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })];
-        Assert.Equal(kind == "literal", references.Length == 0);
+        if (kind == "literal")
+        {
+            var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(Assert.Single(references));
+            Assert.Equal(UnanalyzedContentKind.OpaqueBody, marker.Kind);
+            Assert.Empty(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.AnyObject }));
+        }
+        else
+        {
+            Assert.NotEmpty(references);
+            Assert.DoesNotContain(references, reference => reference is ItemRef.UnanalyzedContentRef);
+        }
     }
 
     [Theory]
@@ -921,6 +931,54 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("FUNCTION app.show_text() RETURNS TEXT LANGUAGE SQL RETURN", true)]
+    [InlineData("PROCEDURE app.show_text() LANGUAGE SQL BEGIN ATOMIC SELECT", false)]
+    public void QuotedRoutineBodies_SelectDelimiterAbsentFromBody(string declaration, bool isFunction)
+    {
+        const string literal = "'$$ and $body1$'";
+        var parsed = Assert.IsType<Statement>(
+            ParseStatement($"CREATE {declaration} {literal}{(isFunction ? "" : "; END")}"), exactMatch: false);
+        Statement quoted = parsed switch
+        {
+            CreateFunction function => function with { PgQuoteBody = true },
+            CreateProcedure procedure => procedure with { PgQuoteBody = true },
+            _ => throw new InvalidOperationException()
+        };
+
+        foreach (string sql in new[] { quoted.ToSql(), Format(quoted) })
+        {
+            Assert.Contains("AS $body2$", sql);
+            IWriteSql reparsed = ParseStatement(sql);
+            var body = Assert.IsType<RoutineBodyLiteral>(reparsed switch
+            {
+                CreateFunction function => function.Body,
+                CreateProcedure procedure => procedure.Body,
+                _ => throw new InvalidOperationException()
+            });
+            Assert.Equal("body2", body.DollarQuoteTag);
+            Assert.Contains(literal, body.Value);
+        }
+    }
+
+    [Fact]
+    public void AtomicBody_SelectIntoTableRoundTripsSqlAndFormatting()
+    {
+        var parsed = Assert.IsType<CreateProcedure>(
+            ParseStatement("CREATE PROCEDURE copy_items() LANGUAGE SQL BEGIN ATOMIC SELECT id INTO copied FROM items; END"));
+        var body = Assert.IsType<BeginAtomic>(parsed.Body);
+        var select = Assert.IsType<Select>(Assert.Single(body.Statements, statement => statement is not InertOnly));
+        SimpleSelect query = Assert.IsType<SelectBody.SimpleSelectQuery>(select.Body).Query;
+        var into = Assert.IsType<SelectInto.SelectIntoTable>(query.SelectInto);
+
+        Assert.Equal("copied", into.Name.ToSql());
+        Assert.Contains("INTO copied", parsed.ToSql());
+        Assert.Equal(parsed, ParseStatement(parsed.ToSql()));
+        string formatted = Format(parsed);
+        Assert.Contains("INTO copied", formatted);
+        Assert.Equal(parsed, ParseStatement(formatted));
+    }
+
+    [Theory]
     [InlineData("SELECT 1 END", Label = "Missing final terminator")]
     [InlineData("SELECT 1 SELECT 2; END", Label = "Missing middle terminator")]
     [InlineData("CALL app.work() END", Label = "Unterminated call")]
@@ -944,7 +1002,9 @@ public class PgRoutineTests : ParserTestsBase<PgLexer, PgParser>
         var function = Assert.IsType<CreateFunction>(ParseStatement($"CREATE FUNCTION f() RETURNS INT LANGUAGE {language} AS $body${contents}$body$"));
         var body = Assert.IsType<RoutineBodyLiteral>(function.Body);
         Assert.Equal(contents, body.Value);
-        Assert.Empty(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
+        var marker = Assert.IsType<ItemRef.UnanalyzedContentRef>(
+            Assert.Single(body.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All })));
+        Assert.Equal(UnanalyzedContentKind.OpaqueBody, marker.Kind);
         Assert.Equal(function, ParseStatement(function.ToSql()));
         Assert.Equal(function, ParseStatement(Format(function)));
     }

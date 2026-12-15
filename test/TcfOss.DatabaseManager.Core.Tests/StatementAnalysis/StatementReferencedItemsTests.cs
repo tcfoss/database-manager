@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -412,6 +413,54 @@ public class StatementReferencedItemsTests
         Assert.Equal(2, items.Count);
         Assert.Equal("a", items[0].N());
         Assert.Equal("b", items[1].N());
+    }
+
+    [Theory]
+    [InlineData(true, ItemType.Unknown)]
+    [InlineData(false, ItemType.Variable)]
+    public void BeginEnd_UsesManagerPolicyForLegacyVariableLifetime(bool blockScopedVariables, ItemType afterBlock)
+    {
+        var statement = new BeginEnd([
+            new BeginEnd([
+                new DeclareLocalVariable.My([new Identifier("nested_value")], new DataType.Int()),
+                ParseStatement("SELECT nested_value")
+            ]),
+            ParseStatement("SELECT nested_value, caller")
+        ]);
+
+        var manager = new ReferencedItemsManager
+        {
+            BlockScopedVariables = blockScopedVariables,
+            Filters = ObjectNameFilters.All
+        };
+
+        var caller = new Identifier("caller");
+        manager.AddLocalVariable(caller);
+
+        ItemRef[] references = [.. statement.GetReferencedItems(manager)];
+
+        Assert.Equal([ItemType.Variable, afterBlock, ItemType.Variable], references.Select(reference => reference.Type));
+        Assert.Contains(caller, manager.LocalVariables);
+
+        Assert.Equal(!blockScopedVariables, manager.LocalVariables.Contains(new Identifier("nested_value")));
+        Assert.False(manager.HasLocalScope);
+    }
+
+    [Fact]
+    public void BeginEnd_DefaultScopeRestoresVariablesOnEarlyDisposal()
+    {
+        var statement = new BeginEnd([
+            new DeclareLocalVariable.My([new Identifier("nested_value")], new DataType.Int()),
+            ParseStatement("SELECT nested_value")
+        ]);
+        var manager = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        var caller = new Identifier("caller");
+        manager.AddLocalVariable(caller);
+
+        Assert.Equal(ItemType.Variable, statement.GetReferencedItems(manager).First().Type);
+
+        Assert.Equal(caller, Assert.Single(manager.LocalVariables));
+        Assert.False(manager.HasLocalScope);
     }
 
     // ===== Parse helpers =====

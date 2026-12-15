@@ -32,6 +32,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
     private ObjectIdentifier? _name;
     private PseudoTableSet? _pseudoTables;
+    private HashSet<Handle>? _routineParameters;
 
     private SchemaIdentifier? _activeSchema;
     private SourceRef? _sourceRef;
@@ -157,12 +158,35 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
 
     protected virtual Expression NormalizeIdentifier(CompoundIdentifier identifier, bool inSelect = false)
     {
+        if (inSelect && IsRoutineParameter(identifier))
+        {
+            return ComponentNormalizer.NormalizeIdentifier(identifier);
+        }
         return inSelect ? NormalizeSelectableIdentifier(identifier) : ComponentNormalizer.NormalizeIdentifier(identifier);
     }
 
     protected virtual Expression NormalizeIdentifier(SingleIdentifier identifier, bool inSelect = false)
     {
+        if (inSelect && IsRoutineParameter(identifier.Identifier))
+        {
+            return new SingleIdentifier(ComponentNormalizer.NormalizeSingleIdentifier(identifier.Identifier));
+        }
         return inSelect ? NormalizeSelectableIdentifier(identifier) : ComponentNormalizer.NormalizeIdentifier(identifier);
+    }
+
+    private bool IsRoutineParameter(CompoundIdentifier identifier)
+    {
+        return identifier.Identifiers.Count == 1
+            ? IsRoutineParameter(identifier.Identifiers[0])
+            : identifier.Identifiers.Count == 2 && _name != null
+                && Handle.Create(identifier.Identifiers[0], Config.NameHandling)
+                    == Handle.Create(new Identifier(_name.Name), Config.NameHandling)
+                && IsRoutineParameter(identifier.Identifiers[1]);
+    }
+
+    private bool IsRoutineParameter(Identifier identifier)
+    {
+        return _routineParameters?.Contains(Handle.Create(identifier, Config.NameHandling)) == true;
     }
 
     protected virtual Expression NormalizeQualifiedWildcard(QualifiedWildcard wildcard)
@@ -359,6 +383,35 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return NormalizeExpression(expr, inSelect: false, flatten: false);
     }
 
+    public Expression NormalizeExpression(Expression expression, SchemaIdentifier? activeSchema, PseudoTableSet? pseudoTables,
+        ObjectIdentifier? name = null, SourceRef? sourceRef = null)
+    {
+        SetContext(activeSchema, pseudoTables, name, sourceRef);
+        try
+        {
+            return NormalizeExpression(expression);
+        }
+        finally
+        {
+            ClearContext();
+        }
+    }
+
+    public Statement NormalizeStatement(Statement statement, SchemaIdentifier? activeSchema, PseudoTableSet? pseudoTables,
+        ObjectIdentifier? name = null, SourceRef? sourceRef = null, IEnumerable<Identifier>? routineParameters = null,
+        bool flatten = true)
+    {
+        SetContext(activeSchema, pseudoTables, name, sourceRef, routineParameters);
+        try
+        {
+            return NormalizeDmlStatement(statement, _pseudoTables, returnsValues: false, flatten, preservePseudoTables: true);
+        }
+        finally
+        {
+            ClearContext();
+        }
+    }
+
     private Identifier NormalizeLookupIdentifier(Identifier identifier)
     {
         string name = Handle.GetNamePart(identifier, Config.NameHandling);
@@ -402,6 +455,14 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             SimpleSelectItem.ExpressionWithAlias expr => new SimpleSelectItem.ExpressionWithAlias(NormalizeExpression(expr.Expression, inSelect: true, flatten: flatten), ComponentNormalizer.NormalizeSingleIdentifier(expr.Alias)),
             SimpleSelectItem.UnnamedExpression expr => expr.Expression switch
             {
+                SingleIdentifier ident when IsRoutineParameter(ident.Identifier) =>
+                    new SimpleSelectItem.ExpressionWithAlias(
+                        NormalizeExpression(ident, inSelect: false, flatten: flatten),
+                        ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifier)),
+                CompoundIdentifier ident when IsRoutineParameter(ident) =>
+                    new SimpleSelectItem.ExpressionWithAlias(
+                        NormalizeExpression(ident, inSelect: false, flatten: flatten),
+                        ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifiers.Last())),
                 SingleIdentifier ident => new SimpleSelectItem.ExpressionWithAlias(NormalizeSelectableIdentifier(ident), ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifier)),
                 CompoundIdentifier ident => new SimpleSelectItem.ExpressionWithAlias(NormalizeSelectableIdentifier(ident), ComponentNormalizer.NormalizeSingleIdentifier(ident.Identifiers.Last())),
                 Wildcard or QualifiedWildcard when !returnsValues => expr,
@@ -610,7 +671,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return from.Map(tableWithJoins => NormalizeTableWithJoins(tableWithJoins, flatten: flatten));
     }
 
-    private SimpleSelect NormalizeSimpleSelect(SimpleSelect select, bool returnsValues, bool flatten = false)
+    private SimpleSelect NormalizeSimpleSelectInCurrentScope(SimpleSelect select, bool returnsValues, bool flatten = false)
     {
         SqlValueList<TableWithJoins>? from = NormalizeFrom(select.From, flatten: flatten);
         Expression? where = select.Where != null ? NormalizeExpression(select.Where, inSelect: true, flatten: flatten) : null;
@@ -645,11 +706,26 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         PseudoTableSet? pseudoTables = _pseudoTables;
         _pseudoTables = _pseudoTables?.Clone();
 
-        select = NormalizeSimpleSelect(select, returnsValues, flatten: flatten);
+        select = NormalizeSimpleSelectInCurrentScope(select, returnsValues, flatten: flatten);
 
         _pseudoTables = pseudoTables;
 
         return select;
+    }
+
+    private SimpleSelect NormalizeStandaloneSimpleSelect(SimpleSelect select, bool returnsValues, bool flatten)
+    {
+        PseudoTableSet? pseudoTables = _pseudoTables;
+        _pseudoTables = pseudoTables?.Clone();
+        _pseudoTables?.EnterSelectScope();
+        try
+        {
+            return NormalizeSimpleSelectInCurrentScope(select, returnsValues, flatten);
+        }
+        finally
+        {
+            _pseudoTables = pseudoTables;
+        }
     }
 
     private SelectBody NormalizeSelectBody(SelectBody body, bool pseudoTablesAlreadyIsolated = false, bool returnsValues = false, bool flatten = false)
@@ -659,7 +735,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             case SelectBody.SimpleSelectQuery ssq:
             {
                 SimpleSelect newSelect = pseudoTablesAlreadyIsolated
-                    ? NormalizeSimpleSelect(ssq.Query, returnsValues, flatten: flatten)
+                    ? NormalizeSimpleSelectInCurrentScope(ssq.Query, returnsValues, flatten: flatten)
                     : NormalizeSimpleSelectWithPseudoTableIsolation(ssq.Query, returnsValues, flatten: flatten);
                 return new SelectBody.SimpleSelectQuery(newSelect);
             }
@@ -784,15 +860,17 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         };
     }
 
-    private Statement NormalizeCteStatement(Statement query, PseudoTableSet? pseudoTables, bool returnsValues, bool flatten)
+    private Statement NormalizeDmlStatement(Statement query, PseudoTableSet? pseudoTables, bool returnsValues, bool flatten,
+        bool preservePseudoTables = false)
     {
         PseudoTableSet? outerPseudoTables = _pseudoTables;
-        _pseudoTables = query is Select ? pseudoTables : null;
+        _pseudoTables = query is Select || preservePseudoTables ? pseudoTables : null;
         try
         {
             return query switch
             {
                 Select select => NormalizeSelect(select, topLevel: false, returnsValues, flatten: flatten),
+                SimpleSelect select => NormalizeStandaloneSimpleSelect(select, returnsValues, flatten),
                 Insert insert => insert with
                 {
                     CommonTableExpression = insert.CommonTableExpression == null ? null : NormalizeCte(insert.CommonTableExpression, flatten),
@@ -827,7 +905,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                     Returning = NormalizeCteReturning(delete.Returning, flatten),
                     Output = NormalizeCteReturning(delete.Output, flatten)
                 },
-                _ => throw new NotSupportedException()
+                _ => throw new NotSupportedException($"Cannot normalize SQL statement type {query.GetType().Name}.")
             };
         }
         finally
@@ -851,8 +929,11 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             }).AddTablesToContext(currPseudoTables);
         }
         Statement newQuery = cteBody.Query is Select select && !cteBody.Columns.SafeAny()
-            ? normalizer.NormalizeSelect(select, _activeSchema, currPseudoTables, _name, flatten: flatten)
-            : NormalizeCteStatement(cteBody.Query, currPseudoTables, returnsValues: false, flatten: flatten);
+            ? normalizer is Normalizer childNormalizer
+                ? childNormalizer.NormalizeSelectWithRoutineParameters(select, _activeSchema, currPseudoTables, _name, _sourceRef,
+                    _routineParameters, flatten)
+                : normalizer.NormalizeSelect(select, _activeSchema, currPseudoTables, _name, flatten: flatten)
+            : NormalizeDmlStatement(cteBody.Query, currPseudoTables, returnsValues: false, flatten: flatten);
         SqlValueList<Identifier>? newColumns = null;
         if (cteBody.Columns.SafeAny())
         {
@@ -987,18 +1068,51 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
     /// <inheritdoc />
     public Select NormalizeSelect(Select selectStatement, SchemaIdentifier? activeSchema = null, PseudoTableSet? pseudoTables = null, ObjectIdentifier? name = null, SourceRef? sourceRef = null, bool flatten = true)
     {
+        SetContext(activeSchema, pseudoTables, name, sourceRef);
+        try
+        {
+            return NormalizeSelect(selectStatement, topLevel: true, returnsValues: true, flatten: flatten);
+        }
+        finally
+        {
+            ClearContext();
+        }
+    }
+
+    private Select NormalizeSelectWithRoutineParameters(Select selectStatement, SchemaIdentifier? activeSchema,
+        PseudoTableSet? pseudoTables, ObjectIdentifier? name, SourceRef? sourceRef, HashSet<Handle>? routineParameters,
+        bool flatten)
+    {
+        SetContext(activeSchema, pseudoTables, name, sourceRef);
+        _routineParameters = routineParameters;
+        try
+        {
+            return NormalizeSelect(selectStatement, topLevel: true, returnsValues: true, flatten: flatten);
+        }
+        finally
+        {
+            ClearContext();
+        }
+    }
+
+    private void SetContext(SchemaIdentifier? activeSchema, PseudoTableSet? pseudoTables, ObjectIdentifier? name,
+        SourceRef? sourceRef, IEnumerable<Identifier>? routineParameters = null)
+    {
         _name = name;
         _activeSchema = activeSchema;
         _pseudoTables = pseudoTables?.CloneForLookup(Config.NameHandling);
         _sourceRef = sourceRef;
+        _routineParameters = routineParameters == null
+            ? null
+            : [.. routineParameters.Select(parameter => Handle.Create(parameter, Config.NameHandling))];
+    }
 
-        Select newSelect = NormalizeSelect(selectStatement, topLevel: true, returnsValues: true, flatten: flatten);
-
+    private void ClearContext()
+    {
         _pseudoTables = null;
+        _routineParameters = null;
         _sourceRef = null;
         _activeSchema = null;
         _name = null;
-
-        return newSelect;
     }
 }

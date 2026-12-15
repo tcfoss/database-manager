@@ -9,6 +9,7 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -80,6 +81,11 @@ public record PgTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
+        return PgObjectReferences.AtCreation(context, () => GetDeclaredReferences(context));
+    }
+
+    private IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
+    {
         using (context.Enter(ReferencedItemsContext.CreateTriggerTable))
         {
             ItemRef? table = context.CreateObjectRef(OnTable.ToObjectName(2));
@@ -96,7 +102,9 @@ public record PgTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
                 }
             }
         }
-        ItemRef? function = context.CreateFunctionOrProcRef(FunctionName.ToObjectName(2));
+        ItemRef? function = PgObjectReferences.CreateRoutineRef(FunctionName.ToObjectName(2),
+            ObjectHandle.Create(FunctionName, context.NameHandling, parameters: PgObjectReferences.TriggerFunctionSignature),
+            ItemType.Function, context);
         if (function != null)
         {
             yield return function;

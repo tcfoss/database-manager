@@ -22,6 +22,9 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("BEGIN NULL; END")]
     [InlineData("DECLARE x INT; y CONSTANT TEXT NOT NULL DEFAULT 'a'; BEGIN NULL; END")]
     [InlineData("DECLARE x INT := 1; y INT = 2; BEGIN BEGIN NULL; END; END")]
+    [InlineData("DECLARE x INT; BEGIN x := 1; END")]
+    [InlineData("DECLARE x INT; BEGIN x = x + 1; END")]
+    [InlineData("DECLARE items INT[]; BEGIN items[1:2] := ARRAY[3, 4]; $1.id := items[1]; END")]
     [InlineData("DECLARE value TEXT COLLATE app.my_collation; BEGIN NULL; END")]
     [InlineData("BEGIN NULL; EXCEPTION WHEN division_by_zero OR SQLSTATE '22012' THEN NULL; WHEN OTHERS THEN NULL; END")]
     [InlineData("<<outer_label>> DECLARE x INT DEFAULT 1; BEGIN <<inner_label>> BEGIN NULL; END inner_label; EXCEPTION WHEN OTHERS THEN NULL; END outer_label")]
@@ -38,6 +41,58 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(formatted, Format(ParseStatement(formatted)));
         Statement[] statements = [statement];
         Assert.Equal(statements, Serialization.FromJson<Statement[]>(Serialization.ToJson(statements)));
+    }
+
+    [Theory]
+    [InlineData("x", ":=")]
+    [InlineData("x", "=")]
+    [InlineData("items[indexes[1]].id", ":=")]
+    [InlineData("items[1][2].id", ":=")]
+    [InlineData("$1", "=")]
+    public void ProceduralAssignments_PreserveTargetOperatorAndValue(string target, string op)
+    {
+        string sql = $"DECLARE x INT; BEGIN {target} {op} value + 1; END";
+        var block = Assert.IsType<BeginEnd>(ParseStatement(sql));
+        var parsed = Assert.IsType<PgVariableAssignment>(Assert.Single(block.Statements.NonInert()));
+
+        Assert.Equal(target, parsed.Target.ToSql());
+        Assert.Equal(op == ":=" ? PgAssignmentOperator.Assignment : PgAssignmentOperator.Equal, parsed.Op);
+        Assert.Equal("value + 1", parsed.Value.ToSql());
+        Assert.Equal(block, Assert.Single(new Parser().Parse(GetTokens(sql))));
+    }
+
+    [Theory]
+    [InlineData("BEGIN items[index; END")]
+    [InlineData("BEGIN items[index")]
+    public void ProceduralAssignments_RejectUnterminatedSubscriptWithoutScanningPastStatement(string sql)
+    {
+        var error = Assert.ThrowsAny<ParseException>(() => ParseStatements(sql));
+
+        Assert.Contains("items", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProceduralAssignments_ReportErrorsAfterTheAssignmentOperator()
+    {
+        const string sql = "BEGIN x := ; END";
+        var error = Assert.ThrowsAny<ParseException>(() => ParseStatement(sql));
+
+        Assert.Contains(";", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProceduralSelectWithTrailingInto_ReferencesDeclaredTarget()
+    {
+        var block = Assert.IsType<BeginEnd>(ParseStatement(
+            "DECLARE result INT; BEGIN SELECT 1 LIMIT 1 INTO STRICT result; END"));
+        var statement = Assert.IsType<Select>(Assert.Single(block.Statements.NonInert()));
+        Assert.IsType<SelectInto.PgVariables>(statement.SelectInto);
+
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.Variable };
+        var target = Assert.IsType<ItemRef.LocalTargetRef>(Assert.Single(block.GetReferencedItems(context)));
+
+        Assert.Equal("result", target.Target.ToSql());
+        Assert.Equal("result", target.LocalBinding!.Name.Name);
     }
 
     [Theory]
@@ -848,6 +903,40 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("FOR i IN 1 .. 2", "i")]
+    [InlineData("FOR i IN source_cursor", "i")]
+    [InlineData("FOR i, j IN SELECT 1, 2", null)]
+    public void ProceduralFor_OnlyRangeAndCursorTargetsIntroduceLoopLocals(string header, string? implicitName)
+    {
+        var labeled = Assert.IsType<LabeledStatement.Pg>(
+            ParseStatement($"<<iteration>> {header} LOOP CALL app.visit(i); END LOOP iteration"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.Variable };
+
+        ItemRef.LocalTargetRef[] targets = [.. labeled.GetReferencedItems(context).OfType<ItemRef.LocalTargetRef>()];
+
+        if (implicitName == null)
+        {
+            Assert.Empty(targets);
+            return;
+        }
+        var target = Assert.Single(targets);
+        Assert.Equal(implicitName, target.Target.ToSql());
+        Assert.Equal("iteration", target.LocalBinding!.Label!.Name);
+    }
+
+    [Fact]
+    public void ProceduralWhile_WithLabelStillExposesItsConditionAndBodyReferences()
+    {
+        var labeled = Assert.IsType<LabeledStatement.Pg>(
+            ParseStatement("<<retry>> WHILE app.should_retry() LOOP CALL app.retry(); END LOOP retry"));
+        var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        string[] names = [.. labeled.GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>()
+            .Select(reference => reference.Name.ToSql())];
+
+        Assert.Equal(["app.should_retry", "app.retry"], names);
+    }
+
+    [Theory]
     [InlineData("FOR IN 1 .. 2 LOOP END LOOP")]
     [InlineData("FOR i 1 .. 2 LOOP END LOOP")]
     [InlineData("FOR i IN 1 .. LOOP END LOOP")]
@@ -867,6 +956,7 @@ public class PgControlFlowParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("FOR row_value IN UPDATE app.items SET id = 1 LOOP END LOOP")]
     [InlineData("FOR row_value IN DELETE FROM app.items LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 INTO other_value LOOP END LOOP")]
+    [InlineData("FOR row_value IN SELECT 1 LIMIT 1 INTO other_value LOOP END LOOP")]
     [InlineData("FOR row_value IN (SELECT 1 INTO other_value) LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 INTO other_value UNION ALL SELECT 2 LOOP END LOOP")]
     [InlineData("FOR row_value IN SELECT 1 UNION ALL SELECT 2 INTO other_value LOOP END LOOP")]

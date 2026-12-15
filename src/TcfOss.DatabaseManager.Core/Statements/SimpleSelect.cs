@@ -228,6 +228,11 @@ public record SimpleSelect(SqlValueList<SimpleSelectItem> Selections) : Statemen
             }
         }
 
+        foreach (ItemRef item in SelectInto?.GetReferencedItems(context) ?? [])
+        {
+            yield return item;
+        }
+
         if (Windows != null)
         {
             foreach (WindowDefinition window in Windows)

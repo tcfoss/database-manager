@@ -30,6 +30,16 @@ public abstract record LabeledStatement(Statement SubStatement, Identifier Label
     {
         public MetaData LabelMeta { get; init; } = new();
 
+        public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+        {
+            return SubStatement switch
+            {
+                BeginEnd block => block.GetReferencedItems(context, Label),
+                PgFor loop => loop.GetReferencedItems(context, Label),
+                _ => base.GetReferencedItems(context)
+            };
+        }
+
         public override void ToSql(SqlTextWriter writer)
         {
             writer.WriteSql($"<<{Label}>> {SubStatement}");

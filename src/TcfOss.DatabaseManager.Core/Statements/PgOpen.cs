@@ -137,6 +137,10 @@ public abstract record PgOpen : Statement
 
         public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
         {
+            if (context.CreateUnanalyzedContentRef(UnanalyzedContentKind.DynamicSql) is { } dynamicSql)
+            {
+                yield return dynamicSql;
+            }
             foreach (ItemRef item in Command.GetReferencedItems(context))
             {
                 yield return item;

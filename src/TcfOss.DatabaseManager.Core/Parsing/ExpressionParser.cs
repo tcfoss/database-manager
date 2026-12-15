@@ -1148,7 +1148,7 @@ public class ExpressionParser
         return new ArrayConstructor.Elements(values) { UseArrayKeyword = useArrayKeyword };
     }
 
-    private ArraySubscriptDimension ParseArraySubscript(ParserState state)
+    internal ArraySubscriptDimension ParseArraySubscript(ParserState state)
     {
         state.ExpectToken<BracketOpen>();
         Expression? lowerBound = null;

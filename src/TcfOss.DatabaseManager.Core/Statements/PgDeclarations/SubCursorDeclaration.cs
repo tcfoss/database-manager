@@ -55,6 +55,20 @@ public record SubCursorDeclaration(
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return Query.GetReferencedItems(context);
+        using (context.EnterLocalScope(Name))
+        {
+            foreach (PgCursorParameter parameter in Parameters ?? [])
+            {
+                context.AddScopedLocal(parameter.Name, ItemType.Parameter);
+            }
+            foreach (ItemRef item in Query.GetReferencedItems(context))
+            {
+                yield return item;
+            }
+        }
+        if (context.HasLocalScope)
+        {
+            context.AddScopedLocal(Name);
+        }
     }
 }

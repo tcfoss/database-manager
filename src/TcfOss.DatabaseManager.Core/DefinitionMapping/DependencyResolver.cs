@@ -16,7 +16,7 @@ public partial class DependencyResolver(ILogger logger)
 
     public Dictionary<ObjectHandle, DbObjectNode> ConstructNodeMap(List<IDatabaseObject<Statement>> databaseObjects, IHaveObjects objectProvider, PseudoTableSet pseudoTableSet, IFunctionNameProvider functionNameProvider, DifferFormatManager formatManager, NameHandling nameHandling)
     {
-        var allHandles = new HashSet<ObjectHandle>(databaseObjects.Select(o => ObjectHandle.Create(o.Name, nameHandling)));
+        var allHandles = new HashSet<ObjectHandle>(databaseObjects.Select(o => o.GetHandle(nameHandling)));
 
         var nodeMap = new Dictionary<ObjectHandle, DbObjectNode>(databaseObjects.Count);
         var manager = new ReferencedItemsManager()
@@ -25,18 +25,24 @@ public partial class DependencyResolver(ILogger logger)
             Definition = objectProvider,
             PseudoTables = pseudoTableSet,
             FunctionNameProvider = functionNameProvider,
-            Filters = ObjectNameFilters.AnyObject,
+            Filters = ObjectNameFilters.AnyObject | ObjectNameFilters.UnanalyzedContent,
         };
 
         foreach (IDatabaseObject<Statement> dbObject in databaseObjects)
         {
-            var handle = ObjectHandle.Create(dbObject.Name, nameHandling);
+            ObjectHandle handle = dbObject.GetHandle(nameHandling);
             manager.ActiveSchema = dbObject.Name.Schema;
 
             List<DependencyNode> dependencies = [];
+            bool hasUnanalyzedContent = false;
 
             foreach (ItemRef itemRef in dbObject.GetReferencedItems(manager))
             {
+                if (itemRef is ItemRef.UnanalyzedContentRef)
+                {
+                    hasUnanalyzedContent = true;
+                    continue;
+                }
                 if (itemRef.ObjectHandle == null || itemRef.ObjectHandle == handle || !allHandles.Contains(itemRef.ObjectHandle.Value))
                 {
                     continue;
@@ -46,7 +52,7 @@ public partial class DependencyResolver(ILogger logger)
                 {
                     Handle = itemRef.ObjectHandle.Value,
                     ItemType = itemRef.Type,
-                    DependencyType = ClassifyDependency(dbObject.ObjectType, itemRef.Type)
+                    DependencyType = ClassifyDependency(dbObject.ObjectType, itemRef)
                 });
             }
 
@@ -57,7 +63,8 @@ public partial class DependencyResolver(ILogger logger)
                 ObjectType = dbObject.ObjectType,
                 CreateStatement = dbObject.ToCreateStatement(formatManager.Formatting.ObjectNamePrefixWithSchema, formatManager),
                 Dependencies = dependencies,
-                HardDependencyHandles = [.. dependencies.Where(d => d.DependencyType == DependencyType.Hard).Select(d => d.Handle)]
+                HardDependencyHandles = [.. dependencies.Where(d => d.DependencyType == DependencyType.Hard).Select(d => d.Handle)],
+                HasUnanalyzedContent = hasUnanalyzedContent
             };
         }
 
@@ -127,6 +134,19 @@ public partial class DependencyResolver(ILogger logger)
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Classifies by the reference's binding time when known, falling back to the object and item types.
+    /// </summary>
+    public static DependencyType ClassifyDependency(ObjectType itemRefType, ItemRef dependency)
+    {
+        return dependency.BindingTime switch
+        {
+            ReferenceBindingTime.Creation => DependencyType.Hard,
+            ReferenceBindingTime.Execution => DependencyType.Soft,
+            _ => ClassifyDependency(itemRefType, dependency.Type)
+        };
     }
 
     public static DependencyType ClassifyDependency(ObjectType itemRefType, ItemType dependencyRefType)

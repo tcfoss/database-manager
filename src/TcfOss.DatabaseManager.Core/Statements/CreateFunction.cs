@@ -21,6 +21,9 @@ public record CreateFunction(ObjectName Name, SqlValueList<StatementRoutineParam
     public SqlValueList<PgStatementRoutineOption>? PgOptionsBeforeBody { get; init; }
     public SqlValueList<PgStatementRoutineOption>? PgOptionsAfterBody { get; init; }
 
+    /// <summary>Emit the structured body as a PostgreSQL dollar-quoted string.</summary>
+    public bool? PgQuoteBody { get; init; }
+
     /// <summary>
     /// PostgreSQL can have additional keywords after the statement body, pushing the real
     /// end of the statement to a later point.
@@ -82,7 +85,7 @@ public record CreateFunction(ObjectName Name, SqlValueList<StatementRoutineParam
         else
         {
             RoutineFormatter.WritePgOptions(writer, PgOptionsBeforeBody);
-            RoutineFormatter.WriteBody(writer, Body, UseAsBeforeBody);
+            RoutineFormatter.WriteBody(writer, Body, UseAsBeforeBody, PgQuoteBody == true);
             RoutineFormatter.WritePgOptions(writer, PgOptionsAfterBody);
         }
     }
@@ -92,7 +95,14 @@ public record CreateFunction(ObjectName Name, SqlValueList<StatementRoutineParam
         Meta.FormatPreNonSql(writer, manager);
         string routineKeyword = Aggregate ? "AGGREGATE FUNCTION" : "FUNCTION";
         RoutineFormatter.FormatHeader(writer, manager, CreateOrLabel, Definer, routineKeyword, Name, Parameters, IfNotExists, ReturnType, MyCharacteristic, MsOptions, PgOptionsBeforeBody);
-        RoutineFormatter.FormatBody(writer, manager, Body, UseAsBeforeBody);
+        if (PgQuoteBody == true)
+        {
+            RoutineFormatter.FormatBodyQuoted(writer, manager, Body);
+        }
+        else
+        {
+            RoutineFormatter.FormatBody(writer, manager, Body, UseAsBeforeBody);
+        }
         RoutineFormatter.FormatPgOptions(writer, manager, PgOptionsAfterBody);
         Meta.FormatPostNonSql(writer, manager);
     }

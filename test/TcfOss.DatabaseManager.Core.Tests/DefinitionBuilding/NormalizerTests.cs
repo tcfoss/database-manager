@@ -1460,4 +1460,103 @@ public class NormalizerTests
         Assert.Equal(expected, normalizationError.ObjectSourceRef);
         Assert.Equal(expected, inferenceError.ObjectSourceRef);
     }
+
+    [Theory]
+    [InlineData(true, "`library_catalog`.`book`", "`b`.`full_title`")]
+    [InlineData(false, "`book`", "`full_title`")]
+    public void NormalizeStatement_StandaloneSimpleSelectUsesItsOwnSources(
+        bool withLookup, string tableName, string columnName)
+    {
+        var select = Assert.IsType<Select>(ParseRoutineStatement("SELECT full_title, book_id FROM book AS b WHERE book_id > 0"));
+        SimpleSelect query = Assert.IsType<SelectBody.SimpleSelectQuery>(select.Body).Query;
+        var normalizer = CreateRoutineNormalizer(out SchemaIdentifier schema);
+
+        var normalized = Assert.IsType<SimpleSelect>(normalizer.NormalizeStatement(query, schema,
+            withLookup ? _selectableSources : null, routineParameters: [new Identifier("book_id")]));
+
+        Assert.Equal($"SELECT {columnName} AS `full_title`, `book_id` AS `book_id` FROM {tableName} AS `b` WHERE `book_id` > 0",
+            normalized.ToSql());
+    }
+
+    [Fact]
+    public void NormalizeStatement_DistinguishesRoutineQualifiedParametersFromSourceColumns()
+    {
+        Statement statement = ParseRoutineStatement("""
+            SELECT run.book_id, run.book_id AS input, b.book_id AS actual,
+                library_catalog.book.full_title, run.full_name AS author
+            FROM book
+            JOIN book AS b ON b.book_id = run.book_id
+            JOIN contributor AS run ON run.contributor_id = b.book_id
+            """);
+        var normalizer = CreateRoutineNormalizer(out SchemaIdentifier schema);
+
+        var normalized = Assert.IsType<Select>(normalizer.NormalizeStatement(statement, schema, _selectableSources,
+            name: new ObjectIdentifier("run", schema), routineParameters: [new Identifier("book_id")]));
+        SimpleSelect query = Assert.IsType<SelectBody.SimpleSelectQuery>(normalized.Body).Query;
+
+        Assert.Collection(query.Selections,
+            item => Assert.Equal("`run`.`book_id` AS `book_id`", item.ToSql()),
+            item => Assert.Equal("`run`.`book_id` AS `input`", item.ToSql()),
+            item => Assert.Equal("`b`.`book_id` AS `actual`", item.ToSql()),
+            item => Assert.Equal("`library_catalog`.`book`.`full_title` AS `full_title`", item.ToSql()),
+            item => Assert.Equal("`run`.`full_name` AS `author`", item.ToSql()));
+        Assert.Contains("ON `b`.`book_id` = `run`.`book_id`", query.ToSql());
+    }
+
+    [Fact]
+    public void NormalizeStatement_RoutineParametersBindInsideCteAndDoNotLeakIntoNextStatement()
+    {
+        Statement statement = ParseRoutineStatement("""
+            WITH input AS (SELECT read_book.book_id FROM book)
+            SELECT input.book_id FROM input
+            """);
+        var normalizer = CreateRoutineNormalizer(out SchemaIdentifier schema);
+
+        var normalized = Assert.IsType<Select>(normalizer.NormalizeStatement(statement, schema, _selectableSources,
+            name: new ObjectIdentifier("read_book", schema), routineParameters: [new Identifier("book_id")]));
+
+        var cte = Assert.Single(normalized.CommonTableExpression!.Tables);
+        Assert.Equal("SELECT `read_book`.`book_id` AS `book_id` FROM `library_catalog`.`book`", cte.Query.ToSql());
+        Assert.Contains("SELECT `input`.`book_id` AS `book_id` FROM `input`", normalized.ToSql());
+        Assert.Equal("SELECT `library_catalog`.`book`.`book_id` AS `book_id` FROM `library_catalog`.`book`",
+            normalizer.NormalizeStatement(ParseRoutineStatement("SELECT book_id FROM book"), schema, _selectableSources).ToSql());
+    }
+
+    [Fact]
+    public void NormalizeStatement_NestedParameterProjectionHonorsFlatteningForSqlAndComparison()
+    {
+        Statement statement = ParseRoutineStatement("SELECT (book_id + 1) * 2 FROM book");
+        var normalizer = CreateRoutineNormalizer(out SchemaIdentifier schema);
+        Identifier[] parameters = [new Identifier("book_id")];
+
+        var printable = Assert.IsType<Select>(normalizer.NormalizeStatement(statement, schema, _selectableSources,
+            routineParameters: parameters, flatten: false));
+        var comparable = Assert.IsType<Select>(normalizer.NormalizeStatement(statement, schema, _selectableSources,
+            routineParameters: parameters));
+
+        Assert.Equal("SELECT (`book_id` + 1) * 2 FROM `library_catalog`.`book`", printable.ToSql());
+        SimpleSelect query = Assert.IsType<SelectBody.SimpleSelectQuery>(comparable.Body).Query;
+        var selection = Assert.IsType<SimpleSelectItem.UnnamedExpression>(Assert.Single(query.Selections));
+        var product = Assert.IsType<Expressions.BinaryOperator>(selection.Expression);
+        Assert.IsType<Expressions.BinaryOperator>(product.Left);
+    }
+
+    private static Normalizer CreateRoutineNormalizer(out SchemaIdentifier schema)
+    {
+        var settings = new Core.Configuration.Parsing.NormalizationSettings
+        {
+            IdentifierQuotationHandling = IdentifierQuotationHandling.Always,
+            CteDeclarationNameQuotationHandling = IdentifierQuotationHandling.Always,
+        };
+        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database",
+            TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(settings), []);
+        schema = config.Schemas.Keys.Single(schema => schema.Name == "library_catalog");
+        return new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
+    }
+
+    private static Statement ParseRoutineStatement(string sql)
+    {
+        var parser = new TextParser(new GenericLexer(), new Parser());
+        return Assert.Single(parser.ParseText(sql));
+    }
 }
