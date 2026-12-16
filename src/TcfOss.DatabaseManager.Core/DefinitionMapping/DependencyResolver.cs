@@ -28,7 +28,7 @@ public partial class DependencyResolver(ILogger logger, IReadOnlyList<SchemaIden
             PseudoTables = pseudoTableSet,
             FunctionNameProvider = functionNameProvider,
             SearchPath = _searchPath,
-            Filters = ObjectNameFilters.AnyObject | ObjectNameFilters.UnanalyzedContent,
+            Filters = ObjectNameFilters.Unknown | ObjectNameFilters.AnyObject | ObjectNameFilters.UnanalyzedContent,
         };
 
         foreach (IDatabaseObject<Statement> dbObject in databaseObjects)
@@ -37,6 +37,7 @@ public partial class DependencyResolver(ILogger logger, IReadOnlyList<SchemaIden
             manager.ActiveSchema = dbObject.Name.Schema;
 
             List<DependencyNode> dependencies = [];
+            List<ItemRef.ObjectNameRef> externalPrerequisites = [];
             bool hasUnanalyzedContent = false;
 
             foreach (ItemRef itemRef in dbObject.GetReferencedItems(manager))
@@ -46,14 +47,20 @@ public partial class DependencyResolver(ILogger logger, IReadOnlyList<SchemaIden
                     hasUnanalyzedContent = true;
                     continue;
                 }
-                if (itemRef.ObjectHandle == null || itemRef.ObjectHandle == handle || !allHandles.Contains(itemRef.ObjectHandle.Value))
+                if (itemRef is ItemRef.ObjectNameRef { IsUndeclared: true } prerequisite)
+                {
+                    externalPrerequisites.Add(prerequisite);
+                    continue;
+                }
+                if (itemRef.ObjectHandle is not { } dependencyHandle || dependencyHandle == handle
+                    || !allHandles.Contains(dependencyHandle))
                 {
                     continue;
                 }
 
                 dependencies.Add(new DependencyNode
                 {
-                    Handle = itemRef.ObjectHandle.Value,
+                    Handle = dependencyHandle,
                     ItemType = itemRef.Type,
                     DependencyType = ClassifyDependency(dbObject.ObjectType, itemRef)
                 });
@@ -66,6 +73,7 @@ public partial class DependencyResolver(ILogger logger, IReadOnlyList<SchemaIden
                 ObjectType = dbObject.ObjectType,
                 CreateStatement = dbObject.ToCreateStatement(formatManager.Formatting.ObjectNamePrefixWithSchema, formatManager),
                 Dependencies = dependencies,
+                ExternalPrerequisites = externalPrerequisites,
                 HardDependencyHandles = [.. dependencies.Where(d => d.DependencyType == DependencyType.Hard).Select(d => d.Handle)],
                 HasUnanalyzedContent = hasUnanalyzedContent
             };

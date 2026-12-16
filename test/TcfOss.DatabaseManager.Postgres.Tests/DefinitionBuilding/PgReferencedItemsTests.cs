@@ -866,6 +866,39 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void Dependencies_ReportUndeclaredObjectsButNotAmbiguousRoutinesOrKnownBuiltIns()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION overloaded(INT) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION overloaded(TEXT) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE VIEW uses_extension AS SELECT
+                extensions.extension_function(1) AS extension_result,
+                CAST(NULL AS extensions.extension_type) AS typed_result,
+                'value' COLLATE extensions.extension_collation AS collated_result,
+                overloaded(NULL) AS ambiguous_result,
+                COALESCE(NULL, 1) AS builtin_result;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+        SchemaIdentifier schema = view.Name.Schema;
+        var resolver = new DependencyResolver(NullLogger.Instance, [schema]);
+        ObjectHandle viewHandle = ObjectHandle.Create(view.Name, NameHandling.Postgres);
+
+        Dictionary<ObjectHandle, DbObjectNode> nodeMap = resolver.ConstructNodeMap(
+            [view], definition, new PseudoTableSet(schema, []),
+            new PgFunctionNameProvider(), PgTestConfig.GetDifferFormatManager(), NameHandling.Postgres);
+
+        DbObjectNode node = nodeMap[viewHandle];
+        Assert.Collection(node.ExternalPrerequisites,
+            reference => AssertReference(reference, ItemType.Unknown, "extensions.extension_function"),
+            reference => AssertReference(reference, ItemType.Type, "extensions.extension_type"),
+            reference => AssertReference(reference, ItemType.Collation, "extensions.extension_collation"));
+        Assert.All(node.ExternalPrerequisites,
+            reference => Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime));
+        Assert.Empty(node.Dependencies);
+        Assert.Empty(node.HardDependencyHandles);
+    }
+
+    [Fact]
     public void Dependencies_ProcedureCallsResolveOnlyProcedureOverloads()
     {
         PgDefinition definition = BuildDefinition("""
@@ -1145,6 +1178,31 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
                 Assert.Equal(ReferenceBindingTime.Execution, reference.BindingTime);
             },
             reference => AssertReference(reference, ItemType.Parameter, "p"));
+    }
+
+    [Fact]
+    public void Dependencies_ReportUndeclaredRelationsAtExecutionWithoutReportingDeclaredRelationsOutsideGraph()
+    {
+        PgDefinition definition = BuildProceduralDefinition("""
+            BEGIN
+                PERFORM id FROM items;
+                PERFORM p FROM extensions.source;
+                RETURN p;
+            END
+            """);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+        SchemaIdentifier schema = function.Name.Schema;
+        var resolver = new DependencyResolver(NullLogger.Instance, [schema]);
+
+        Dictionary<ObjectHandle, DbObjectNode> nodes = resolver.ConstructNodeMap(
+            [function], definition, new PseudoTableSet(schema, []),
+            new PgFunctionNameProvider(), PgTestConfig.GetDifferFormatManager(), NameHandling.Postgres);
+
+        DbObjectNode node = nodes[function.Identity];
+        ItemRef prerequisite = Assert.Single(node.ExternalPrerequisites);
+        AssertReference(prerequisite, ItemType.Unknown, "extensions.source");
+        Assert.Equal(ReferenceBindingTime.Execution, prerequisite.BindingTime);
+        Assert.Empty(node.Dependencies);
     }
 
     private static void AssertReference(ItemRef reference, ItemType expectedType, string expectedName)

@@ -322,6 +322,7 @@ public partial class ReferencedItemsManager
         return new ItemRef.ObjectNameRef(type, name)
         {
             ObjectHandle = objectHandle,
+            IsUndeclared = type == ItemType.Unknown && MaybeExpectingTableOrView(),
             LocalBinding = binding,
             BindingTime = CurrentBindingTime
         };
@@ -348,7 +349,12 @@ public partial class ReferencedItemsManager
         {
             return null;
         }
-        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, BindingTime = CurrentBindingTime };
+        return new ItemRef.ObjectNameRef(type, name)
+        {
+            ObjectHandle = objectHandle,
+            IsUndeclared = objectHandle == null && type != ItemType.BuiltInFunction,
+            BindingTime = CurrentBindingTime
+        };
     }
 
     /// <summary>
@@ -426,7 +432,12 @@ public partial class ReferencedItemsManager
             return null;
         }
 
-        return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, BindingTime = CurrentBindingTime };
+        return new ItemRef.ObjectNameRef(type, name)
+        {
+            ObjectHandle = objectHandle,
+            IsUndeclared = type == ItemType.Unknown,
+            BindingTime = CurrentBindingTime
+        };
     }
 
     /// <summary>
