@@ -44,6 +44,12 @@ public abstract class ParseException(string message, Location? location, Excepti
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Parse_ExpectedOneOfButFound);
     }
 
+    public class IncompatibleOptions(string option1, string option2, Location? location = null)
+        : ParseException(s_compositeFormat.Apply(option1, option2), location)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Parse_IncompatibleOptions);
+    }
+
     public class ValueOutOfRange(string label, string value, long minimum, long maximum, Location? location = null)
         : ParseException(s_compositeFormat.Apply(label, value, minimum, maximum), location)
     {

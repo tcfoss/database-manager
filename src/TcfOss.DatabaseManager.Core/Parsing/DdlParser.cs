@@ -1401,6 +1401,143 @@ public class DdlParser
         };
     }
 
+    public CreateCollation ParseCreateCollation(ParserState state)
+    {
+        state.ExpectKeyword(Keyword.COLLATION);
+
+        bool ifNotExists = state.ParseKeywordsAll(Keyword.IF, Keyword.NOT, Keyword.EXISTS);
+        ObjectName name = _parseObjectName(state);
+
+        if (state.ParseKeyword(Keyword.FROM))
+        {
+            return new CreateCollation.Copy(name, _parseObjectName(state)) { IfNotExists = ifNotExists };
+        }
+
+        state.ExpectLeftParen();
+
+        DuplicateGuard seen = new();
+        SqlValueList<PgStatementCollationOption> options = [];
+
+        while (true)
+        {
+            Location location = state.Peek().Location;
+
+            PgCollationOptionName optionName;
+            if (state.Peek() is Word { QuoteStyle: QuoteStyle.Ansi } quoted && !quoted.Value.Any(char.IsUpper))
+            {
+                if (!PgCollationOptionName.TryParse(quoted.Value, out PgCollationOptionName? quotedName))
+                {
+                    throw state.ExpectedException<PgCollationOptionName>();
+                }
+                state.Next();
+                optionName = quotedName;
+            }
+            else
+            {
+                optionName = state.ParseStringEnum<PgCollationOptionName>();
+            }
+
+            if (optionName == PgCollationOptionName.From)
+            {
+                if (options is [PgStatementCollationOption first, ..])
+                {
+                    throw new ParseException.IncompatibleOptions(PgCollationOptionName.From.Text, first.Name.Text, location);
+                }
+                state.ExpectToken<Equal>();
+                ObjectName source = _parseObjectName(state);
+                state.ExpectRightParen();
+                return new CreateCollation.Copy(name, source) { IfNotExists = ifNotExists, UseDefinitionList = true };
+            }
+            if (optionName == PgCollationOptionName.Locale)
+            {
+                if (seen.Contains(PgCollationOptionName.LcCollate.Text))
+                {
+                    throw new ParseException.IncompatibleOptions(PgCollationOptionName.Locale.Text, PgCollationOptionName.LcCollate.Text, location);
+                }
+                if (seen.Contains(PgCollationOptionName.LcCtype.Text))
+                {
+                    throw new ParseException.IncompatibleOptions(PgCollationOptionName.Locale.Text, PgCollationOptionName.LcCtype.Text, location);
+                }
+            }
+            if (optionName == PgCollationOptionName.LcCollate && seen.Contains(PgCollationOptionName.Locale.Text))
+            {
+                throw new ParseException.IncompatibleOptions(PgCollationOptionName.LcCollate.Text, PgCollationOptionName.Locale.Text, location);
+            }
+            if (optionName == PgCollationOptionName.LcCtype && seen.Contains(PgCollationOptionName.Locale.Text))
+            {
+                throw new ParseException.IncompatibleOptions(PgCollationOptionName.LcCtype.Text, PgCollationOptionName.Locale.Text, location);
+            }
+
+            seen.AddGuarded(optionName, location);
+            options.Add(ParsePgCollationOption(state, optionName));
+
+            if (!state.ConsumeTokenIs<Comma>())
+            {
+                break;
+            }
+        }
+
+        state.ExpectRightParen();
+
+        return new CreateCollation.Defined(name, options) { IfNotExists = ifNotExists };
+    }
+
+    private static PgStatementCollationOption ParsePgCollationOption(ParserState state, PgCollationOptionName name)
+    {
+        bool hasEquals = state.ConsumeTokenIs<Equal>();
+        if (name == PgCollationOptionName.Deterministic)
+        {
+            (bool deterministic, string? deterministicSql) = ParsePgBooleanValueSub(state, hasEquals);
+            return new PgStatementCollationOption.Deterministic(deterministic)
+            {
+                OriginalValueSql = deterministicSql,
+                IsBare = !hasEquals
+            };
+        }
+        if (!hasEquals)
+        {
+            throw state.ExpectedException("=");
+        }
+
+        Token valueToken = state.Peek();
+        int valueStart = state.Position;
+        string text = ParsePgCollationOptionText(state);
+        string sql = state.PeekFromN(valueStart).ToStringRange();
+        if (name == PgCollationOptionName.Provider)
+        {
+            if (!PgCollationProvider.TryParse(text, out PgCollationProvider? provider))
+            {
+                throw ParserState.ExpectedCategoryException("collation provider", valueToken);
+            }
+            return new PgStatementCollationOption.Provider(provider) { OriginalValueSql = sql };
+        }
+        return name.Kind switch
+        {
+            PgCollationOptionName.ValueKind.Locale => new PgStatementCollationOption.Locale(text) { OriginalValueSql = sql },
+            PgCollationOptionName.ValueKind.LcCollate => new PgStatementCollationOption.LcCollate(text) { OriginalValueSql = sql },
+            PgCollationOptionName.ValueKind.LcCtype => new PgStatementCollationOption.LcCtype(text) { OriginalValueSql = sql },
+            PgCollationOptionName.ValueKind.Rules => new PgStatementCollationOption.Rules(text) { OriginalValueSql = sql },
+            PgCollationOptionName.ValueKind.Version => new PgStatementCollationOption.Version(text) { OriginalValueSql = sql },
+            _ => throw new DefensiveGuardException("collation option", name.ToString())
+        };
+    }
+
+    /// <summary>Parses a definition-list value as text, folding unquoted identifiers to lowercase.</summary>
+    private static string ParsePgCollationOptionText(ParserState state)
+    {
+        switch (state.Peek())
+        {
+            case Word { Sigil: SigilKind.None } word:
+                state.Next();
+                return word.QuoteStyle == QuoteStyle.None ? word.Value.ToLowerInvariant() : word.Value;
+            case NumericLiteral number:
+                state.Next();
+                return number.GetDecimalText();
+            default:
+                return ValueParser.ParseStringValue(state).GetDecodedText();
+        }
+    }
+
     public AlterIndexAttachPartition ParseAlterIndexAttachPartition(ParserState state)
     {
         state.ExpectKeyword(Keyword.INDEX);
