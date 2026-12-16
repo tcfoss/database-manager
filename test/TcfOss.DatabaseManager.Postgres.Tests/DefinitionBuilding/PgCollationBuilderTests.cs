@@ -23,13 +23,15 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Null(collation.Version);
     }
 
-    [Fact]
-    public void Collations_CanonicalizeBuiltinLocales()
+    [Theory]
+    [InlineData("C.UTF8", "C.UTF-8")]
+    [InlineData("PG_UNICODE_FAST", "PG_UNICODE_FAST")]
+    public void Collations_CanonicalizeBuiltinLocales(string locale, string expected)
     {
-        PgCollation collation = BuildSingle("CREATE COLLATION fast (PROVIDER = builtin, LOCALE = 'C.UTF8')");
+        PgCollation collation = BuildSingle($"CREATE COLLATION fast (PROVIDER = builtin, LOCALE = '{locale}')");
 
         Assert.Equal(PgCollationProvider.BuiltIn, collation.Provider);
-        Assert.Equal("C.UTF-8", collation.Locale);
+        Assert.Equal(expected, collation.Locale);
         Assert.Null(collation.LcCollate);
         Assert.Null(collation.LcCtype);
     }
@@ -51,6 +53,19 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(collation, BuildSingle(emitted));
     }
 
+    [Theory]
+    [InlineData("de_DE", null, "LC_COLLATE = 'de_DE'")]
+    [InlineData(null, "de_DE", "LC_CTYPE = 'de_DE'")]
+    public void Collations_EmitPartialLcOptionsOfConstructedCollations(string? lcCollate, string? lcCtype, string expectedOption)
+    {
+        var name = new ObjectIdentifier("c1", new SchemaIdentifier("public", new CatalogIdentifier("catalog")));
+        var collation = new PgCollation(name, PgCollationProvider.Libc, null, lcCollate, lcCtype);
+
+        string emitted = collation.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ToSql();
+
+        Assert.Equal($"CREATE COLLATION c1 (PROVIDER = libc, {expectedOption})", emitted);
+    }
+
     [Fact]
     public void Collations_UseTheirOwnNameScope()
     {
@@ -65,6 +80,7 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
         ObjectHandle handle = collation.GetHandle(PgTestConfig.GetTestConfig().NameHandling);
         Assert.Equal(ObjectType.Collation, definition.GetObjectType(handle));
         Assert.Equal(ObjectType.Table, definition.GetObjectType(handle with { NameScope = null }));
+        Assert.Null(definition.GetObjectType(handle with { Name = "missing" }));
     }
 
     [Fact]
@@ -93,6 +109,7 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
 
     [Theory]
     [InlineData("LC_COLLATE = 'C'", "LC_CTYPE must be specified for the libc provider")]
+    [InlineData("LC_CTYPE = 'C'", "LC_COLLATE must be specified for the libc provider")]
     [InlineData("PROVIDER = icu", "LOCALE must be specified for the icu provider")]
     [InlineData("PROVIDER = builtin", "LOCALE must be specified for the builtin provider")]
     [InlineData("PROVIDER = builtin, LOCALE = C", "'c' is not a locale of the builtin provider")]
@@ -110,11 +127,16 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(new SourceRef(1, statement.Meta.Start!.Value, statement.Meta.End!.Value), error.ObjectSourceRef);
     }
 
-    [Fact]
-    public void Collations_RejectLocaleWithLcOptionsOnSuppliedAsts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Collations_RejectLocaleWithLcOptionsOnSuppliedAsts(bool lcCollate)
     {
         var statement = Assert.IsType<CreateCollation.Defined>(ParseStatement("CREATE COLLATION bad (LOCALE = 'C')"));
-        statement = statement with { Options = [.. statement.Options, new PgStatementCollationOption.LcCtype("C")] };
+        PgStatementCollationOption lcOption = lcCollate
+            ? new PgStatementCollationOption.LcCollate("C")
+            : new PgStatementCollationOption.LcCtype("C");
+        statement = statement with { Options = [.. statement.Options, lcOption] };
         var builder = CreateBuilder();
         builder.ProcessStatements([statement], GetSchema(), 1);
 

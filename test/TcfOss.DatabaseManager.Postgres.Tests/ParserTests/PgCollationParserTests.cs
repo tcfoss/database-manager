@@ -62,6 +62,7 @@ public class PgCollationParserTests : ParserTestsBase<PgLexer, PgParser>
         ]);
 
         Assert.Equal("CREATE COLLATION ci (PROVIDER = icu, LOCALE = 'it''s', DETERMINISTIC = FALSE)", statement.ToSql());
+        Assert.Equal("DETERMINISTIC = TRUE", new PgStatementCollationOption.Deterministic(true).ToSql());
         var parsed = Assert.IsType<CreateCollation.Defined>(ParseStatement(statement.ToSql()));
         Assert.Equal("it's", Assert.IsType<PgStatementCollationOption.Locale>(parsed.Options[1]).Text);
     }
@@ -84,7 +85,8 @@ public class PgCollationParserTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("CREATE COLLATION c (locale = 'a', locale = 'b')")]
     [InlineData("CREATE COLLATION c (LOCALE = 'a', Locale = 'b')")]
     [InlineData("CREATE COLLATION c (\"LOCALE\" = 'a')")]
-    [InlineData("CREATE COLLATION c (colour = 'a')")]
+    [InlineData("CREATE COLLATION c (\"color\" = 'a')")]
+    [InlineData("CREATE COLLATION c (color = 'a')")]
     [InlineData("CREATE COLLATION c (locale = 'a', lc_collate = 'b')")]
     [InlineData("CREATE COLLATION c (lc_ctype = 'b', locale = 'a')")]
     [InlineData("CREATE COLLATION c (from = d, locale = 'a')")]

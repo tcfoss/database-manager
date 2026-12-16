@@ -34,10 +34,11 @@ internal static class PgRoutineCallResolver
         List<(ObjectHandle Handle, List<DataType> ParameterTypes)> candidates = [];
         foreach (ObjectHandle overload in overloads)
         {
-            SqlValueList<RoutineParameter.Postgres>? parameters = definition.Functions.GetValueOrDefault(overload)?.Parameters
-                ?? definition.Procedures.GetValueOrDefault(overload)?.Parameters;
-            if (parameters != null
-                && MatchParameters(callArguments, variadicMarker, parameters, procedureCall, context.NameHandling) is { } types)
+            // Overloads come from the definition's own routine keys.
+            SqlValueList<RoutineParameter.Postgres> parameters = definition.Functions.TryGetValue(overload, out PgStoredFunction? function)
+                ? function.Parameters
+                : definition.Procedures[overload].Parameters;
+            if (MatchParameters(callArguments, variadicMarker, parameters, procedureCall, context.NameHandling) is { } types)
             {
                 candidates.Add((overload, types));
             }
@@ -112,7 +113,8 @@ internal static class PgRoutineCallResolver
         List<RoutineParameter.Postgres> declared = [.. parameters.Where(parameter =>
             procedureCall || parameter.Direction != RoutineParameterDirection.Out)];
         int requiredCount = declared.Count - declared.Count(parameter => parameter.DefaultExpression != null);
-        bool isVariadic = declared is [.., { Direction.Kind: RoutineParameterDirection.ValueKind.Variadic }];
+        // Construction stores an element type on, and only on, the VARIADIC parameter.
+        bool isVariadic = declared is [.., { VariadicElementType: not null }];
         int count = arguments.Count;
         if (count < requiredCount)
         {
@@ -137,7 +139,7 @@ internal static class PgRoutineCallResolver
         }
         return [.. arguments.Select((_, index) => PgRoutineIdentityBuilder.NormalizeIdentityType(
             expandVariadic && index >= declared.Count - 1
-                ? GetVariadicElementType(declared[^1])
+                ? declared[^1].VariadicElementType!
                 : declared[index].DataType))];
     }
 
@@ -158,11 +160,6 @@ internal static class PgRoutineCallResolver
             types.Add(PgRoutineIdentityBuilder.NormalizeIdentityType(declared[index].DataType));
         }
         return given.Take(requiredCount).All(supplied => supplied) ? types : null;
-    }
-
-    private static DataType GetVariadicElementType(RoutineParameter.Postgres parameter)
-    {
-        return parameter.VariadicElementType ?? (parameter.DataType as PgDataType.Array)?.ElementType ?? parameter.DataType;
     }
 
     private static List<DataType>? GetArgumentTypes(List<CallArgument> arguments, PgDefinition definition,

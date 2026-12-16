@@ -850,6 +850,14 @@ public class DdlParserTests : ParserTestsBase<GenericLexer, Parser>
         Assert.Equal(!additionalTarget, state.PeekIs<Lexing.Tokens.Eof>());
     }
 
+    [Fact]
+    public void CreateCollation_CoreParserRoundTrips()
+    {
+        const string sql = "CREATE COLLATION german (LOCALE = 'de_DE')";
+
+        Assert.Equal(sql, Assert.IsType<CreateCollation.Defined>(ParseStatement(sql)).ToSql());
+    }
+
     private sealed class SingleTargetDdlParser(Parser parser) : DdlParser(parser)
     {
         protected override bool SupportsDropObjectList(DroppableObject objectType) => false;

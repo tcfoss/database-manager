@@ -1400,6 +1400,45 @@ public class ReferencedItemsTests
         Assert.Throws<ArgumentException>("target", () => assignment.GetReferencedItems(manager).ToArray());
     }
 
+    [Fact]
+    public void DefaultDefinitionResolution_FindsDeclaredCastTypesAndIgnoresCollations()
+    {
+        var schema = new SchemaIdentifier("myschema", new CatalogIdentifier("def"));
+        var provider = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType>
+        {
+            [ObjectHandle.Create([new Identifier("declared_type")], schema, NameHandling.None)] = ObjectType.Type,
+            [ObjectHandle.Create([new Identifier("some_table")], schema, NameHandling.None)] = ObjectType.Table,
+        });
+        var expression = ParseExpression(
+            "CAST(1 AS declared_type) + CAST(2 AS some_table) + CAST(3 AS missing_type) || ('x' COLLATE some_collation)");
+
+        ItemRef[] items = [.. expression.GetReferencedItems(new ReferencedItemsManager
+        {
+            Filters = ObjectNameFilters.Type | ObjectNameFilters.Collation,
+            Definition = provider,
+            ActiveSchema = schema,
+        })];
+
+        Assert.Collection(items,
+            item =>
+            {
+                Assert.Equal(ItemType.Type, item.Type);
+                Assert.Equal("declared_type", item.ObjectHandle!.Value.Name);
+            },
+            item =>
+            {
+                Assert.Equal(ItemType.Type, item.Type);
+                Assert.Equal("some_table", item.N());
+                Assert.Null(item.ObjectHandle);
+            },
+            item =>
+            {
+                Assert.Equal(ItemType.Type, item.Type);
+                Assert.Equal("missing_type", item.N());
+                Assert.Null(item.ObjectHandle);
+            });
+    }
+
     // ===== Parse helpers =====
 
     public static Expression ParseExpression(string sql)

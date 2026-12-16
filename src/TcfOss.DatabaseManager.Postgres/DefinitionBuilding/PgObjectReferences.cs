@@ -163,18 +163,14 @@ internal static class PgObjectReferences
     }
 
     /// <summary>
-    /// Creates a reference to a routine whose overload was selected during construction.
+    /// Creates a reference to a function whose overload was selected during construction.
     /// </summary>
     public static ItemRef? CreateRoutineRef(ObjectName name, ObjectHandle key, ItemType unresolvedType,
         ReferencedItemsManager context)
     {
-        ItemType? type = context.Definition?.GetObjectType(key) switch
-        {
-            ObjectType.Function => ItemType.Function,
-            ObjectType.Procedure => ItemType.Procedure,
-            _ => null
-        };
-        return context.CreateResolvedObjectRef(type ?? unresolvedType, name, type == null ? null : key);
+        // Construction binds trigger and type support functions only to functions, never to procedures.
+        bool declared = context.Definition?.GetObjectType(key) == ObjectType.Function;
+        return context.CreateResolvedObjectRef(declared ? ItemType.Function : unresolvedType, name, declared ? key : null);
     }
 
     public static ItemRef? CreateSupportFunctionRef(PgTypeSupportFunction function, SchemaIdentifier ownerSchema,

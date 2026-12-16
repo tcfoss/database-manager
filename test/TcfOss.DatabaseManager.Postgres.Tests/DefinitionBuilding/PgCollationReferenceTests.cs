@@ -93,6 +93,44 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
+    [InlineData("default", true)]
+    [InlineData("unicode", true)]
+    [InlineData("pg_c_utf8", true)]
+    [InlineData("pg_unicode_fast", true)]
+    [InlineData("C.UTF-8", true)]
+    [InlineData("c.utf8", true)]
+    [InlineData("de-X-ICU", true)]
+    [InlineData("de_DE", true)]
+    [InlineData("deu_DEU", true)]
+    [InlineData("sr_RS@latin", true)]
+    [InlineData("nounderscore", false)]
+    [InlineData("x_DE", false)]
+    [InlineData("abcd_DE", false)]
+    [InlineData("en_U", false)]
+    [InlineData("en_USAX", false)]
+    [InlineData("en_U1", false)]
+    public void CollationReferences_RecognizeCatalogProvidedLocaleNames(string name, bool catalogProvided)
+    {
+        PgDefinition definition = BuildDefinition($"""
+            CREATE VIEW collated_view AS SELECT 'a' COLLATE "{name}" AS value;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+
+        ItemRef[] references = [.. view.GetReferencedItems(CreateContext(definition, ObjectNameFilters.Collation))];
+
+        if (catalogProvided)
+        {
+            Assert.Empty(references);
+        }
+        else
+        {
+            ItemRef reference = Assert.Single(references);
+            Assert.Equal(ItemType.Collation, reference.Type);
+            Assert.Null(reference.ObjectHandle);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void CollationReferences_RespectConfiguredCatalogPrecedence(bool catalogAfterPublic)
