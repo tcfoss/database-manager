@@ -12,7 +12,7 @@ CLI supports. This skill assumes the executable is already on PATH.
 ## Repository Settings
 
 - Most recent test results are in `test-results/latest`
-- To regenerate coverage reports, run `dbman-dev-coverage --solution solutions/BasicTests.slnx`. This will generate coverage based on unit tests and lightweight (i.e. containerless) integration tests. It will create a report in `test-results/<timestamp>_<solution-name>/` and copy it to `test-results/latest`.
+- To regenerate coverage reports, run `dbman-dev-coverage solutions/BasicTests.slnx`. This will generate coverage based on unit tests and lightweight (i.e. containerless) integration tests. It will create a report in `test-results/<timestamp>_<solution-name>/` and copy it to `test-results/latest`.
 - Prefer OpenCover for exact branch identity.
 
 ## Procedure
@@ -88,7 +88,7 @@ ldev-coverage compare --baseline test-results/<before-run>/OpenCover.xml --curre
 
 ## DatabaseManager Workflow
 
-- Refresh reports with `dbman-dev-coverage --solution solutions/BasicTests.slnx`.
+- Refresh reports with `dbman-dev-coverage solutions/BasicTests.slnx`.
    This runs unit tests and the configured lightweight/containerless integration
    tests, writes a timestamped report, and refreshes `test-results/latest`.
 - `dbman-dev-coverage` redacts the license when echoing commands. Run it directly,
@@ -96,7 +96,7 @@ ldev-coverage compare --baseline test-results/<before-run>/OpenCover.xml --curre
   does not require additional redaction:
 
    ```sh
-   dbman-dev-coverage --solution solutions/BasicTests.slnx
+   dbman-dev-coverage solutions/BasicTests.slnx
    ```
 - Start branch triage with a narrow query, for example:
 

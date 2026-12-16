@@ -9,6 +9,19 @@ public static class PgBuiltInTypes
 {
     public static FrozenDictionary<string, DataType> ByCatalogName { get; } = CreateTypes();
 
+    internal static bool IsCatalogTypeName(string name)
+    {
+        // pg_type.dat also contains types that can be named in expressions but have no canonical model yet.
+        return ByCatalogName.ContainsKey(name)
+            || name is "pg_node_tree" or "pg_ndistinct" or "pg_dependencies" or "pg_mcv_list"
+                or "pg_brin_bloom_summary" or "pg_brin_minmax_multi_summary"
+            || (name.StartsWith('_') ? name.AsSpan(1) : name.AsSpan()) is
+                "char" or "name" or "int2vector" or "oidvector" or "tid" or "xid" or "xid8" or "cid" or "aclitem"
+                or "refcursor" or "regproc" or "regprocedure" or "regoper" or "regoperator" or "regclass"
+                or "regcollation" or "regtype" or "regrole" or "regnamespace" or "regconfig" or "regdictionary"
+                or "gtsvector";
+    }
+
     private static FrozenDictionary<string, DataType> CreateTypes()
     {
         var types = new Dictionary<string, DataType>(StringComparer.Ordinal)

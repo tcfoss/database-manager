@@ -248,14 +248,6 @@ public class PgTypeResolutionManager
 
     private IEnumerable<SchemaIdentifier> GetCandidateSchemas(ObjectName name, SchemaIdentifier activeSchema)
     {
-        if (name.Values.Count == 1
-            && !_config.SearchPath.Any(schema => Handle.GetNamePart(schema, _config.NameHandling) == "pg_catalog"))
-        {
-            yield return new SchemaIdentifier("pg_catalog", activeSchema.Catalog);
-        }
-        foreach (SchemaIdentifier schema in _config.GetCandidateSchemas(name, activeSchema))
-        {
-            yield return schema;
-        }
+        return _config.GetCandidateSchemas(name, activeSchema);
     }
 }

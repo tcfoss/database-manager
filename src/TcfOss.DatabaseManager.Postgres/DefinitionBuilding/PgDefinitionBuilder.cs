@@ -516,10 +516,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
         string[] searchPath = [.. Config.SearchPath.Select(schema => Handle.GetNamePart(schema, Config.NameHandling))];
-        if (!searchPath.Contains("pg_catalog", StringComparer.Ordinal))
-        {
-            searchPath = ["pg_catalog", .. searchPath];
-        }
 
         foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {

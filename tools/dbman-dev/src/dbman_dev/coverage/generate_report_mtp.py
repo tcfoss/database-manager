@@ -384,7 +384,9 @@ def _parse_args() -> _RunConfig:
     parser = _ap.ArgumentParser(
         description="Generate a code coverage report using ReportGenerator (MTP-mode dotnet test)."
     )
-    parser.add_argument("--solution", help="Path to the solution or project file to test.")
+    parser.add_argument(
+        "solution", help="(Optional) path to the solution or project file to test.", nargs="?"
+    )
     parser.add_argument("--license", help="ReportGenerator license key or path to license file.")
     parser.add_argument(
         "--history-dir",

@@ -9,10 +9,12 @@ using TcfOss.DatabaseManager.Core.Statements;
 
 namespace TcfOss.DatabaseManager.Core.DefinitionMapping;
 
-public partial class DependencyResolver(ILogger logger)
+/// <param name="searchPath">Schemas searched for unqualified names; when null, names resolve in each object's schema.</param>
+public partial class DependencyResolver(ILogger logger, IReadOnlyList<SchemaIdentifier>? searchPath = null)
     : IResolveDependencies
 {
     private readonly ILogger _logger = logger;
+    private readonly IReadOnlyList<SchemaIdentifier>? _searchPath = searchPath;
 
     public Dictionary<ObjectHandle, DbObjectNode> ConstructNodeMap(List<IDatabaseObject<Statement>> databaseObjects, IHaveObjects objectProvider, PseudoTableSet pseudoTableSet, IFunctionNameProvider functionNameProvider, DifferFormatManager formatManager, NameHandling nameHandling)
     {
@@ -25,6 +27,7 @@ public partial class DependencyResolver(ILogger logger)
             Definition = objectProvider,
             PseudoTables = pseudoTableSet,
             FunctionNameProvider = functionNameProvider,
+            SearchPath = _searchPath,
             Filters = ObjectNameFilters.AnyObject | ObjectNameFilters.UnanalyzedContent,
         };
 

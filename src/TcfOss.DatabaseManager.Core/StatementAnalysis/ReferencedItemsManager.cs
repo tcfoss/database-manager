@@ -350,6 +350,19 @@ public partial class ReferencedItemsManager
         return new ItemRef.ObjectNameRef(type, name) { ObjectHandle = objectHandle, BindingTime = CurrentBindingTime };
     }
 
+    /// <summary>
+    /// Creates a reference to a named data type. Returns null for built-in types.
+    /// </summary>
+    public ItemRef? CreateTypeRef(ObjectName name)
+    {
+        return Definition?.ResolveType(name, GetCandidateHandles(name.Values), NameHandling) switch
+        {
+            TypeResolution.BuiltIn => null,
+            TypeResolution.Found found => CreateResolvedObjectRef(found.ItemType, found.Name, found.Handle),
+            _ => CreateResolvedObjectRef(ItemType.Type, name, null)
+        };
+    }
+
     public ItemRef? CreateUnanalyzedContentRef(UnanalyzedContentKind kind)
     {
         if (!Filters.HasFlag(ObjectNameFilters.UnanalyzedContent))

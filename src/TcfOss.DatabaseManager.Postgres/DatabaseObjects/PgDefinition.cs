@@ -3,6 +3,7 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
@@ -19,6 +20,11 @@ public class PgDefinition : IHaveObjects
     public DatabaseObjectDict<PgStoredProcedure> Procedures { get; init; } = [];
     public DatabaseObjectDict<DatabaseComponentDict<PgTrigger>> Triggers { get; init; } = [];
     public ValueDict<PgCommentTarget, string> Comments { get; init; } = [];
+
+    TypeResolution? IHaveObjects.ResolveType(ObjectName name, IEnumerable<ObjectHandle> candidates, NameHandling nameHandling)
+    {
+        return PgObjectReferences.ResolveType(this, name, candidates, nameHandling);
+    }
 
     /// <summary>
     /// Finds relations and routines by their keys. Handles in the <see cref="PgNameScopes.Type"/> scope find

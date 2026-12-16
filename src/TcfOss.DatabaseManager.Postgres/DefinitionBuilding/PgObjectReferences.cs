@@ -29,6 +29,43 @@ internal static class PgObjectReferences
         }
     }
 
+    /// <summary>
+    /// Resolves a type name that canonical construction left unresolved, such as an expression's cast target.
+    /// </summary>
+    public static TypeResolution? ResolveType(PgDefinition definition, ObjectName name, IEnumerable<ObjectHandle> candidates,
+        NameHandling nameHandling)
+    {
+        List<ObjectHandle> searched = [.. candidates];
+        if (name.Values.Count == 1 && searched is [var first, ..] && !searched.Any(candidate => candidate.Schema == "pg_catalog"))
+        {
+            searched.Insert(0, first with { Schema = "pg_catalog" });
+        }
+
+        foreach (ObjectHandle candidate in searched)
+        {
+            if (candidate.Schema == "pg_catalog" && PgBuiltInTypes.IsCatalogTypeName(candidate.Name))
+            {
+                return new TypeResolution.BuiltIn();
+            }
+
+            ObjectHandle typeHandle = candidate with { NameScope = PgNameScopes.Type };
+            ObjectHandle relationHandle = candidate with { NameScope = null };
+            // View row types are not in the stored type identity map.
+            ObjectIdentifier? typeName =
+                (definition.TypeIdentities.GetValueOrDefault(typeHandle)?.DataType.GetBaseDataType() as PgDataType.Custom)?.Name
+                ?? definition.CustomTypes.GetValueOrDefault(typeHandle)?.Name
+                ?? definition.Views.GetValueOrDefault(relationHandle)?.Name
+                ?? definition.MaterializedViews.GetValueOrDefault(relationHandle)?.Name
+                ?? definition.Tables.GetValueOrDefault(relationHandle)?.Name;
+            if (typeName != null
+                && ResolveCustomType(typeName, definition, nameHandling) is (ItemType type, ObjectName resolvedName, { } handle))
+            {
+                return new TypeResolution.Found(type, resolvedName, handle);
+            }
+        }
+        return null;
+    }
+
     public static IEnumerable<ItemRef> GetTypeReferences(DataType dataType, ReferencedItemsManager context)
     {
         if (dataType.GetBaseDataType() is not PgDataType.Custom custom)
@@ -36,43 +73,42 @@ internal static class PgObjectReferences
             yield break;
         }
 
-        ObjectIdentifier name = custom.Name;
-        ObjectHandle typeHandle = ObjectHandle.Create(name, context.NameHandling, PgNameScopes.Type);
-
-        // Multiranges are created implicitly by their range type.
-        if (context.Definition is PgDefinition definition
-            && definition.TypeIdentities.TryGetValue(typeHandle, out PgTypeIdentity? identity) && identity.Owner is { } owner)
-        {
-            name = owner;
-            typeHandle = ObjectHandle.Create(name, context.NameHandling, PgNameScopes.Type);
-        }
-
-        ItemType type = ItemType.Type;
-        ObjectHandle? handle = null;
-        if (context.Definition?.GetObjectType(typeHandle) == ObjectType.Type)
-        {
-            handle = typeHandle;
-        }
-        else
-        {
-            ObjectHandle relationHandle = ObjectHandle.Create(name, context.NameHandling);
-            ItemType? relationType = context.Definition?.GetObjectType(relationHandle) switch
-            {
-                ObjectType.Table => ItemType.Table,
-                ObjectType.View or ObjectType.MaterializedView => ItemType.View,
-                ObjectType.Sequence => ItemType.Sequence,
-                _ => null
-            };
-            if (relationType is { } found)
-            {
-                type = found;
-                handle = relationHandle;
-            }
-        }
-        if (context.CreateResolvedObjectRef(type, name.ToObjectName(2), handle) is { } reference)
+        (ItemType type, ObjectName name, ObjectHandle? handle) = ResolveCustomType(custom.Name, context.Definition, context.NameHandling);
+        if (context.CreateResolvedObjectRef(type, name, handle) is { } reference)
         {
             yield return reference;
         }
+    }
+
+    private static (ItemType Type, ObjectName Name, ObjectHandle? Handle) ResolveCustomType(ObjectIdentifier name,
+        IHaveObjects? definition, NameHandling nameHandling)
+    {
+        ObjectHandle typeHandle = ObjectHandle.Create(name, nameHandling, PgNameScopes.Type);
+
+        // Multiranges are created implicitly by their range type.
+        if (definition is PgDefinition pgDefinition
+            && pgDefinition.TypeIdentities.TryGetValue(typeHandle, out PgTypeIdentity? identity) && identity.Owner is { } owner)
+        {
+            name = owner;
+            typeHandle = ObjectHandle.Create(name, nameHandling, PgNameScopes.Type);
+        }
+
+        if (definition?.GetObjectType(typeHandle) == ObjectType.Type)
+        {
+            return (ItemType.Type, name.ToObjectName(2), typeHandle);
+        }
+
+        ObjectHandle relationHandle = ObjectHandle.Create(name, nameHandling);
+        ItemType? relationType = definition?.GetObjectType(relationHandle) switch
+        {
+            ObjectType.Table => ItemType.Table,
+            ObjectType.View or ObjectType.MaterializedView => ItemType.View,
+            ObjectType.Sequence => ItemType.Sequence,
+            _ => null
+        };
+        return relationType is { } found
+            ? (found, name.ToObjectName(2), relationHandle)
+            : (ItemType.Type, name.ToObjectName(2), null);
     }
 
     public static IEnumerable<ItemRef> GetTypeReferences(FunctionReturn returnType, ReferencedItemsManager context)

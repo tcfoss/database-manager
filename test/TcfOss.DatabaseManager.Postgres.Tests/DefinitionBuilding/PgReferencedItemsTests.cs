@@ -14,6 +14,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DefinitionBuilding;
 
@@ -1005,6 +1006,143 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         Assert.True(order.IndexOf(moodHandle) < order.IndexOf(itemsHandle));
         Assert.True(order.IndexOf(moodHandle) < order.IndexOf(caller.Identity));
         Assert.True(order.IndexOf(helper.Identity) < order.IndexOf(caller.Identity));
+    }
+
+    [Fact]
+    public void Dependencies_CastTargetsInDeclarationsAndSqlBodiesBindAtCreation()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TABLE items (
+                label TEXT DEFAULT CAST('ok' AS mood)::text,
+                CONSTRAINT valid_label CHECK (label::mood IS NOT NULL)
+            );
+            CREATE INDEX item_mood ON items ((CAST(label AS mood)));
+            CREATE DOMAIN mood_label AS TEXT CONSTRAINT valid_mood CHECK (VALUE::mood IS NOT NULL);
+            CREATE VIEW item_view AS SELECT CAST(NULL AS mood[]) AS labels;
+            CREATE FUNCTION caller() RETURNS TEXT RETURN CAST('ok'::mood AS text);
+            CREATE TYPE mood AS ENUM ('ok');
+            """);
+        PgCustomType mood = definition.CustomTypes.Values.Single(type => type.Name.Name == "mood");
+        ObjectHandle moodHandle = mood.GetHandle(NameHandling.Postgres);
+        PgTable table = Assert.Single(definition.Tables.Values);
+        PgCustomType domain = definition.CustomTypes.Values.Single(type => type.Name.Name == "mood_label");
+        PgView view = Assert.Single(definition.Views.Values);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+        ReferencedItemsManager context = CreateDependencyContext(definition, ObjectNameFilters.Type);
+
+        Assert.Equal(3, table.GetReferencedItems(context).Count());
+        Assert.All(table.GetReferencedItems(context), AssertCastTarget);
+        AssertCastTarget(Assert.Single(domain.GetReferencedItems(context)));
+        AssertCastTarget(Assert.Single(view.GetReferencedItems(context)));
+        AssertCastTarget(Assert.Single(function.GetReferencedItems(context)));
+        Assert.Empty(function.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.Function)));
+
+        void AssertCastTarget(ItemRef reference)
+        {
+            AssertReference(reference, ItemType.Type, "public.mood");
+            Assert.Equal(moodHandle, reference.ObjectHandle);
+            Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Dependencies_CastTargetsUseSearchPathAndCatalogPrecedence(bool catalogAfterPublic)
+    {
+        var config = PgTestConfig.GetTestConfig([new("public"), new("app")]);
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE public.regclass AS ENUM ('ok');
+            CREATE TYPE app."Mood" AS ENUM ('ok');
+            CREATE VIEW app.casts AS SELECT
+                NULL::regclass AS unqualified,
+                CAST(NULL AS regclass) AS unqualified_cast,
+                NULL::pg_catalog.regclass AS qualified_catalog,
+                NULL::INTEGER AS grammar_type,
+                CAST(NULL AS "Mood") AS found_by_path,
+                CAST(NULL AS app."_Mood") AS implicit_array;
+            """), GetSchema(), 0);
+        PgDefinition definition = builder.ToDefinition();
+        PgView view = Assert.Single(definition.Views.Values);
+        PgCustomType mood = definition.CustomTypes.Values.Single(type => type.Name.Name == "Mood");
+        PgCustomType regclass = definition.CustomTypes.Values.Single(type => type.Name.Name == "regclass");
+        CatalogIdentifier catalog = view.Name.Schema.Catalog;
+        List<SchemaIdentifier> searchPath = catalogAfterPublic
+            ? [new("public", catalog), new("pg_catalog", catalog), new("app", catalog)]
+            : [new("public", catalog), new("app", catalog)];
+        var resolver = new DependencyResolver(NullLogger.Instance, searchPath);
+
+        Dictionary<ObjectHandle, DbObjectNode> nodes = resolver.ConstructNodeMap([view, mood, regclass], definition,
+            new PseudoTableSet(view.Name.Schema, []), new PgFunctionNameProvider(), PgTestConfig.GetDifferFormatManager(),
+            NameHandling.Postgres);
+
+        List<DependencyNode> dependencies = nodes[ObjectHandle.Create(view.Name, NameHandling.Postgres)].Dependencies;
+        ObjectHandle moodHandle = mood.GetHandle(NameHandling.Postgres);
+        ObjectHandle regclassHandle = regclass.GetHandle(NameHandling.Postgres);
+        ObjectHandle[] expected = catalogAfterPublic
+            ? [regclassHandle, regclassHandle, moodHandle, moodHandle]
+            : [moodHandle, moodHandle];
+        Assert.Equal(expected, dependencies.Select(dependency => dependency.Handle));
+        Assert.All(dependencies, dependency => Assert.Equal(DependencyType.Hard, dependency.DependencyType));
+    }
+
+    [Fact]
+    public void Dependencies_CastTargetsWithoutSearchPathResolveInActiveSchemaAfterCatalog()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE TYPE regclass AS ENUM ('ok');
+            CREATE TYPE mood AS ENUM ('ok');
+            CREATE VIEW casts AS SELECT NULL::regclass AS reg, NULL::mood AS current, NULL::other.mood AS elsewhere;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+        PgCustomType mood = definition.CustomTypes.Values.Single(type => type.Name.Name == "mood");
+        var context = new ReferencedItemsManager
+        {
+            Definition = definition,
+            ActiveSchema = view.Name.Schema,
+            Filters = ObjectNameFilters.Type,
+            NameHandling = NameHandling.Postgres
+        };
+
+        Assert.Collection(view.GetReferencedItems(context),
+            reference => Assert.Equal(mood.GetHandle(NameHandling.Postgres), reference.ObjectHandle),
+            reference =>
+            {
+                AssertReference(reference, ItemType.Type, "other.mood");
+                Assert.Null(reference.ObjectHandle);
+            });
+    }
+
+    [Fact]
+    public void Dependencies_CastTargetsInProceduralBodiesBindAtExecutionAndPreserveUnresolvedTypes()
+    {
+        PgDefinition definition = BuildProceduralDefinition("""
+            BEGIN
+                SELECT p::items, CAST(p AS extensions.some_type);
+                RETURN p;
+            END
+            """);
+        PgStoredFunction function = Assert.Single(definition.Functions.Values);
+        ReferencedItemsManager context = CreateDependencyContext(definition,
+            ObjectNameFilters.AnyObject | ObjectNameFilters.Parameter);
+
+        Assert.Collection(function.GetReferencedItems(context),
+            reference => AssertReference(reference, ItemType.Parameter, "p"),
+            reference =>
+            {
+                AssertResolved(reference, ItemType.Table, "public.items", "items");
+                Assert.Equal(ReferenceBindingTime.Execution, reference.BindingTime);
+                Assert.Equal(DependencyType.Soft, DependencyResolver.ClassifyDependency(ObjectType.Function, reference));
+            },
+            reference => AssertReference(reference, ItemType.Parameter, "p"),
+            reference =>
+            {
+                AssertReference(reference, ItemType.Type, "extensions.some_type");
+                Assert.Null(reference.ObjectHandle);
+                Assert.Equal(ReferenceBindingTime.Execution, reference.BindingTime);
+            },
+            reference => AssertReference(reference, ItemType.Parameter, "p"));
     }
 
     private static void AssertReference(ItemRef reference, ItemType expectedType, string expectedName)

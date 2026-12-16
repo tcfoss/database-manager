@@ -11,6 +11,21 @@ public interface IHaveObjects
     public ObjectType? GetObjectType(SqlValueList<Identifier> name, SchemaIdentifier activeSchema, NameHandling nameHandling);
 
     /// <summary>
+    /// Resolves a data type name against search-path candidates, in order. Returns null when the name is not found.
+    /// </summary>
+    public TypeResolution? ResolveType(ObjectName name, IEnumerable<ObjectHandle> candidates, NameHandling nameHandling)
+    {
+        foreach (ObjectHandle candidate in candidates)
+        {
+            if (GetObjectType(candidate) == ObjectType.Type)
+            {
+                return new TypeResolution.Found(ItemType.Type, name, candidate);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
     /// Returns the keys of all routines with the given name, ignoring <see cref="ObjectHandle.Parameters"/>.
     /// </summary>
     public IEnumerable<ObjectHandle> GetRoutineOverloads(ObjectHandle name)
