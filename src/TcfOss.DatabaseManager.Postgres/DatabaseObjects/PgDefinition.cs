@@ -24,7 +24,12 @@ public class PgDefinition : IHaveObjects
 
     TypeResolution? IHaveObjects.ResolveType(ObjectName name, IEnumerable<ObjectHandle> candidates, NameHandling nameHandling)
     {
-        return PgObjectReferences.ResolveType(this, name, candidates, nameHandling);
+        return PgObjectReferences.ResolveType(this, candidates, nameHandling);
+    }
+
+    CollationResolution IHaveObjects.ResolveCollation(ObjectName name, IEnumerable<ObjectHandle> candidates)
+    {
+        return PgObjectReferences.ResolveCollation(this, name, candidates);
     }
 
     /// <summary>

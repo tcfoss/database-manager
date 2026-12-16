@@ -19,5 +19,6 @@ public enum ItemType
     RecordField,
     Type,
     Sequence,
+    Collation,
     UnanalyzedContent
 }

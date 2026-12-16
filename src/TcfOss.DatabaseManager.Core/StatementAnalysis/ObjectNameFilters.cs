@@ -21,10 +21,11 @@ public enum ObjectNameFilters
     Type = 1 << 14,
     Sequence = 1 << 15,
     UnanalyzedContent = 1 << 16,
+    Collation = 1 << 17,
 
     // Combination flags
-    AnyObject = Table | View | Function | Procedure | Event | Type | Sequence,
+    AnyObject = Table | View | Function | Procedure | Event | Type | Sequence | Collation,
     AnyColumn = TableColumn | ViewColumn | DerivedColumn,
     Derived = DerivedTable | DerivedColumn,
-    All = Unknown | Table | TableColumn | View | ViewColumn | DerivedTable | DerivedColumn | Function | Procedure | Variable | Event | BuiltInFunction | Parameter | RecordField | Type | Sequence | UnanalyzedContent,
+    All = Unknown | Table | TableColumn | View | ViewColumn | DerivedTable | DerivedColumn | Function | Procedure | Variable | Event | BuiltInFunction | Parameter | RecordField | Type | Sequence | Collation | UnanalyzedContent,
 }

@@ -61,7 +61,17 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 
         protected override IEnumerable<ItemRef> GetDeclaredReferences(ReferencedItemsManager context)
         {
-            return Attributes.SelectMany(field => PgObjectReferences.GetTypeReferences(field.DataType, context));
+            foreach (PgCompositeTypeField field in Attributes)
+            {
+                foreach (ItemRef item in PgObjectReferences.GetTypeReferences(field.DataType, context))
+                {
+                    yield return item;
+                }
+                if (field.Collation is { } collation && context.CreateCollationRef(collation) is { } reference)
+                {
+                    yield return reference;
+                }
+            }
         }
     }
 
@@ -121,6 +131,10 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
             {
                 yield return item;
             }
+            if (Collation is { } collation && context.CreateCollationRef(collation) is { } collationReference)
+            {
+                yield return collationReference;
+            }
             foreach (PgTypeSupportFunction function in new[] { Canonical, SubtypeDiff }.OfType<PgTypeSupportFunction>())
             {
                 if (PgObjectReferences.CreateSupportFunctionRef(function, Name.Schema, context) is { } reference)
@@ -156,6 +170,10 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
             foreach (ItemRef item in PgObjectReferences.GetTypeReferences(BaseType, context))
             {
                 yield return item;
+            }
+            if (Collation is { } collation && context.CreateCollationRef(collation) is { } collationReference)
+            {
+                yield return collationReference;
             }
             foreach (ItemRef item in ToCreateStatement(true).GetReferencedItems(context))
             {

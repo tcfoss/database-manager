@@ -25,5 +25,9 @@ public record Collate(Expression Expression, ObjectName Collation) : Expression
         {
             yield return item;
         }
+        if (context.CreateCollationRef(Collation) is { } collation)
+        {
+            yield return collation;
+        }
     }
 }

@@ -32,16 +32,10 @@ internal static class PgObjectReferences
     /// <summary>
     /// Resolves a type name that canonical construction left unresolved, such as an expression's cast target.
     /// </summary>
-    public static TypeResolution? ResolveType(PgDefinition definition, ObjectName name, IEnumerable<ObjectHandle> candidates,
+    public static TypeResolution? ResolveType(PgDefinition definition, IEnumerable<ObjectHandle> candidates,
         NameHandling nameHandling)
     {
-        List<ObjectHandle> searched = [.. candidates];
-        if (name.Values.Count == 1 && searched is [var first, ..] && !searched.Any(candidate => candidate.Schema == "pg_catalog"))
-        {
-            searched.Insert(0, first with { Schema = "pg_catalog" });
-        }
-
-        foreach (ObjectHandle candidate in searched)
+        foreach (ObjectHandle candidate in candidates)
         {
             if (candidate.Schema == "pg_catalog" && PgBuiltInTypes.IsCatalogTypeName(candidate.Name))
             {
@@ -64,6 +58,52 @@ internal static class PgObjectReferences
             }
         }
         return null;
+    }
+
+    public static CollationResolution ResolveCollation(PgDefinition definition, ObjectName name, IEnumerable<ObjectHandle> candidates)
+    {
+        foreach (ObjectHandle candidate in candidates)
+        {
+            ObjectHandle collationHandle = candidate with { NameScope = PgNameScopes.Collation };
+            if (definition.Collations.TryGetValue(collationHandle, out PgCollation? collation))
+            {
+                return new CollationResolution.Found(collation.Name.ToObjectName(2), collationHandle);
+            }
+            if (candidate.Schema == "pg_catalog"
+                && (name.Values.Count > 1 || IsCatalogProvidedCollation(candidate.Name)))
+            {
+                return new CollationResolution.BuiltIn();
+            }
+        }
+        return new CollationResolution.Unresolved();
+    }
+
+    private static bool IsCatalogProvidedCollation(string name)
+    {
+        if (name is "default" or "C" or "POSIX" or "ucs_basic" or "unicode" or "pg_c_utf8" or "pg_unicode_fast")
+        {
+            return true;
+        }
+        if (name.StartsWith("C.", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("-x-icu", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // PostgreSQL can import operating-system locale names into pg_catalog.
+        int separator = name.IndexOf('_');
+        if (separator is not (2 or 3) || name.Length < separator + 3)
+        {
+            return false;
+        }
+
+        int regionEnd = name.IndexOfAny(['.', '@'], separator + 1);
+        if (regionEnd < 0)
+        {
+            regionEnd = name.Length;
+        }
+        int regionLength = regionEnd - separator - 1;
+        return regionLength is 2 or 3 && name.AsSpan(separator + 1, regionLength).ToString().All(char.IsLetter);
     }
 
     public static IEnumerable<ItemRef> GetTypeReferences(DataType dataType, ReferencedItemsManager context)

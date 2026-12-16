@@ -1070,7 +1070,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         CatalogIdentifier catalog = view.Name.Schema.Catalog;
         List<SchemaIdentifier> searchPath = catalogAfterPublic
             ? [new("public", catalog), new("pg_catalog", catalog), new("app", catalog)]
-            : [new("public", catalog), new("app", catalog)];
+            : [new("pg_catalog", catalog), new("public", catalog), new("app", catalog)];
         var resolver = new DependencyResolver(NullLogger.Instance, searchPath);
 
         Dictionary<ObjectHandle, DbObjectNode> nodes = resolver.ConstructNodeMap([view, mood, regclass], definition,
@@ -1088,7 +1088,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void Dependencies_CastTargetsWithoutSearchPathResolveInActiveSchemaAfterCatalog()
+    public void Dependencies_CastTargetsCheckConfiguredCatalogBeforeActiveSchema()
     {
         PgDefinition definition = BuildDefinition("""
             CREATE TYPE regclass AS ENUM ('ok');
@@ -1101,6 +1101,8 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         {
             Definition = definition,
             ActiveSchema = view.Name.Schema,
+            SearchPath = [.. PgTestConfig.GetTestConfig().SearchPath
+                .Select(schema => new SchemaIdentifier(schema.Name, view.Name.Schema.Catalog))],
             Filters = ObjectNameFilters.Type,
             NameHandling = NameHandling.Postgres
         };

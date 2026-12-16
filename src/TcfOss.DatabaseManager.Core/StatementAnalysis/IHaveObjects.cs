@@ -26,6 +26,14 @@ public interface IHaveObjects
     }
 
     /// <summary>
+    /// Resolves a collation name against search-path candidates, in order. Returns null when collation analysis is unsupported.
+    /// </summary>
+    public CollationResolution? ResolveCollation(ObjectName name, IEnumerable<ObjectHandle> candidates)
+    {
+        return null;
+    }
+
+    /// <summary>
     /// Returns the keys of all routines with the given name, ignoring <see cref="ObjectHandle.Parameters"/>.
     /// </summary>
     public IEnumerable<ObjectHandle> GetRoutineOverloads(ObjectHandle name)

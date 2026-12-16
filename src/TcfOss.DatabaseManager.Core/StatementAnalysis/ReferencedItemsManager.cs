@@ -60,6 +60,7 @@ public partial class ReferencedItemsManager
             ItemType.RecordField => ObjectNameFilters.RecordField,
             ItemType.Type => ObjectNameFilters.Type,
             ItemType.Sequence => ObjectNameFilters.Sequence,
+            ItemType.Collation => ObjectNameFilters.Collation,
             ItemType.UnanalyzedContent => ObjectNameFilters.UnanalyzedContent,
             _ => ObjectNameFilters.None,
         };
@@ -360,6 +361,20 @@ public partial class ReferencedItemsManager
             TypeResolution.BuiltIn => null,
             TypeResolution.Found found => CreateResolvedObjectRef(found.ItemType, found.Name, found.Handle),
             _ => CreateResolvedObjectRef(ItemType.Type, name, null)
+        };
+    }
+
+    /// <summary>
+    /// Creates a reference to a collation when the active definition supports collation resolution.
+    /// System-provided collations do not create references.
+    /// </summary>
+    public ItemRef? CreateCollationRef(ObjectName name)
+    {
+        return Definition?.ResolveCollation(name, GetCandidateHandles(name.Values)) switch
+        {
+            CollationResolution.Found found => CreateResolvedObjectRef(ItemType.Collation, found.Name, found.Handle),
+            CollationResolution.Unresolved => CreateResolvedObjectRef(ItemType.Collation, name, null),
+            CollationResolution.BuiltIn or null => null
         };
     }
 

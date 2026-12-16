@@ -235,6 +235,10 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
                 {
                     yield return item;
                 }
+                if (column.Collation is { } collation && context.CreateCollationRef(collation) is { } collationReference)
+                {
+                    yield return collationReference;
+                }
                 if (column.DefaultSequence is { } sequence && context.CreateSequenceRef(sequence) is { } sequenceRef)
                 {
                     yield return sequenceRef;
