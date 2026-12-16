@@ -661,7 +661,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION ambiguous(a TEXT) RETURNS INT LANGUAGE sql RETURN 1;
             CREATE PROCEDURE app.mixed(a TEXT) LANGUAGE plpgsql AS 'opaque';
             CREATE FUNCTION mixed(a INT) RETURNS INT LANGUAGE sql RETURN a;
-            CREATE FUNCTION caller() RETURNS INT LANGUAGE sql RETURN masked(1) + ambiguous(1) + mixed(1);
+            CREATE FUNCTION caller() RETURNS INT LANGUAGE sql RETURN masked(1) + ambiguous('1') + mixed('1');
             """);
         SchemaIdentifier app = new("app", GetSchema().Catalog);
         PgStoredFunction caller = definition.Functions.Values.Single(function => function.Name.Name == "caller");
@@ -909,7 +909,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION app.only_function() RETURNS INT LANGUAGE sql RETURN 1;
             CREATE PROCEDURE caller() LANGUAGE sql BEGIN ATOMIC
                 CALL app.unique_call(1);
-                CALL app.multiple_calls(1);
+                CALL app.multiple_calls('1');
                 CALL app.only_function();
             END;
             """);
@@ -931,6 +931,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             },
             reference =>
             {
+                // The call to app.only_function does not resolve to a procedure, so it is treated as unknown.
                 AssertReference(reference, ItemType.Unknown, "app.only_function");
                 Assert.Null(reference.ObjectHandle);
             });
@@ -1240,6 +1241,157 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         DbObjectNode node = nodes[ObjectHandle.Create(view.Name, NameHandling.Postgres)];
         Assert.Equal([abs.Identity, coalesce.Identity], node.Dependencies.Select(dependency => dependency.Handle));
         Assert.Empty(node.ExternalPrerequisites);
+    }
+
+    [Fact]
+    public void Dependencies_RoutineCallsNarrowOverloadsByArityDefaultsVariadicAndNamedArguments()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION arity(a INT) RETURNS INT LANGUAGE sql RETURN a;
+            CREATE FUNCTION arity(a INT, b INT) RETURNS INT LANGUAGE sql RETURN a;
+            CREATE FUNCTION defaulted(a TEXT, b TEXT DEFAULT 'x') RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION defaulted(a TEXT, b TEXT, c TEXT, d TEXT) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE FUNCTION spread(VARIADIC items TEXT[]) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION spread(a TEXT, b TEXT) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE FUNCTION named(a INT, b TEXT DEFAULT 'x') RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION named(a INT, c INT DEFAULT 1) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE VIEW v AS SELECT
+                arity('1', '2') AS by_count,
+                defaulted('1') AS by_default,
+                spread('1', '2', '3') AS variadic_expanded,
+                spread(VARIADIC ARRAY['1']) AS variadic_marked,
+                spread('1', '2') AS variadic_ambiguous,
+                named('1', c => '2') AS by_name,
+                named(a => '1') AS named_ambiguous;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+
+        ItemRef[] references = [.. view.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.AnyObject))];
+
+        Assert.Collection(references,
+            reference => AssertSignature(reference, "arity", "INT, INT"),
+            reference => AssertSignature(reference, "defaulted", "TEXT, TEXT"),
+            reference => AssertSignature(reference, "spread", "TEXT[]"),
+            reference => AssertSignature(reference, "spread", "TEXT[]"),
+            reference => AssertUnresolvedRoutine(reference, "spread"),
+            reference => AssertSignature(reference, "named", "INT, INT"),
+            reference => AssertUnresolvedRoutine(reference, "named"));
+    }
+
+    [Fact]
+    public void Dependencies_ProcedureCallsCountOutArguments()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE PROCEDURE app.report(a INT, OUT total INT) LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE app.report(a INT, b INT, c INT) LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE caller() LANGUAGE sql BEGIN ATOMIC
+                CALL app.report(1, NULL);
+            END;
+            """);
+        PgStoredProcedure caller = definition.Procedures.Values.Single(procedure => procedure.Name.Name == "caller");
+        PgStoredProcedure report = definition.Procedures.Values.Single(procedure =>
+            procedure.Name.Name == "report" && procedure.Parameters.Count == 2);
+
+        ItemRef reference = Assert.Single(caller.GetReferencedItems(CreateDependencyContext(definition)));
+
+        AssertReference(reference, ItemType.Procedure, "app.report");
+        Assert.Equal(report.Identity, reference.ObjectHandle);
+    }
+
+    [Fact]
+    public void Dependencies_RoutineCallsResolveExactStaticArgumentTypes()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE DOMAIN app.code AS TEXT;
+            CREATE FUNCTION typed(a INT) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION typed(a BIGINT) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE FUNCTION typed(a NUMERIC) RETURNS INT LANGUAGE sql RETURN 3;
+            CREATE FUNCTION typed(a BOOLEAN) RETURNS INT LANGUAGE sql RETURN 4;
+            CREATE FUNCTION typed(a VARCHAR(10)) RETURNS INT LANGUAGE sql RETURN 5;
+            CREATE FUNCTION typed(a app.code) RETURNS INT LANGUAGE sql RETURN 6;
+            CREATE VIEW v AS SELECT
+                typed(1) AS int_literal,
+                typed(-3000000000) AS bigint_literal,
+                typed(1.5) AS numeric_literal,
+                typed(TRUE) AS boolean_literal,
+                typed(CAST(1 AS int8)) AS catalog_cast,
+                typed('x'::VARCHAR(3)) AS normalized_cast,
+                typed(CAST('x' AS app.code)) AS domain_cast,
+                typed('x') AS unknown_literal,
+                typed(NULL) AS null_literal,
+                typed(1 + 1) AS untyped_expression,
+                typed('x'::TEXT) AS no_exact_match;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+
+        ItemRef[] references = [.. view.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.Function))];
+
+        Assert.Collection(references,
+            reference => AssertSignature(reference, "typed", "INT"),
+            reference => AssertSignature(reference, "typed", "BIGINT"),
+            reference => AssertSignature(reference, "typed", "NUMERIC"),
+            reference => AssertSignature(reference, "typed", "BOOLEAN"),
+            reference => AssertSignature(reference, "typed", "BIGINT"),
+            reference => AssertSignature(reference, "typed", "VARCHAR"),
+            reference => AssertSignature(reference, "typed", "\"catalog\".\"app\".\"code\""),
+            reference => AssertUnresolvedRoutine(reference, "typed"),
+            reference => AssertUnresolvedRoutine(reference, "typed"),
+            reference => AssertUnresolvedRoutine(reference, "typed"),
+            reference => AssertUnresolvedRoutine(reference, "typed"));
+    }
+
+    [Fact]
+    public void Dependencies_RoutineCallsDoNotBindSoleOverloadWithDifferentStaticSignature()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION only_int(a INT) RETURNS INT LANGUAGE sql RETURN a;
+            CREATE VIEW v AS SELECT only_int(TRUE) AS mismatched, only_int('1') AS unknown_type;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+
+        ItemRef[] references = [.. view.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.Function))];
+
+        Assert.Collection(references,
+            reference =>
+            {
+                AssertUnresolvedRoutine(reference, "only_int");
+                Assert.False(Assert.IsType<ItemRef.ObjectNameRef>(reference).IsUndeclared);
+            },
+            reference => AssertSignature(reference, "only_int", "INT"));
+    }
+
+    [Fact]
+    public void Dependencies_RoutineCallsWithoutCompatibleOverloadsAreBuiltInOrUndeclared()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION abs(x INT, y INT) RETURNS INT LANGUAGE sql RETURN x;
+            CREATE FUNCTION local_only(x INT) RETURNS INT LANGUAGE sql RETURN x;
+            CREATE VIEW v AS SELECT abs(-1) AS builtin_abs, local_only(1, 2) AS undeclared;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+
+        ItemRef[] references = [.. view.GetReferencedItems(
+            CreateDependencyContext(definition, functionNameProvider: new PgFunctionNameProvider()))];
+
+        Assert.Collection(references,
+            reference => AssertReference(reference, ItemType.BuiltInFunction, "ABS"),
+            reference =>
+            {
+                AssertReference(reference, ItemType.Unknown, "local_only");
+                Assert.True(Assert.IsType<ItemRef.ObjectNameRef>(reference).IsUndeclared);
+            });
+    }
+
+    private static void AssertSignature(ItemRef reference, string expectedName, string expectedSignature)
+    {
+        AssertReference(reference, ItemType.Function, expectedName);
+        Assert.Equal(expectedSignature, string.Join(", ", Assert.NotNull(reference.ObjectHandle?.Parameters)));
+    }
+
+    private static void AssertUnresolvedRoutine(ItemRef reference, string expectedName)
+    {
+        AssertReference(reference, ItemType.Function, expectedName);
+        Assert.Null(reference.ObjectHandle);
     }
 
     private static void AssertReference(ItemRef reference, ItemType expectedType, string expectedName)

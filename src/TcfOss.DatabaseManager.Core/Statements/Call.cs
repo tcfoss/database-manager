@@ -33,7 +33,7 @@ public record Call(Expression Expression) : Statement
     {
         if (Expression is FunctionCall invocation)
         {
-            ItemRef? procedure = context.CreateProcedureRef(invocation.Name);
+            ItemRef? procedure = context.CreateProcedureRef(invocation.Name, invocation.Arguments);
             if (procedure != null)
             {
                 yield return procedure;

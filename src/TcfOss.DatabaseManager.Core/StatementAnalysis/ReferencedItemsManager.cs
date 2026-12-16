@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DataStructures.ValueCollections;
 
 namespace TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -257,7 +258,10 @@ public partial class ReferencedItemsManager
         return Handle.GetNamePart(identifier, NameHandling);
     }
 
-    private IEnumerable<ObjectHandle> GetCandidateHandles(SqlValueList<Identifier> name)
+    /// <summary>
+    /// Returns the handles a name could refer to, in search-path order.
+    /// </summary>
+    public IEnumerable<ObjectHandle> GetCandidateHandles(SqlValueList<Identifier> name)
     {
         if (name.Count == 1 && SearchPath != null)
         {
@@ -403,17 +407,22 @@ public partial class ReferencedItemsManager
             Definition?.GetObjectType(handle) == ObjectType.Sequence ? handle : null);
     }
 
-    public ItemRef? CreateFunctionOrProcRef(ObjectName name)
+    /// <summary>
+    /// Creates a reference to a called function or procedure. When <paramref name="arguments"/> is supplied, the
+    /// definition may narrow overloads to those that can accept them.
+    /// </summary>
+    public ItemRef? CreateFunctionOrProcRef(ObjectName name, FunctionArguments? arguments = null)
     {
-        return CreateRoutineRef(name, procedureOnly: false);
+        return CreateRoutineRef(name, arguments, procedureOnly: false);
     }
 
-    public ItemRef? CreateProcedureRef(ObjectName name)
+    /// <inheritdoc cref="CreateFunctionOrProcRef"/>
+    public ItemRef? CreateProcedureRef(ObjectName name, FunctionArguments? arguments = null)
     {
-        return CreateRoutineRef(name, procedureOnly: true);
+        return CreateRoutineRef(name, arguments, procedureOnly: true);
     }
 
-    private ItemRef.ObjectNameRef? CreateRoutineRef(ObjectName name, bool procedureOnly)
+    private ItemRef.ObjectNameRef? CreateRoutineRef(ObjectName name, FunctionArguments? arguments, bool procedureOnly)
     {
         ItemType type = ItemType.Unknown;
         ObjectHandle? objectHandle = null;
@@ -426,7 +435,7 @@ public partial class ReferencedItemsManager
         {
             if (Definition != null)
             {
-                type = ResolveRoutine(Definition, name.Values, procedureOnly, out objectHandle);
+                type = ResolveRoutine(Definition, name.Values, arguments, procedureOnly, out objectHandle);
             }
             if (type == ItemType.Unknown && !procedureOnly && name.Values.Count == 1
                 && FunctionNameProvider is { BuiltInNamesTakePrecedence: false } provider
@@ -464,43 +473,49 @@ public partial class ReferencedItemsManager
 
     /// <summary>
     /// Resolves a routine only when exactly one visible overload matches. Overloads in earlier search-path
-    /// schemas mask same-signature overloads in later ones. Ambiguous names keep their routine kind but no handle.
+    /// schemas mask same-signature overloads in later ones, and the definition may narrow the remaining overloads
+    /// by the call's arguments. Ambiguous names keep their routine kind but no handle.
     /// </summary>
-    private ItemType ResolveRoutine(IHaveObjects definition, SqlValueList<Identifier> name, bool procedureOnly,
-        out ObjectHandle? objectHandle)
+    private ItemType ResolveRoutine(IHaveObjects definition, SqlValueList<Identifier> name, FunctionArguments? arguments,
+        bool procedureOnly, out ObjectHandle? objectHandle)
     {
         objectHandle = null;
         var visibleSignatures = new HashSet<ValueArray<string>?>();
-        ItemType type = ItemType.Unknown;
-        int matches = 0;
+        List<ObjectHandle> overloads = [];
         foreach (ObjectHandle candidate in GetCandidateHandles(name))
         {
             foreach (ObjectHandle overload in definition.GetRoutineOverloads(candidate))
             {
-                if (!visibleSignatures.Add(overload.Parameters))
+                if (visibleSignatures.Add(overload.Parameters) && GetRoutineItemType(definition, overload, procedureOnly) != null)
                 {
-                    continue;
+                    overloads.Add(overload);
                 }
-                ItemType? overloadType = definition.GetObjectType(overload) switch
-                {
-                    ObjectType.Function when !procedureOnly => ItemType.Function,
-                    ObjectType.Procedure => ItemType.Procedure,
-                    _ => null
-                };
-                if (overloadType is not { } found)
-                {
-                    continue;
-                }
-                matches++;
-                type = matches == 1 || type == found ? found : ItemType.Function;
-                objectHandle = overload;
             }
         }
-        if (matches > 1)
+
+        RoutineCallSelection selection = arguments == null || overloads.Count == 0
+            ? RoutineCallSelection.FromCandidates(overloads)
+            : definition.SelectRoutineCallCandidates(overloads, arguments, procedureOnly, this);
+        ItemType type = ItemType.Unknown;
+        foreach (ObjectHandle match in selection.Candidates)
         {
-            objectHandle = null;
+            if (GetRoutineItemType(definition, match, procedureOnly) is { } found)
+            {
+                type = type == ItemType.Unknown || type == found ? found : ItemType.Function;
+            }
         }
+        objectHandle = selection.Selected;
         return type;
+    }
+
+    private static ItemType? GetRoutineItemType(IHaveObjects definition, ObjectHandle overload, bool procedureOnly)
+    {
+        return definition.GetObjectType(overload) switch
+        {
+            ObjectType.Function when !procedureOnly => ItemType.Function,
+            ObjectType.Procedure => ItemType.Procedure,
+            _ => null
+        };
     }
 
     public void AddScopedLocal(Identifier name, ItemType type = ItemType.Variable)

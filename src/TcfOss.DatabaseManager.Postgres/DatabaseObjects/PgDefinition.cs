@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -83,5 +84,11 @@ public class PgDefinition : IHaveObjects
     {
         ObjectHandle unparameterized = name with { Parameters = null };
         return Functions.Keys.Concat(Procedures.Keys).Where(key => key with { Parameters = null } == unparameterized);
+    }
+
+    RoutineCallSelection IHaveObjects.SelectRoutineCallCandidates(IReadOnlyList<ObjectHandle> visibleOverloads,
+        FunctionArguments arguments, bool procedureCall, ReferencedItemsManager context)
+    {
+        return PgRoutineCallResolver.SelectCandidates(this, visibleOverloads, arguments, procedureCall, context);
     }
 }

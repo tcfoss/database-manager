@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 
 namespace TcfOss.DatabaseManager.Core.StatementAnalysis;
 
@@ -39,5 +40,15 @@ public interface IHaveObjects
     public IEnumerable<ObjectHandle> GetRoutineOverloads(ObjectHandle name)
     {
         return GetObjectType(name) is ObjectType.Function or ObjectType.Procedure ? [name] : [];
+    }
+
+    /// <summary>
+    /// Narrows visible routine overloads to those that can accept a call's arguments, and selects the bound overload
+    /// when it is known. By default, every visible overload is a candidate and only a sole overload is selected.
+    /// </summary>
+    public RoutineCallSelection SelectRoutineCallCandidates(IReadOnlyList<ObjectHandle> visibleOverloads,
+        FunctionArguments arguments, bool procedureCall, ReferencedItemsManager context)
+    {
+        return RoutineCallSelection.FromCandidates(visibleOverloads);
     }
 }
