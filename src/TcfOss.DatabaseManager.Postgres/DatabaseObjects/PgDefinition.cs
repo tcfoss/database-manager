@@ -14,6 +14,7 @@ public class PgDefinition : IHaveObjects
     public DatabaseObjectDict<PgView> Views { get; init; } = [];
     public DatabaseObjectDict<PgMaterializedView> MaterializedViews { get; init; } = [];
     public DatabaseObjectDict<PgSequence> Sequences { get; init; } = [];
+    public DatabaseObjectDict<PgCollation> Collations { get; init; } = [];
     public DatabaseObjectDict<PgCustomType> CustomTypes { get; init; } = [];
     public DatabaseObjectDict<PgTypeIdentity> TypeIdentities { get; init; } = [];
     public DatabaseObjectDict<PgStoredFunction> Functions { get; init; } = [];
@@ -28,13 +29,18 @@ public class PgDefinition : IHaveObjects
 
     /// <summary>
     /// Finds relations and routines by their keys. Handles in the <see cref="PgNameScopes.Type"/> scope find
-    /// custom types; routine handles without parameters match any overload.
+    /// custom types, and handles in the <see cref="PgNameScopes.Collation"/> scope find collations; routine handles
+    /// without parameters match any overload.
     /// </summary>
     public ObjectType? GetObjectType(ObjectHandle handle)
     {
         if (handle.NameScope == PgNameScopes.Type)
         {
             return CustomTypes.ContainsKey(handle) ? ObjectType.Type : null;
+        }
+        if (handle.NameScope == PgNameScopes.Collation)
+        {
+            return Collations.ContainsKey(handle) ? ObjectType.Collation : null;
         }
         if (handle.Parameters == null)
         {

@@ -269,6 +269,18 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidIndexAttachment);
     }
 
+    public class CollationCopy(ObjectIdentifier collation, ObjectName source, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(collation, source), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_CollationCopy);
+    }
+
+    public class InvalidCollation(ObjectIdentifier collation, string reason, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(collation, reason), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidCollation);
+    }
+
     private static string GetMessage(string message)
     {
         return s_errorWithType.Apply(ErrorMessages.Err_Def, message);

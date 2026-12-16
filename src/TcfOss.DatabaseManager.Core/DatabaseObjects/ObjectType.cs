@@ -11,4 +11,5 @@ public enum ObjectType
     Type,
     MaterializedView,
     Sequence,
+    Collation,
 }
