@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
@@ -543,7 +544,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
 
         Assert.Collection(tableReferences,
             reference => AssertResolved(reference, ItemType.Sequence, "public.counter", "counter"),
-            reference => AssertReference(reference, ItemType.Unknown, "nextval"),
+            reference => AssertReference(reference, ItemType.Unknown, "NEXTVAL"),
             reference => AssertResolved(reference, ItemType.Type, "public.mood", "mood")); // array element type
         AssertResolved(Assert.IsType<ItemRef.ObjectNameRef>(viewReferences[0]), ItemType.Table, "items", "items");
         Assert.Collection(functionReferences,
@@ -1205,6 +1206,42 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         Assert.Empty(node.Dependencies);
     }
 
+    [Fact]
+    public void Dependencies_DeclaredOverloadsPrecedeNameBasedBuiltInsButNotKeywordOrCatalogCalls()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION abs(x INT) RETURNS INT LANGUAGE sql RETURN x;
+            CREATE FUNCTION "coalesce"(x INT, y INT) RETURNS INT LANGUAGE sql RETURN x;
+            CREATE VIEW v AS SELECT
+                abs(-1) AS declared_abs,
+                pg_catalog.abs(-1) AS catalog_abs,
+                round(1.5) AS builtin_round,
+                COALESCE(NULL, 1) AS keyword_coalesce,
+                "coalesce"(1, 2) AS declared_coalesce;
+            """);
+        PgView view = Assert.Single(definition.Views.Values);
+        PgStoredFunction abs = definition.Functions.Values.Single(function => function.Name.Name == "abs");
+        PgStoredFunction coalesce = definition.Functions.Values.Single(function => function.Name.Name == "coalesce");
+        SchemaIdentifier schema = view.Name.Schema;
+        var resolver = new DependencyResolver(NullLogger.Instance, [schema]);
+
+        ItemRef[] references = [.. view.GetReferencedItems(
+            CreateDependencyContext(definition, functionNameProvider: new PgFunctionNameProvider()))];
+        Dictionary<ObjectHandle, DbObjectNode> nodes = resolver.ConstructNodeMap(
+            [view, abs, coalesce], definition, new PseudoTableSet(schema, []),
+            new PgFunctionNameProvider(), PgTestConfig.GetDifferFormatManager(), NameHandling.Postgres);
+
+        Assert.Collection(references,
+            reference => AssertResolved(reference, ItemType.Function, "ABS", "abs"),
+            reference => AssertReference(reference, ItemType.BuiltInFunction, "pg_catalog.abs"),
+            reference => AssertReference(reference, ItemType.BuiltInFunction, "ROUND"),
+            reference => AssertReference(reference, ItemType.BuiltInFunction, "COALESCE"),
+            reference => AssertResolved(reference, ItemType.Function, "coalesce", "coalesce"));
+        DbObjectNode node = nodes[ObjectHandle.Create(view.Name, NameHandling.Postgres)];
+        Assert.Equal([abs.Identity, coalesce.Identity], node.Dependencies.Select(dependency => dependency.Handle));
+        Assert.Empty(node.ExternalPrerequisites);
+    }
+
     private static void AssertReference(ItemRef reference, ItemType expectedType, string expectedName)
     {
         Assert.Equal(expectedType, reference.Type);
@@ -1275,13 +1312,15 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
     }
 
     private static ReferencedItemsManager CreateDependencyContext(PgDefinition definition,
-        ObjectNameFilters filters = ObjectNameFilters.All, IReadOnlyList<SchemaIdentifier>? searchPath = null)
+        ObjectNameFilters filters = ObjectNameFilters.All, IReadOnlyList<SchemaIdentifier>? searchPath = null,
+        IFunctionNameProvider? functionNameProvider = null)
     {
         return new ReferencedItemsManager
         {
             NameHandling = NameHandling.Postgres,
             ActiveSchema = GetSchema(),
             Definition = definition,
+            FunctionNameProvider = functionNameProvider,
             SearchPath = searchPath ?? [GetSchema()],
             Filters = filters
         };

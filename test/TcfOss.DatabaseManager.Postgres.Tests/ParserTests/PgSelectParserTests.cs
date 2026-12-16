@@ -79,10 +79,10 @@ public class PgSelectParserTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
-    [InlineData("SELECT * FROM generate_series(1, 3)", Label = "Unaliased table function")]
+    [InlineData("SELECT * FROM GENERATE_SERIES(1, 3)", Label = "Unaliased table function")]
     [InlineData("SELECT value FROM app.values_for($1) AS result (value)", Label = "Function with argument and column alias")]
-    [InlineData("SELECT * FROM unnest(ARRAY[1, 2]) WITH ORDINALITY AS result (value, ordinal)", Label = "Function with ordinality")]
-    [InlineData("SELECT * FROM LATERAL unnest(ARRAY[1, 2]) AS result (value)", Label = "Lateral function")]
+    [InlineData("SELECT * FROM UNNEST(ARRAY[1, 2]) WITH ORDINALITY AS result (value, ordinal)", Label = "Function with ordinality")]
+    [InlineData("SELECT * FROM LATERAL UNNEST(ARRAY[1, 2]) AS result (value)", Label = "Lateral function")]
     [InlineData("SELECT * FROM items CROSS JOIN LATERAL app.expand(items.value) AS result (value)", Label = "Cross join lateral function")]
     [InlineData("SELECT * FROM items LEFT OUTER JOIN LATERAL (SELECT items.id) AS result (value) ON TRUE", Label = "Left join lateral subquery")]
     [InlineData("SELECT * FROM ROWS FROM (app.first($1), app.second($2))", Label = "Rows from functions with arguments")]

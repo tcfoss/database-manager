@@ -418,13 +418,22 @@ public partial class ReferencedItemsManager
         ItemType type = ItemType.Unknown;
         ObjectHandle? objectHandle = null;
 
-        if (!procedureOnly && name.Values.Count == 1 && FunctionNameProvider != null && FunctionNameProvider.IsBuiltInFunction(name.Values[0].Name))
+        if (!procedureOnly && FunctionNameProvider != null && IsBuiltInBeforeLookup(FunctionNameProvider, name.Values))
         {
             type = ItemType.BuiltInFunction;
         }
-        else if (Definition != null)
+        else
         {
-            type = ResolveRoutine(Definition, name.Values, procedureOnly, out objectHandle);
+            if (Definition != null)
+            {
+                type = ResolveRoutine(Definition, name.Values, procedureOnly, out objectHandle);
+            }
+            if (type == ItemType.Unknown && !procedureOnly && name.Values.Count == 1
+                && FunctionNameProvider is { BuiltInNamesTakePrecedence: false } provider
+                && provider.IsBuiltInFunction(name.Values[0].Name))
+            {
+                type = ItemType.BuiltInFunction;
+            }
         }
 
         if (!Filters.HasFlag(TypeToFilter(type)))
@@ -438,6 +447,19 @@ public partial class ReferencedItemsManager
             IsUndeclared = type == ItemType.Unknown,
             BindingTime = CurrentBindingTime
         };
+    }
+
+    private bool IsBuiltInBeforeLookup(IFunctionNameProvider provider, SqlValueList<Identifier> name)
+    {
+        if (name is [{ QuoteStyle: QuoteStyle.None } keyword] && provider.IsKeywordFunction(keyword.Name))
+        {
+            return true;
+        }
+        if (name.Count > 1 && provider.IsCatalogSchema(Handle.GetNamePart(name[name.Count - 2], NameHandling)))
+        {
+            return true;
+        }
+        return provider.BuiltInNamesTakePrecedence && name.Count == 1 && provider.IsBuiltInFunction(name[0].Name);
     }
 
     /// <summary>
