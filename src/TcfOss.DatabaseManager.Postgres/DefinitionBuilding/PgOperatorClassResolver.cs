@@ -103,9 +103,8 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
 
     private IEnumerable<string> GetSearchPath()
     {
-        IEnumerable<string> path = _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling))
+        return _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling))
             .Where(schema => schema != "pg_temp");
-        return path.Contains("pg_catalog", StringComparer.Ordinal) ? path : path.Prepend("pg_catalog");
     }
 
     private OperatorClass? FindDefaultClass(IEnumerable<OperatorClass> classes, TypeInfo type)

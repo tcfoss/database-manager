@@ -29,6 +29,83 @@ internal static class PgObjectReferences
         }
     }
 
+    /// <summary>
+    /// Resolves a type name that canonical construction left unresolved, such as an expression's cast target.
+    /// </summary>
+    public static TypeResolution? ResolveType(PgDefinition definition, IEnumerable<ObjectHandle> candidates,
+        NameHandling nameHandling)
+    {
+        foreach (ObjectHandle candidate in candidates)
+        {
+            if (candidate.Schema == "pg_catalog" && PgBuiltInTypes.IsCatalogTypeName(candidate.Name))
+            {
+                return new TypeResolution.BuiltIn();
+            }
+
+            ObjectHandle typeHandle = candidate with { NameScope = PgNameScopes.Type };
+            ObjectHandle relationHandle = candidate with { NameScope = null };
+            // View row types are not in the stored type identity map.
+            ObjectIdentifier? typeName =
+                (definition.TypeIdentities.GetValueOrDefault(typeHandle)?.DataType.GetBaseDataType() as PgDataType.Custom)?.Name
+                ?? definition.CustomTypes.GetValueOrDefault(typeHandle)?.Name
+                ?? definition.Views.GetValueOrDefault(relationHandle)?.Name
+                ?? definition.MaterializedViews.GetValueOrDefault(relationHandle)?.Name
+                ?? definition.Tables.GetValueOrDefault(relationHandle)?.Name;
+            if (typeName != null
+                && ResolveCustomType(typeName, definition, nameHandling) is (ItemType type, ObjectName resolvedName, { } handle))
+            {
+                return new TypeResolution.Found(type, resolvedName, handle);
+            }
+        }
+        return null;
+    }
+
+    public static CollationResolution ResolveCollation(PgDefinition definition, ObjectName name, IEnumerable<ObjectHandle> candidates)
+    {
+        foreach (ObjectHandle candidate in candidates)
+        {
+            ObjectHandle collationHandle = candidate with { NameScope = PgNameScopes.Collation };
+            if (definition.Collations.TryGetValue(collationHandle, out PgCollation? collation))
+            {
+                return new CollationResolution.Found(collation.Name.ToObjectName(2), collationHandle);
+            }
+            if (candidate.Schema == "pg_catalog"
+                && (name.Values.Count > 1 || IsCatalogProvidedCollation(candidate.Name)))
+            {
+                return new CollationResolution.BuiltIn();
+            }
+        }
+        return new CollationResolution.Unresolved();
+    }
+
+    private static bool IsCatalogProvidedCollation(string name)
+    {
+        if (name is "default" or "C" or "POSIX" or "ucs_basic" or "unicode" or "pg_c_utf8" or "pg_unicode_fast")
+        {
+            return true;
+        }
+        if (name.StartsWith("C.", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("-x-icu", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // PostgreSQL can import operating-system locale names into pg_catalog.
+        int separator = name.IndexOf('_');
+        if (separator is not (2 or 3) || name.Length < separator + 3)
+        {
+            return false;
+        }
+
+        int regionEnd = name.IndexOfAny(['.', '@'], separator + 1);
+        if (regionEnd < 0)
+        {
+            regionEnd = name.Length;
+        }
+        int regionLength = regionEnd - separator - 1;
+        return regionLength is 2 or 3 && name.AsSpan(separator + 1, regionLength).ToString().All(char.IsLetter);
+    }
+
     public static IEnumerable<ItemRef> GetTypeReferences(DataType dataType, ReferencedItemsManager context)
     {
         if (dataType.GetBaseDataType() is not PgDataType.Custom custom)
@@ -36,43 +113,42 @@ internal static class PgObjectReferences
             yield break;
         }
 
-        ObjectIdentifier name = custom.Name;
-        ObjectHandle typeHandle = ObjectHandle.Create(name, context.NameHandling, PgNameScopes.Type);
-
-        // Multiranges are created implicitly by their range type.
-        if (context.Definition is PgDefinition definition
-            && definition.TypeIdentities.TryGetValue(typeHandle, out PgTypeIdentity? identity) && identity.Owner is { } owner)
-        {
-            name = owner;
-            typeHandle = ObjectHandle.Create(name, context.NameHandling, PgNameScopes.Type);
-        }
-
-        ItemType type = ItemType.Type;
-        ObjectHandle? handle = null;
-        if (context.Definition?.GetObjectType(typeHandle) == ObjectType.Type)
-        {
-            handle = typeHandle;
-        }
-        else
-        {
-            ObjectHandle relationHandle = ObjectHandle.Create(name, context.NameHandling);
-            ItemType? relationType = context.Definition?.GetObjectType(relationHandle) switch
-            {
-                ObjectType.Table => ItemType.Table,
-                ObjectType.View or ObjectType.MaterializedView => ItemType.View,
-                ObjectType.Sequence => ItemType.Sequence,
-                _ => null
-            };
-            if (relationType is { } found)
-            {
-                type = found;
-                handle = relationHandle;
-            }
-        }
-        if (context.CreateResolvedObjectRef(type, name.ToObjectName(2), handle) is { } reference)
+        (ItemType type, ObjectName name, ObjectHandle? handle) = ResolveCustomType(custom.Name, context.Definition, context.NameHandling);
+        if (context.CreateResolvedObjectRef(type, name, handle) is { } reference)
         {
             yield return reference;
         }
+    }
+
+    private static (ItemType Type, ObjectName Name, ObjectHandle? Handle) ResolveCustomType(ObjectIdentifier name,
+        IHaveObjects? definition, NameHandling nameHandling)
+    {
+        ObjectHandle typeHandle = ObjectHandle.Create(name, nameHandling, PgNameScopes.Type);
+
+        // Multiranges are created implicitly by their range type.
+        if (definition is PgDefinition pgDefinition
+            && pgDefinition.TypeIdentities.TryGetValue(typeHandle, out PgTypeIdentity? identity) && identity.Owner is { } owner)
+        {
+            name = owner;
+            typeHandle = ObjectHandle.Create(name, nameHandling, PgNameScopes.Type);
+        }
+
+        if (definition?.GetObjectType(typeHandle) == ObjectType.Type)
+        {
+            return (ItemType.Type, name.ToObjectName(2), typeHandle);
+        }
+
+        ObjectHandle relationHandle = ObjectHandle.Create(name, nameHandling);
+        ItemType? relationType = definition?.GetObjectType(relationHandle) switch
+        {
+            ObjectType.Table => ItemType.Table,
+            ObjectType.View or ObjectType.MaterializedView => ItemType.View,
+            ObjectType.Sequence => ItemType.Sequence,
+            _ => null
+        };
+        return relationType is { } found
+            ? (found, name.ToObjectName(2), relationHandle)
+            : (ItemType.Type, name.ToObjectName(2), null);
     }
 
     public static IEnumerable<ItemRef> GetTypeReferences(FunctionReturn returnType, ReferencedItemsManager context)
@@ -87,18 +163,14 @@ internal static class PgObjectReferences
     }
 
     /// <summary>
-    /// Creates a reference to a routine whose overload was selected during construction.
+    /// Creates a reference to a function whose overload was selected during construction.
     /// </summary>
     public static ItemRef? CreateRoutineRef(ObjectName name, ObjectHandle key, ItemType unresolvedType,
         ReferencedItemsManager context)
     {
-        ItemType? type = context.Definition?.GetObjectType(key) switch
-        {
-            ObjectType.Function => ItemType.Function,
-            ObjectType.Procedure => ItemType.Procedure,
-            _ => null
-        };
-        return context.CreateResolvedObjectRef(type ?? unresolvedType, name, type == null ? null : key);
+        // Construction binds trigger and type support functions only to functions, never to procedures.
+        bool declared = context.Definition?.GetObjectType(key) == ObjectType.Function;
+        return context.CreateResolvedObjectRef(declared ? ItemType.Function : unresolvedType, name, declared ? key : null);
     }
 
     public static ItemRef? CreateSupportFunctionRef(PgTypeSupportFunction function, SchemaIdentifier ownerSchema,

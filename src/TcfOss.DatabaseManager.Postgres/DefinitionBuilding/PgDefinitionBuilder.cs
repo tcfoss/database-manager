@@ -34,6 +34,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
     private readonly Dictionary<ObjectHandle, Declaration<CreateView>> _views = [];
     private readonly Dictionary<ObjectHandle, PreMaterializedView> _materializedViews = [];
     private readonly Dictionary<ObjectHandle, Declaration<CreateSequence>> _sequences = [];
+    private readonly DatabaseObjectDict<Declaration<CreateCollation.Defined>> _collations = [];
     private readonly List<(CreateIndex Statement, SchemaIdentifier Schema, SourceRef Source)> _pendingIndexes = [];
     private readonly List<PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>> _pendingIndexAdoptions = [];
     private readonly List<PendingDeclaration<AlterIndexAttachPartition>> _pendingIndexAttachments = [];
@@ -94,6 +95,11 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "temporary sequences in a definition", sourceRef);
                     }
                     AddDeclaration(sequence, activeSchemaId, sourceRef, _sequences);
+                    break;
+                case CreateCollation.Copy copy:
+                    throw new DefinitionException.CollationCopy(GetName(copy, activeSchemaId, PgNameScopes.Collation).Id, copy.Source, sourceRef);
+                case CreateCollation.Defined collation:
+                    AddDeclaration(collation, activeSchemaId, sourceRef, _collations, PgNameScopes.Collation);
                     break;
                 case CreateFunction function:
                     _functions.Add((new Declaration<CreateFunction>(GetName(function, activeSchemaId).Id, function, sourceRef), _nextRoutineOrder++));
@@ -168,6 +174,15 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
 
     private void AddDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef,
         Dictionary<ObjectHandle, Declaration<TStatement>> declarations, string? nameScope = null)
+        where TStatement : Statement, ICreateStatement
+    {
+        ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
+        declarations.Add(nameAndHandle.Key, new Declaration<TStatement>(nameAndHandle.Id, statement, sourceRef));
+        SourceManager.RegisterObject(nameAndHandle.Key, sourceRef);
+    }
+
+    private void AddDeclaration<TStatement>(TStatement statement, SchemaIdentifier activeSchemaId, SourceRef sourceRef,
+        DatabaseObjectDict<Declaration<TStatement>> declarations, string? nameScope = null)
         where TStatement : Statement, ICreateStatement
     {
         ObjectNameAndHandle nameAndHandle = GetAndValidateName(statement, activeSchemaId, sourceRef, nameScope);
@@ -407,6 +422,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             sequences.Add(handle, sequenceBuilder.Build(declaration));
         }
         sequenceBuilder.BindDefaults(sequences);
+        DatabaseObjectDict<PgCollation> collations = _collations.Map(PgCollationBuilder.Build);
         manager.ValidateDependencies(new PgDefinition { Tables = tables, CustomTypes = declaredTypes }, SourceManager);
         DatabaseObjectDict<PgCustomType> types = typeDefaultResolver.FinalizeTypes();
         var routineTypeResolver = new PgRoutineTypeResolver(Config, manager, tables, types);
@@ -426,6 +442,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Views = views,
             MaterializedViews = materializedViews,
             Sequences = sequences,
+            Collations = collations,
             CustomTypes = types,
             TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(manager.TypeIdentities, Config.NameHandling),
             Functions = functions,
@@ -516,10 +533,6 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
         string[] searchPath = [.. Config.SearchPath.Select(schema => Handle.GetNamePart(schema, Config.NameHandling))];
-        if (!searchPath.Contains("pg_catalog", StringComparer.Ordinal))
-        {
-            searchPath = ["pg_catalog", .. searchPath];
-        }
 
         foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {

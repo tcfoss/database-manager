@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DataStructures.Enums;
 
 namespace TcfOss.DatabaseManager.Core.Parsing;
 
@@ -29,6 +30,11 @@ public class DuplicateGuard
     public void AddGuarded(IHaveDuplicateCheckKey item, Location location)
     {
         AddGuarded(item.DuplicateCheckKey, location);
+    }
+
+    public void AddGuarded<T>(IStringEnum<T> item, Location location)
+    {
+        AddGuarded(item.ToString(), location);
     }
 
     public bool Contains(string key)

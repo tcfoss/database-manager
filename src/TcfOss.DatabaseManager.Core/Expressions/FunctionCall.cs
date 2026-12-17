@@ -70,7 +70,8 @@ public record FunctionCall(ObjectName Name) : Expression
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        ItemRef? functionOrProcRef = context.CreateFunctionOrProcRef(Name);
+        // Ordered-set aggregates take their WITHIN GROUP expressions as additional arguments.
+        ItemRef? functionOrProcRef = context.CreateFunctionOrProcRef(Name, WithinGroup == null ? Arguments : null);
         if (functionOrProcRef != null)
         {
             yield return functionOrProcRef;

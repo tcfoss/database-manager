@@ -2,6 +2,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using PgPseudoTypeValue = TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes.PgPseudoType;
 
 namespace TcfOss.DatabaseManager.Core.Common;
@@ -13,6 +14,17 @@ public abstract record DataTypeReference : IWriteSql
     public virtual DataTypeReference GetBaseDataType()
     {
         return this;
+    }
+
+    /// <summary>
+    /// Returns a reference to the named type, if any. Built-in types and anchored types do not produce references.
+    /// </summary>
+    public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
+    {
+        if (GetBaseDataType() is Named named && context.CreateTypeRef(named.Name) is { } reference)
+        {
+            yield return reference;
+        }
     }
 
     public static implicit operator DataTypeReference(DataType dataType)

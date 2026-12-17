@@ -214,10 +214,6 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
         IEnumerable<PseudoTable> relations, SourceRef source, PseudoTable? recursiveSource = null)
     {
         string[] searchPath = [.. config.SearchPath.Select(schema => Handle.GetNamePart(schema, config.NameHandling))];
-        if (!searchPath.Contains("pg_catalog", StringComparer.Ordinal))
-        {
-            searchPath = ["pg_catalog", .. searchPath];
-        }
 
         var context = new PseudoTableSet(name.Schema, relations, searchPath: searchPath);
         if (recursiveSource != null)

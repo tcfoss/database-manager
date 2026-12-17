@@ -128,13 +128,7 @@ internal sealed class PgTypeSupportFunctionBinder(PgConfig config, PgTypeDefault
 
     private (ObjectHandle Handle, DataType? Result)? FindFunction(ObjectName name, SchemaIdentifier schema, ValueArray<string> signature)
     {
-        IEnumerable<ObjectHandle> candidates = _config.GetCandidateHandles(name, schema);
-        if (name.Values.Count == 1
-            && !_config.SearchPath.Any(item => Handle.GetNamePart(item, _config.NameHandling) == "pg_catalog"))
-        {
-            candidates = candidates.Prepend(ObjectHandle.Create(name, new SchemaIdentifier("pg_catalog", schema.Catalog), _config.NameHandling));
-        }
-        foreach (ObjectHandle candidate in candidates)
+        foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
         {
             ObjectHandle key = candidate with { Parameters = signature };
             if (_functions.TryGetValue(key, out PgStoredFunction? function))

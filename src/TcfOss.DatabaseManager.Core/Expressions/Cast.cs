@@ -24,5 +24,9 @@ public record Cast(Expression Expression, DataTypeReference DataType) : Expressi
         {
             yield return item;
         }
+        foreach (ItemRef item in DataType.GetReferencedItems(context))
+        {
+            yield return item;
+        }
     }
 }

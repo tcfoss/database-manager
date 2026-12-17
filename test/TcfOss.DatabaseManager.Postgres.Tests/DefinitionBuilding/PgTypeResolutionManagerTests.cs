@@ -204,7 +204,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         DataTypeReference reference = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("mood"));
         Assert.Equal("app", Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, activeSchema)).Name.Schema.Name);
 
-        config.SearchPath[0] = new Identifier("Missing", QuoteStyle.Ansi);
+        config.SearchPath[1] = new Identifier("Missing", QuoteStyle.Ansi);
 
         Assert.Equal("public", Assert.IsType<PgDataType.Custom>(manager.Resolve(reference, activeSchema)).Name.Schema.Name);
         DataTypeReference missing = new PgParser().DataTypeParser.ParseDataTypeReference(GetState("missing"));
@@ -280,6 +280,20 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
         {
             Assert.IsType<DataType.Int>(Assert.IsType<PgDataType.Array>(resolved).ElementType);
         }
+    }
+
+    [Fact]
+    public void Config_SearchPathIncludesImplicitCatalogUnlessListed()
+    {
+        PgConfig config = CreateConfig();
+        var folded = new Identifier("PG_CATALOG");
+        var quoted = new Identifier("PG_CATALOG", QuoteStyle.Ansi);
+
+        Assert.Equal(["pg_catalog"], (config with { SearchPath = [] }).SearchPath.Select(schema => schema.Name));
+        Assert.Equal(["pg_catalog", "app"], (config with { SearchPath = [new Identifier("app")] }).SearchPath.Select(schema => schema.Name));
+        Assert.Equal([new Identifier("app"), folded], (config with { SearchPath = [new Identifier("app"), folded] }).SearchPath);
+        Assert.Equal(["pg_catalog", "app", "PG_CATALOG"],
+            (config with { SearchPath = [new Identifier("app"), quoted] }).SearchPath.Select(schema => schema.Name));
     }
 
     [Theory]

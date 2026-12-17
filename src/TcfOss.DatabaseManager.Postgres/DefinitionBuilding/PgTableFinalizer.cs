@@ -157,16 +157,11 @@ internal sealed class PgTableFinalizer(
             inputs.Add(binding.Type);
         }
 
-        // Without a built-in routine catalog, an unqualified call is only safe before pg_catalog.
-        if (name.Values.Count == 1 && !_config.SearchPath.Any(schema => Handle.GetNamePart(schema, _config.NameHandling) == "pg_catalog"))
-        {
-            return null;
-        }
-
         ValueArray<string> signature = PgRoutineIdentityBuilder.GetSignature(inputs);
 
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, table.Name.Schema))
         {
+            // Without a built-in routine catalog, an unqualified call is only safe before pg_catalog.
             if (candidate.Schema == "pg_catalog")
             {
                 break;

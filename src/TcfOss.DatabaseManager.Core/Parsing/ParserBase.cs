@@ -383,6 +383,7 @@ public abstract class ParserBase : IParser
 
         return objectTypeWord.Keyword switch
         {
+            Keyword.COLLATION => DdlParser.ParseCreateCollation(state),
             Keyword.DOMAIN => DdlParser.ParseCreateDomain(state),
             Keyword.POLICY => DdlParser.ParseCreatePolicy(state),
             Keyword.SEQUENCE => DdlParser.ParseCreateSequence(state, options.TemporaryLabel, options.Unlogged),

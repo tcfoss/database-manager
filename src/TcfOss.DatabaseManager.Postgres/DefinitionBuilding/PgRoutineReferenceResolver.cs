@@ -151,13 +151,6 @@ public class PgRoutineReferenceResolver(PgConfig config, PgDefinition definition
 
     private IEnumerable<ObjectHandle> GetCandidates(ObjectName name, SchemaIdentifier schema)
     {
-        if (name.Values.Count == 1 && !_config.SearchPath.Any(item => Handle.GetNamePart(item, _config.NameHandling) == "pg_catalog"))
-        {
-            yield return ObjectHandle.Create(name, new SchemaIdentifier("pg_catalog", schema.Catalog), _config.NameHandling);
-        }
-        foreach (ObjectHandle candidate in _config.GetCandidateHandles(name, schema))
-        {
-            yield return candidate;
-        }
+        return _config.GetCandidateHandles(name, schema);
     }
 }

@@ -24,7 +24,9 @@ declare the constraint at table level.
 
 ```sql
 -- Not supported
-CREATE TABLE accounts (id BIGINT PRIMARY KEY);
+CREATE TABLE accounts (
+    id BIGINT PRIMARY KEY
+);
 
 -- Supported
 CREATE TABLE accounts (
@@ -65,3 +67,131 @@ CREATE INDEX accounts_parent_idx ON accounts (parent_id);
 `NOT NULL` constraint names and identity backing-sequence names may be omitted;
 these components are identified through their owning column. Routine parameter
 names may also be omitted, since parameters have a stable argument position.
+
+## Temporary Objects
+
+### Temporary tables, views, and sequences are not supported
+
+`CREATE TEMPORARY` (or `TEMP`) tables, views, and sequences are rejected.
+Temporary objects exist only for the duration of a session, so they are not
+part of a persistent database definition.
+
+## Tables
+
+### `CREATE TABLE ... AS` is not supported
+
+Tables must be defined by an explicit column list. The `AS` form derives the
+column list from a query, which makes the resulting structure implicit and not
+reproducible from the definition file alone.
+
+## Views
+
+These rules apply to both ordinary and materialized views.
+
+### `SELECT *` is not allowed at the top level of a view
+
+The top-level `SELECT` list of a view definition must enumerate its columns
+explicitly. This includes qualified wildcards such as `t.*`. PostgreSQL expands
+a wildcard once, when the view is created, so the view's stored columns would
+otherwise depend on the shape of the underlying tables at that moment rather
+than on the definition.
+
+### Expressions and literals must be named
+
+Every view column must have a name that DatabaseManager can determine from the
+definition. A plain column reference supplies its own name; any other selected
+item needs an explicit alias (`AS <name>`), unless the view declares a column
+list. PostgreSQL would otherwise generate names such as `?column?` or a
+function name, which are not suitable for stable comparison.
+
+```sql
+-- Not supported
+CREATE VIEW account_summary AS
+    SELECT id, lower(email)
+    FROM accounts;
+
+-- Supported
+CREATE VIEW account_summary AS
+    SELECT id, lower(email) AS email_key
+    FROM accounts;
+
+-- Also supported: a declared column list names every output column
+CREATE VIEW account_summary (id, email_key) AS
+    SELECT id, lower(email)
+    FROM accounts;
+```
+
+### Each view column must have a unique name
+
+If two view columns resolve to the same name, the view definition is rejected.
+Add an alias or a declared column list to disambiguate.
+
+## Indexes
+
+### `CREATE INDEX CONCURRENTLY` is not supported
+
+`CONCURRENTLY` controls how PostgreSQL builds an index, not what the index is,
+so it has no meaning in a database definition. Omit it from the declaration.
+
+## Collations
+
+### `CREATE COLLATION ... FROM` is not supported
+
+PostgreSQL copies the source collation's settings once, when the new collation
+is created, and keeps no link between the two. A copy would therefore drift
+from its source if the source changed, and the settings of a catalog-provided
+source cannot be known without connecting to the target server. Declare the
+collation's options explicitly instead.
+
+```sql
+-- Not supported
+CREATE COLLATION german FROM "de_DE";
+
+-- Supported
+CREATE COLLATION german (PROVIDER = libc, LOCALE = 'de_DE');
+```
+
+## Routines
+
+### `SET ... FROM CURRENT` is not supported
+
+A routine configuration setting must have an explicit value. `FROM CURRENT`
+captures the value from the session that runs `CREATE FUNCTION` or
+`CREATE PROCEDURE`, so the result would depend on where and how the definition
+was applied.
+
+## Roles
+
+### Owners must be named roles
+
+Owners declared with `OWNER TO` must be explicit named roles. Contextual role
+specifiers such as `CURRENT_USER`, `CURRENT_ROLE`, and `SESSION_USER` resolve
+to whichever role applies the definition, so they are rejected.
+
+Objects without an `OWNER TO` declaration have unmanaged owners: DatabaseManager
+neither sets nor compares them.
+
+### Policy roles must be `PUBLIC` or named roles
+
+The `TO` list of `CREATE POLICY` may contain `PUBLIC` and named roles.
+Contextual role specifiers are rejected for the same reason as above.
+
+## Supported Statements
+
+A database definition describes desired state, not a sequence of changes.
+DatabaseManager therefore accepts `CREATE` statements, `COMMENT ON`, and only
+those `ALTER` forms that declare state `CREATE` cannot express. Other
+statements, including `DROP`, are rejected.
+
+### Supported `ALTER` forms
+
+- `ALTER TABLE ... OWNER TO`, `REPLICA IDENTITY`, `ENABLE`/`DISABLE ROW LEVEL SECURITY`,
+  `FORCE`/`NO FORCE ROW LEVEL SECURITY`, and
+  `ADD [CONSTRAINT <name>] PRIMARY KEY`/`UNIQUE USING INDEX`.
+- `ALTER ... OWNER TO` for views, materialized views, sequences, types,
+  domains, functions, and procedures.
+- `ALTER INDEX ... ATTACH PARTITION`.
+
+`IF EXISTS` is not supported on these `ALTER` statements, nor is `ONLY` on
+`ALTER TABLE`; a definition must declare exactly the objects it alters. Each
+attribute may be declared only once per object.

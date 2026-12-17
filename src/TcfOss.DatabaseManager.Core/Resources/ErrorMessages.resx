@@ -102,6 +102,9 @@
     <data name="Err_Parse_ExpectedOneOfButFound" xml:space="preserve">
         <value>Expected one of {{ {0} }}. Found {1}.</value>
     </data>
+    <data name="Err_Parse_IncompatibleOptions" xml:space="preserve">
+        <value>The option '{0}' is incompatible with the option '{1}'.</value>
+    </data>
     <data name="Err_Parse_DialectRequired" xml:space="preserve">
         <value>{0} requires a dialect-specific parser. Select a SQL dialect to parse this statement.</value>
     </data>
@@ -296,6 +299,12 @@
     </data>
     <data name="Err_Def_InvalidIndexAttachment" xml:space="preserve">
         <value>Cannot attach index '{0}' as a partition of index '{1}': {2}.</value>
+    </data>
+    <data name="Err_Def_CollationCopy" xml:space="preserve">
+        <value>Copying a collation '{0}' from collation '{1}' is not supported.</value>
+    </data>
+    <data name="Err_Def_InvalidCollation" xml:space="preserve">
+        <value>Invalid collation '{0}': {1}.</value>
     </data>
     <data name="Err_Def_Table_UniqueOnColumn" xml:space="preserve">
         <value>Column '{0}' is designated as UNIQUE. Use a table-level constraint instead.</value>

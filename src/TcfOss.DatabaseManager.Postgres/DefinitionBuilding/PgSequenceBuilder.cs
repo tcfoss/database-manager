@@ -178,8 +178,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
         {
             [{ Name: "pg_catalog" }, Identifier item] => item.Name == expected,
             [Identifier item] => item.Name == expected
-                && (!_config.SearchPath.Any(schema => _normalizer.NormalizeSingleIdentifier(schema).Name == "pg_catalog")
-                    || _normalizer.NormalizeSingleIdentifier(_config.SearchPath[0]).Name == "pg_catalog"),
+                && _normalizer.NormalizeSingleIdentifier(_config.SearchPath[0]).Name == "pg_catalog",
             _ => false
         };
     }

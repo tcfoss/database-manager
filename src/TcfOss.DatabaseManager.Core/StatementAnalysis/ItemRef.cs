@@ -31,6 +31,11 @@ public closed record ItemRef(ItemType Type)
     public sealed record ObjectNameRef(ItemType Type, ObjectName Name)
         : ItemRef(Type)
     {
+        /// <summary>
+        /// Whether object lookup found no declaration, as opposed to finding ambiguous candidates.
+        /// </summary>
+        public bool IsUndeclared { get; init; }
+
         public override SqlValueList<Identifier> Identifiers => Name.Values;
         // public override SourceRef? Source => Name.Source;
     }
