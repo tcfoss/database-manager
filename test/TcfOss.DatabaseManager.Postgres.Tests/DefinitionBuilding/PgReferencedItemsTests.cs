@@ -1610,7 +1610,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         ];
     }
 
-    private static FunctionArgument Unnamed(Expression expression)
+    private static FunctionArgument.Unnamed Unnamed(Expression expression)
     {
         return new FunctionArgument.Unnamed(new FunctionArgumentExpression.FunctionExpression(expression));
     }
