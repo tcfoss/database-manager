@@ -16,7 +16,7 @@ public closed record CreateCollation(ObjectName Name) : Statement, ICreateStatem
         writer.Write("CREATE ");
         WriteHeader(writer);
         Name.ToSql(writer);
-        WriteBody(writer);
+        WriteBody(writer, null);
     }
 
     public override void FormatSql(SqlTextWriter writer, FormatManager manager)
@@ -25,7 +25,7 @@ public closed record CreateCollation(ObjectName Name) : Statement, ICreateStatem
         writer.WriteSqlI("CREATE ");
         WriteHeader(writer);
         Name.FormatSql(writer, manager);
-        WriteBody(writer);
+        WriteBody(writer, manager);
         Meta.FormatPostNonSql(writer, manager);
     }
 
@@ -34,7 +34,20 @@ public closed record CreateCollation(ObjectName Name) : Statement, ICreateStatem
         return [];
     }
 
-    protected abstract void WriteBody(SqlTextWriter writer);
+    /// <param name="manager">The format manager when formatting, or null when writing plain SQL.</param>
+    protected abstract void WriteBody(SqlTextWriter writer, FormatManager? manager);
+
+    private static void WriteItem(SqlTextWriter writer, IWriteSql item, FormatManager? manager)
+    {
+        if (manager == null)
+        {
+            item.ToSql(writer);
+        }
+        else
+        {
+            item.FormatSql(writer, manager);
+        }
+    }
 
     private void WriteHeader(SqlTextWriter writer)
     {
@@ -48,9 +61,18 @@ public closed record CreateCollation(ObjectName Name) : Statement, ICreateStatem
     /// <summary>A collation defined by an explicit option list.</summary>
     public record Defined(ObjectName Name, SqlValueList<PgStatementCollationOption> Options) : CreateCollation(Name)
     {
-        protected override void WriteBody(SqlTextWriter writer)
+        protected override void WriteBody(SqlTextWriter writer, FormatManager? manager)
         {
-            writer.WriteSql($" ({Options})");
+            writer.Write(" (");
+            for (int i = 0; i < Options.Count; i++)
+            {
+                if (i > 0)
+                {
+                    writer.Write(", ");
+                }
+                WriteItem(writer, Options[i], manager);
+            }
+            writer.Write(")");
         }
     }
 
@@ -60,15 +82,13 @@ public closed record CreateCollation(ObjectName Name) : Statement, ICreateStatem
         /// <summary>Whether the source is written as <c>(FROM = source)</c> rather than <c>FROM source</c>.</summary>
         public bool UseDefinitionList { get; init; }
 
-        protected override void WriteBody(SqlTextWriter writer)
+        protected override void WriteBody(SqlTextWriter writer, FormatManager? manager)
         {
+            writer.Write(UseDefinitionList ? " (FROM = " : " FROM ");
+            WriteItem(writer, Source, manager);
             if (UseDefinitionList)
             {
-                writer.WriteSql($" (FROM = {Source})");
-            }
-            else
-            {
-                writer.WriteSql($" FROM {Source}");
+                writer.Write(")");
             }
         }
     }

@@ -3,11 +3,13 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.DefinitionMapping;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -1273,6 +1275,8 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             CREATE FUNCTION spread(a TEXT, b TEXT) RETURNS INT LANGUAGE sql RETURN 2;
             CREATE FUNCTION named(a INT, b TEXT DEFAULT 'x') RETURNS INT LANGUAGE sql RETURN 1;
             CREATE FUNCTION named(a INT, c INT DEFAULT 1) RETURNS INT LANGUAGE sql RETURN 2;
+            CREATE FUNCTION gap(a INT, b INT, c INT DEFAULT 0) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION gap(a INT, c INT) RETURNS INT LANGUAGE sql RETURN 2;
             CREATE VIEW v AS SELECT
                 arity('1', '2') AS by_count,
                 defaulted('1') AS by_default,
@@ -1280,7 +1284,8 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
                 spread(VARIADIC ARRAY['1']) AS variadic_marked,
                 spread('1', '2') AS variadic_ambiguous,
                 named('1', c => '2') AS by_name,
-                named(a => '1') AS named_ambiguous;
+                named(a => '1') AS named_ambiguous,
+                gap(a => '1', c => '2') AS by_name_skipping_required;
             """);
         PgView view = Assert.Single(definition.Views.Values);
 
@@ -1293,7 +1298,8 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             reference => AssertSignature(reference, "spread", "TEXT[]"),
             reference => AssertUnresolvedRoutine(reference, "spread"),
             reference => AssertSignature(reference, "named", "INT, INT"),
-            reference => AssertUnresolvedRoutine(reference, "named"));
+            reference => AssertUnresolvedRoutine(reference, "named"),
+            reference => AssertSignature(reference, "gap", "INT, INT"));
     }
 
     [Fact]
@@ -1504,6 +1510,46 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             reference => AssertUnresolvedRoutine(reference, "typed"));
     }
 
+    [Fact]
+    public void Dependencies_RoutineCallsDoNotNarrowMisplacedManuallyConstructedVariadicArguments()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION pick(VARIADIC items INT[]) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION pick(a BIGINT, b BIGINT) RETURNS INT LANGUAGE sql RETURN 2;
+            """);
+        ObjectHandle variadicOverload = definition.Functions.Keys.Single(key => key.Parameters is ["INT[]"]);
+        var one = new LiteralValue(new Value.Number("1", IsLong: false));
+
+        RoutineCallSelection variadic = Select(definition, new FunctionArgument.Variadic(Unnamed(one)));
+        RoutineCallSelection variadicNotLast = Select(definition, new FunctionArgument.Variadic(Unnamed(one)), Unnamed(one));
+        RoutineCallSelection nestedVariadic = Select(definition, new FunctionArgument.Variadic(new FunctionArgument.Variadic(Unnamed(one))));
+
+        Assert.Equal([variadicOverload], variadic.Candidates);
+        Assert.Equal(2, variadicNotLast.Candidates.Count);
+        Assert.Equal(2, nestedVariadic.Candidates.Count);
+    }
+
+    [Fact]
+    public void Dependencies_RoutineCallsDoNotSelectOverloadsForUntypedManuallyConstructedArguments()
+    {
+        PgDefinition definition = BuildDefinition("""
+            CREATE FUNCTION pick(a INT) RETURNS INT LANGUAGE sql RETURN 1;
+            CREATE FUNCTION pick(a BIGINT) RETURNS INT LANGUAGE sql RETURN 2;
+            """);
+        ObjectHandle intOverload = definition.Functions.Keys.Single(key => key.Parameters is ["INT"]);
+        var pseudoTypeCast = new Cast(new LiteralValue(new Value.Null()), new DataTypeReference.PgPseudoType(PgPseudoType.AnyElement));
+
+        RoutineCallSelection integer = Select(definition, Unnamed(new LiteralValue(new Value.Number("1", IsLong: false))));
+        RoutineCallSelection longInteger = Select(definition, Unnamed(new LiteralValue(new Value.Number("1", IsLong: true))));
+        RoutineCallSelection pseudoType = Select(definition, Unnamed(pseudoTypeCast));
+
+        Assert.Equal(intOverload, integer.Selected);
+        Assert.Equal(2, longInteger.Candidates.Count);
+        Assert.Null(longInteger.Selected);
+        Assert.Equal(2, pseudoType.Candidates.Count);
+        Assert.Null(pseudoType.Selected);
+    }
+
     [Theory]
     [MemberData(nameof(CatalogOnlyTypeNames))]
     public void Dependencies_CastTargetsToCatalogOnlyTypesAreBuiltIn(string typeName)
@@ -1562,6 +1608,18 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
             "pg_node_tree", "pg_ndistinct", "pg_dependencies", "pg_mcv_list", "pg_brin_bloom_summary",
             "pg_brin_minmax_multi_summary", .. names, .. names.Select(name => "_" + name)
         ];
+    }
+
+    private static FunctionArgument Unnamed(Expression expression)
+    {
+        return new FunctionArgument.Unnamed(new FunctionArgumentExpression.FunctionExpression(expression));
+    }
+
+    private static RoutineCallSelection Select(PgDefinition definition, params FunctionArgument[] arguments)
+    {
+        IHaveObjects objects = definition;
+        return objects.SelectRoutineCallCandidates([.. definition.Functions.Keys], new FunctionArguments.List([.. arguments]),
+            procedureCall: false, CreateDependencyContext(definition));
     }
 
     private static void AssertSignature(ItemRef reference, string expectedName, string expectedSignature)

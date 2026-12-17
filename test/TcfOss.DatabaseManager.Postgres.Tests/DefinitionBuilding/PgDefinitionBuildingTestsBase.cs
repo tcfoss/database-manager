@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
@@ -20,6 +21,20 @@ public abstract class PgDefinitionBuildingTestsBase : ParserTestsBase<PgLexer, P
     protected static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null)
     {
         return new PgDefinitionBuilder(PgTestConfig.GetTestConfig(), sourceManager ?? new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+    }
+
+    protected static PgDefinition BuildDefinition(IEnumerable<Statement> statements, int sourceId = 0)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(statements, GetSchema(), sourceId);
+        return builder.ToDefinition();
+    }
+
+    protected static PgDefinition BuildDefinition(string sql, int sourceId = 0)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(sql, sourceId: sourceId), GetSchema(), sourceId);
+        return builder.ToDefinition();
     }
 
     protected sealed class NameInspectingBuilder(PgConfig config)

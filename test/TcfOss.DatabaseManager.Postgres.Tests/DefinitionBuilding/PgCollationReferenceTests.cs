@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.DefinitionMapping;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
+using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
@@ -14,7 +15,7 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
     [Fact]
     public void CollationReferences_AreRecordedForColumnsDomainsCompositeFieldsRangesAndIndexes()
     {
-        PgDefinition definition = BuildDefinition("""
+        var statements = ParseStatements("""
             CREATE COLLATION custom (LOCALE = 'C');
             CREATE TABLE collated (label TEXT COLLATE custom);
             CREATE INDEX collated_idx ON collated ((label COLLATE custom));
@@ -22,6 +23,8 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
             CREATE TYPE custom_composite AS (label TEXT COLLATE custom);
             CREATE TYPE custom_range AS RANGE (SUBTYPE = TEXT, COLLATION = custom);
             """);
+
+        PgDefinition definition = BuildDefinition(statements);
         PgCollation collation = Assert.Single(definition.Collations.Values);
         ObjectHandle collationHandle = collation.GetHandle(NameHandling.Postgres);
         ReferencedItemsManager context = CreateContext(definition, ObjectNameFilters.Collation);
@@ -37,6 +40,9 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
         AssertCollectionOfCollationRefs(
             definition.CustomTypes.Values.Single(type => type.Name.Name == "custom_range").GetReferencedItems(context),
             collationHandle, 1);
+
+        var createCollation = Assert.IsType<CreateCollation.Defined>(statements[0]);
+        Assert.Empty(createCollation.GetReferencedItems(CreateContext(definition, ObjectNameFilters.All)));
     }
 
     [Fact]
@@ -221,13 +227,6 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
             Assert.Equal(expectedHandle, reference.ObjectHandle);
             Assert.Equal(ReferenceBindingTime.Creation, reference.BindingTime);
         });
-    }
-
-    private static PgDefinition BuildDefinition(string sql)
-    {
-        var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements(sql), GetSchema(), 0);
-        return builder.ToDefinition();
     }
 
     private static ReferencedItemsManager CreateContext(PgDefinition definition, ObjectNameFilters filters,
