@@ -542,6 +542,24 @@ public class MyConfigLoaderTests
     }
 
     [Theory]
+    [InlineData(null, "ENABLE")]
+    [InlineData("ENABLE", "ENABLE")]
+    [InlineData("DISABLE", "DISABLE")]
+    public void AttributeDefaults_EventEnabledStatus(string? given, string expected)
+    {
+        EventEnabledStatus? givenStatus = given == null ? null : EventEnabledStatus.Parse(given);
+        var rawConfig = TestDataRawConfig.MyTestRawConfig;
+        rawConfig.AttributeDefaults = new ConfigParsing.AttributeDefaults
+        {
+            EventEnabledStatus = givenStatus
+        };
+
+        var config = LoadConfig(rawConfig);
+
+        Assert.Equal(EventEnabledStatus.Parse(expected), config.AttributeDefaults.EventEnabledStatus);
+    }
+
+    [Theory]
     [InlineData(ConfigParsing.Attributes.ReferentialAction.NoAction, "NO ACTION")]
     [InlineData(ConfigParsing.Attributes.ReferentialAction.Restrict, "RESTRICT")]
     [InlineData(ConfigParsing.Attributes.ReferentialAction.Cascade, "CASCADE")]

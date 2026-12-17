@@ -213,7 +213,7 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
     private Select NormalizeQuery(ObjectIdentifier name, SqlValueList<Identifier> outputColumns, Select comparisonBody,
         IEnumerable<PseudoTable> relations, SourceRef source, PseudoTable? recursiveSource = null)
     {
-        string[] searchPath = [.. config.SearchPath.Select(schema => Handle.GetNamePart(schema, config.NameHandling))];
+        string[] searchPath = [.. config.SearchPath.Select(schema => schema.Name)];
 
         var context = new PseudoTableSet(name.Schema, relations, searchPath: searchPath);
         if (recursiveSource != null)

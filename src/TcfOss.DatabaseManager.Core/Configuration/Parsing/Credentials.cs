@@ -9,6 +9,7 @@ public class Credentials
     public string? Port { get; set; }
 
     public int? ConnectionTimeout { get; set; }
+    public string? SslMode { get; set; }
 
     // MySQL/MariaDB-specific
     public string? DefaultCharset { get; set; }

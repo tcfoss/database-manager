@@ -1041,7 +1041,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         {
             QuoteStyle = QuoteStyle.Ansi,
             Formatting = new DifferFormattingSettings(),
-            AttributeDefaults = new AttributeDefaults(),
+            AttributeDefaults = new PgAttributeDefaults(),
         };
 
         Dictionary<ObjectHandle, DbObjectNode> nodeMap = resolver.ConstructNodeMap([caller, helper, items, mood], definition,

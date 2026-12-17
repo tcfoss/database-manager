@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
@@ -33,6 +34,15 @@ public static class PgTestConfig
             QuoteStyle = QuoteStyle.Ansi,
             Catalog = catalog,
             CatalogName = Handle.GetNamePart(catalog, NameHandling.Postgres),
+            DatabaseCredentials = new PgDatabaseCredentials
+            {
+                Hostname = "localhost",
+                Port = 5432,
+                Username = "postgres",
+                ConnectionTimeout = 30,
+                SslMode = SslMode.Prefer,
+                DatabaseName = "catalog"
+            },
             DatabaseAvailable = false,
             ValidationSettings = new ValidationSettings(),
             AttributeDefaults = DefaultSettings.GetAttributeDefaults(),

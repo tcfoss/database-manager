@@ -37,7 +37,7 @@ public class MyConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
 
         Dictionary<SchemaIdentifier, MySchemaMapping> schemaMappings = GetSchemaMappings(rawConfig.Schemas, catalogIdentifier, quoteStyle, projectDirectory, otherInformation);
 
-        AttributeDefaults attributeDefaults = GetAttributeDefaults();
+        MyAttributeDefaults attributeDefaults = GetAttributeDefaults();
         if (rawConfig.AttributeDefaults != null)
         {
             attributeDefaults = MergeAttributeDefaults(attributeDefaults, rawConfig.AttributeDefaults);
@@ -126,9 +126,9 @@ public class MyConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
         return (schemaId, schemaMapping);
     }
 
-    protected virtual AttributeDefaults GetAttributeDefaults()
+    protected virtual MyAttributeDefaults GetAttributeDefaults()
     {
-        return new AttributeDefaults
+        return new MyAttributeDefaults
         {
             NumericAttribute = MySqlNumericAttribute.Signed,
             SignedIntWidth = null,
@@ -152,6 +152,105 @@ public class MyConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
             FunctionParameterDirection = null,
             ProcedureParameterDirection = RoutineParameterDirection.In,
         };
+    }
+
+    private static MyAttributeDefaults MergeAttributeDefaults(
+        MyAttributeDefaults baseDefaults,
+        ConfigParsing.AttributeDefaults overrideDefaults)
+    {
+        return baseDefaults with
+        {
+            NumericAttribute = overrideDefaults.NumericAttribute switch
+            {
+                ConfigParsing.Attributes.MySqlNumericAttribute.Signed => MySqlNumericAttribute.Signed,
+                ConfigParsing.Attributes.MySqlNumericAttribute.Unsigned => MySqlNumericAttribute.Unsigned,
+                ConfigParsing.Attributes.MySqlNumericAttribute.Zerofill => MySqlNumericAttribute.Zerofill,
+                _ => baseDefaults.NumericAttribute
+            },
+            SignedIntWidth = ApplyIntegerOverride(baseDefaults.SignedIntWidth, overrideDefaults.SignedIntWidth),
+            UnsignedIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedIntWidth, overrideDefaults.UnsignedIntWidth),
+            SignedBigIntWidth = ApplyIntegerOverride(baseDefaults.SignedBigIntWidth, overrideDefaults.SignedBigIntWidth),
+            UnsignedBigIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedBigIntWidth, overrideDefaults.UnsignedBigIntWidth),
+            SignedMediumIntWidth = ApplyIntegerOverride(baseDefaults.SignedMediumIntWidth, overrideDefaults.SignedMediumIntWidth),
+            UnsignedMediumIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedMediumIntWidth, overrideDefaults.UnsignedMediumIntWidth),
+            SignedSmallIntWidth = ApplyIntegerOverride(baseDefaults.SignedSmallIntWidth, overrideDefaults.SignedSmallIntWidth),
+            UnsignedSmallIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedSmallIntWidth, overrideDefaults.UnsignedSmallIntWidth),
+            SignedTinyIntWidth = ApplyIntegerOverride(baseDefaults.SignedTinyIntWidth, overrideDefaults.SignedTinyIntWidth),
+            UnsignedTinyIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedTinyIntWidth, overrideDefaults.UnsignedTinyIntWidth),
+            DecimalPrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.DecimalPrecision, overrideDefaults.DecimalScale, baseDefaults.DecimalPrecision, "Decimal"),
+            FloatPrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.FloatPrecision, overrideDefaults.FloatScale, baseDefaults.FloatPrecision, "Float"),
+            DoublePrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.DoublePrecision, overrideDefaults.DoubleScale, baseDefaults.DoublePrecision, "Double"),
+            YearPrecision = ApplyIntegerOverride(baseDefaults.YearPrecision, overrideDefaults.YearPrecision),
+            IndexMethod = ResolveIndexMethod(overrideDefaults.IndexMethod, baseDefaults.IndexMethod),
+            ForeignKeyOnUpdate = ResolveReferentialAction(overrideDefaults.ForeignKeyOnUpdate, baseDefaults.ForeignKeyOnUpdate, "ForeignKeyOnUpdate"),
+            ForeignKeyOnDelete = ResolveReferentialAction(overrideDefaults.ForeignKeyOnDelete, baseDefaults.ForeignKeyOnDelete, "ForeignKeyOnDelete"),
+            FunctionDataRelation = ResolveSqlDataRelation(overrideDefaults.FunctionDataRelation, baseDefaults.FunctionDataRelation, "FunctionDataRelation"),
+            ProcedureDataRelation = ResolveSqlDataRelation(overrideDefaults.ProcedureDataRelation, baseDefaults.ProcedureDataRelation, "ProcedureDataRelation"),
+            FunctionSecurityContext = ResolveSecurityContext(overrideDefaults.FunctionSecurityContext, baseDefaults.FunctionSecurityContext, "FunctionSecurityContext"),
+            ProcedureSecurityContext = ResolveSecurityContext(overrideDefaults.ProcedureSecurityContext, baseDefaults.ProcedureSecurityContext, "ProcedureSecurityContext"),
+            ViewSecurityContext = ResolveSecurityContext(overrideDefaults.ViewSecurityContext, baseDefaults.ViewSecurityContext, "ViewSecurityContext"),
+            FunctionParameterDirection = ResolveRoutineParameterDirection(overrideDefaults.FunctionParameterDirection, baseDefaults.FunctionParameterDirection, "FunctionParameterDirection"),
+            ProcedureParameterDirection = ResolveRoutineParameterDirection(overrideDefaults.ProcedureParameterDirection, baseDefaults.ProcedureParameterDirection, "ProcedureParameterDirection"),
+            EventEnabledStatus = overrideDefaults.EventEnabledStatus ?? baseDefaults.EventEnabledStatus
+        };
+    }
+
+    private static uint? ApplyIntegerOverride(uint? baseValue, int? overrideValue)
+    {
+        if (overrideValue == null)
+        {
+            return null;
+        }
+        if (overrideValue >= 0)
+        {
+            return (uint)overrideValue.Value;
+        }
+        return baseValue;
+    }
+
+    private static NumericLength? GetNumericLengthFromPrecisionAndScale(
+        int? precision,
+        int? scale,
+        NumericLength? defaultValue,
+        string label)
+    {
+        int? finalPrecision = defaultValue is NumericLength.PrecisionScale precisionScale
+            ? (int)precisionScale.Length
+            : null;
+        int? finalScale = defaultValue is NumericLength.PrecisionScale scaleValue
+            ? (int)scaleValue.Scale
+            : null;
+
+        finalPrecision = precision switch
+        {
+            null => null,
+            >= 0 => precision,
+            _ => finalPrecision
+        };
+        finalScale = scale switch
+        {
+            null => null,
+            >= 0 => scale,
+            _ => finalScale
+        };
+
+        if (finalPrecision == null && finalScale == null)
+        {
+            return null;
+        }
+        if (finalPrecision == null)
+        {
+            throw new ConfigurationException.InvalidNumericScaleMissingPrecision(label);
+        }
+        if (finalScale == null)
+        {
+            return new NumericLength.Precision((uint)finalPrecision.Value);
+        }
+        if (finalScale > finalPrecision)
+        {
+            throw new ConfigurationException.InvalidNumericScaleGreaterThanPrecision(label, finalPrecision, finalScale);
+        }
+        return new NumericLength.PrecisionScale((uint)finalPrecision.Value, (uint)finalScale.Value);
     }
 
     protected virtual NormalizationSettings GetViewNormalizationDefaults()

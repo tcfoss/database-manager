@@ -23,7 +23,7 @@ public class PgTableBuilder(
     ObjectIdentifier name,
     NameHandling nameHandling,
     INormalizeComponents componentNormalizer,
-    AttributeDefaults attributeDefaults,
+    PgAttributeDefaults attributeDefaults,
     PgServerDefaults serverDefaults,
     INormalizeSql sqlNormalizer,
     Func<Identifier, SchemaIdentifier, SourceRef, ObjectNameAndHandle> registerRelationName,

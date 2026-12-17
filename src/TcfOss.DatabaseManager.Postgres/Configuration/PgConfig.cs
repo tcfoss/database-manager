@@ -8,6 +8,9 @@ public record PgConfig : ConfigWithSchemaMapsBase<PgSchemaMapping>
 {
     public required Version Version { get; init; }
     public required PgServerDefaults ServerDefaults { get; init; }
+    public PgAttributeDefaults AttributeDefaults { get; init; } = new();
+    public required PgDatabaseCredentials DatabaseCredentials { get; init; }
+    public string ConnectionString => DatabaseCredentials.ConnectionString;
 
     /// <summary>
     /// The effective schema search path. As in PostgreSQL, <c>pg_catalog</c> is searched first unless it is listed
@@ -26,7 +29,9 @@ public record PgConfig : ConfigWithSchemaMapsBase<PgSchemaMapping>
 
     private static SqlValueList<Identifier> WithImplicitCatalog(SqlValueList<Identifier> searchPath)
     {
-        if (searchPath.Any(schema => Handle.GetNamePart(schema, NameHandling.Postgres) == "pg_catalog"))
+        if (searchPath.Any(schema =>
+                schema.Name == "pg_catalog"
+                || schema.QuoteStyle == QuoteStyle.None && string.Equals(schema.Name, "pg_catalog", StringComparison.OrdinalIgnoreCase)))
         {
             return searchPath;
         }

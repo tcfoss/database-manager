@@ -1,9 +1,11 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
+using TcfOss.DatabaseManager.MySql.Configuration;
 
 namespace TcfOss.DatabaseManager.MySql.DatabaseObjects.Components;
 
@@ -20,12 +22,13 @@ public record MyForeignKey(SqlValueList<Identifier> Columns, ObjectIdentifier Re
     {
         bool schemaOnForeignTable = !(!manager.Formatting.ObjectNamePrefixWithSchema && manager.Table != null && manager.Table.Name.Schema == ReferencedTable.Schema);
         ReferentialAction? onUpdate = OnUpdate;
-        if (manager.Formatting.OmitModifiersIfDefault && onUpdate == manager.AttributeDefaults.ForeignKeyOnUpdate)
+        MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+        if (manager.Formatting.OmitModifiersIfDefault && onUpdate == defaults.ForeignKeyOnUpdate)
         {
             onUpdate = null;
         }
         ReferentialAction? onDelete = OnDelete;
-        if (manager.Formatting.OmitModifiersIfDefault && onDelete == manager.AttributeDefaults.ForeignKeyOnDelete)
+        if (manager.Formatting.OmitModifiersIfDefault && onDelete == defaults.ForeignKeyOnDelete)
         {
             onDelete = null;
         }

@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DatabaseManager.MySql.Configuration;
 
 namespace TcfOss.DatabaseManager.MySql.DatabaseObjects.Components;
 
@@ -19,7 +20,7 @@ public record MyUniqueKey(SqlValueList<MyKeyPart> Columns, Identifier? Constrain
     public StatementTableConstraint.UniqueConstraint ToStatementConstraint(DifferFormatManager manager)
     {
         BuiltInIndexMethod? indexMethod = IndexMethod;
-        if (manager.Formatting.OmitModifiersIfDefault && indexMethod == manager.AttributeDefaults.IndexMethod)
+        if (manager.Formatting.OmitModifiersIfDefault && indexMethod == manager.GetMyAttributeDefaults().IndexMethod)
         {
             indexMethod = null;
         }

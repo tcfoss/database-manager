@@ -11,7 +11,6 @@ public record ConfigBase
     public QuoteStyle QuoteStyle { get; init; }
     public required bool DatabaseAvailable { get; init; }
     public required ValidationSettings ValidationSettings { get; init; }
-    public AttributeDefaults AttributeDefaults { get; init; } = new();
     public ParseSettings ParseSettings { get; init; } = new();
     public NormalizationSettings NormalizationSettings { get; init; } = new();
     public FormattingSettings Formatting { get; init; } = new();

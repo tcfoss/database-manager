@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
-using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
@@ -265,70 +264,22 @@ public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger 
         return refactors;
     }
 
-    private static uint? ApplyIntegerOverride(uint? baseValue, int? overrideValue)
+    protected static BuiltInIndexMethod ResolveIndexMethod(ConfigParsing.Attributes.IndexMethod given, BuiltInIndexMethod defaultValue)
     {
-        if (overrideValue == null)
+        return given switch
         {
-            return null;
-        }
-        else if (overrideValue >= 0)
-        {
-            return (uint)overrideValue.Value;
-        }
-        else
-        {
-            return baseValue;
-        }
-    }
-
-    protected static AttributeDefaults MergeAttributeDefaults(AttributeDefaults baseDefaults, ConfigParsing.AttributeDefaults overrideDefaults)
-    {
-        return baseDefaults with
-        {
-            NumericAttribute = overrideDefaults.NumericAttribute switch
-            {
-                ConfigParsing.Attributes.MySqlNumericAttribute.Signed => MySqlNumericAttribute.Signed,
-                ConfigParsing.Attributes.MySqlNumericAttribute.Unsigned => MySqlNumericAttribute.Unsigned,
-                ConfigParsing.Attributes.MySqlNumericAttribute.Zerofill => MySqlNumericAttribute.Zerofill,
-                _ => baseDefaults.NumericAttribute
-            },
-            SignedIntWidth = ApplyIntegerOverride(baseDefaults.SignedIntWidth, overrideDefaults.SignedIntWidth),
-            UnsignedIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedIntWidth, overrideDefaults.UnsignedIntWidth),
-            SignedBigIntWidth = ApplyIntegerOverride(baseDefaults.SignedBigIntWidth, overrideDefaults.SignedBigIntWidth),
-            UnsignedBigIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedBigIntWidth, overrideDefaults.UnsignedBigIntWidth),
-            SignedMediumIntWidth = ApplyIntegerOverride(baseDefaults.SignedMediumIntWidth, overrideDefaults.SignedMediumIntWidth),
-            UnsignedMediumIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedMediumIntWidth, overrideDefaults.UnsignedMediumIntWidth),
-            SignedSmallIntWidth = ApplyIntegerOverride(baseDefaults.SignedSmallIntWidth, overrideDefaults.SignedSmallIntWidth),
-            UnsignedSmallIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedSmallIntWidth, overrideDefaults.UnsignedSmallIntWidth),
-            SignedTinyIntWidth = ApplyIntegerOverride(baseDefaults.SignedTinyIntWidth, overrideDefaults.SignedTinyIntWidth),
-            UnsignedTinyIntWidth = ApplyIntegerOverride(baseDefaults.UnsignedTinyIntWidth, overrideDefaults.UnsignedTinyIntWidth),
-            DecimalPrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.DecimalPrecision, overrideDefaults.DecimalScale, baseDefaults.DecimalPrecision, "Decimal"),
-            FloatPrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.FloatPrecision, overrideDefaults.FloatScale, baseDefaults.FloatPrecision, "Float"),
-            DoublePrecision = GetNumericLengthFromPrecisionAndScale(overrideDefaults.DoublePrecision, overrideDefaults.DoubleScale, baseDefaults.DoublePrecision, "Double"),
-            YearPrecision = ApplyIntegerOverride(baseDefaults.YearPrecision, overrideDefaults.YearPrecision),
-            IndexMethod = overrideDefaults.IndexMethod switch
-            {
-                ConfigParsing.Attributes.IndexMethod.Btree => BuiltInIndexMethod.Btree,
-                ConfigParsing.Attributes.IndexMethod.Hash => BuiltInIndexMethod.Hash,
-                ConfigParsing.Attributes.IndexMethod.Rtree => BuiltInIndexMethod.Rtree,
-                ConfigParsing.Attributes.IndexMethod.NotSet => baseDefaults.IndexMethod,
-                _ => throw new ConfigurationException.InvalidFieldOneOfException("IndexMethod", overrideDefaults.IndexMethod, ["Btree", "Hash", "Rtree", "NotSet"])
-            },
-            ForeignKeyOnUpdate = ResolveReferentialAction(overrideDefaults.ForeignKeyOnUpdate, baseDefaults.ForeignKeyOnUpdate, "ForeignKeyOnUpdate"),
-            ForeignKeyOnDelete = ResolveReferentialAction(overrideDefaults.ForeignKeyOnDelete, baseDefaults.ForeignKeyOnDelete, "ForeignKeyOnDelete"),
-            FunctionDataRelation = ResolveSqlDataRelation(overrideDefaults.FunctionDataRelation, baseDefaults.FunctionDataRelation, "FunctionDataRelation"),
-            ProcedureDataRelation = ResolveSqlDataRelation(overrideDefaults.ProcedureDataRelation, baseDefaults.ProcedureDataRelation, "ProcedureDataRelation"),
-            FunctionSecurityContext = ResolveSecurityContext(overrideDefaults.FunctionSecurityContext, baseDefaults.FunctionSecurityContext, "FunctionSecurityContext"),
-            ProcedureSecurityContext = ResolveSecurityContext(overrideDefaults.ProcedureSecurityContext, baseDefaults.ProcedureSecurityContext, "ProcedureSecurityContext"),
-            ViewSecurityContext = ResolveSecurityContext(overrideDefaults.ViewSecurityContext, baseDefaults.ViewSecurityContext, "ViewSecurityContext"),
-            FunctionParameterDirection = ResolveRoutineParameterDirection(overrideDefaults.FunctionParameterDirection, baseDefaults.FunctionParameterDirection, "FunctionParameterDirection"),
-            ProcedureParameterDirection = ResolveRoutineParameterDirection(overrideDefaults.ProcedureParameterDirection, baseDefaults.ProcedureParameterDirection, "ProcedureParameterDirection"),
-            EventEnabledStatus = overrideDefaults.EventEnabledStatus ?? baseDefaults.EventEnabledStatus
+            ConfigParsing.Attributes.IndexMethod.Btree => BuiltInIndexMethod.Btree,
+            ConfigParsing.Attributes.IndexMethod.Hash => BuiltInIndexMethod.Hash,
+            ConfigParsing.Attributes.IndexMethod.Rtree => BuiltInIndexMethod.Rtree,
+            ConfigParsing.Attributes.IndexMethod.NotSet => defaultValue,
+            _ => throw new ConfigurationException.InvalidFieldOneOfException("IndexMethod", given, ["Btree", "Hash", "Rtree", "NotSet"])
         };
     }
 
-    private static ReferentialAction? ResolveReferentialAction(
-        ConfigParsing.Attributes.ReferentialAction given, ReferentialAction? defaultValue, string label)
+    protected static ReferentialAction? ResolveReferentialAction(
+        ConfigParsing.Attributes.ReferentialAction given,
+        ReferentialAction? defaultValue,
+        string label)
     {
         return given switch
         {
@@ -342,8 +293,10 @@ public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger 
         };
     }
 
-    private static SqlDataRelation? ResolveSqlDataRelation(
-        ConfigParsing.Attributes.SqlDataRelation? given, SqlDataRelation? defaultValue, string label)
+    protected static SqlDataRelation? ResolveSqlDataRelation(
+        ConfigParsing.Attributes.SqlDataRelation? given,
+        SqlDataRelation? defaultValue,
+        string label)
     {
         return given switch
         {
@@ -357,8 +310,10 @@ public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger 
         };
     }
 
-    private static SecurityContext ResolveSecurityContext(
-        ConfigParsing.Attributes.SecurityContext? given, SecurityContext defaultValue, string label)
+    protected static SecurityContext ResolveSecurityContext(
+        ConfigParsing.Attributes.SecurityContext? given,
+        SecurityContext defaultValue,
+        string label)
     {
         return given switch
         {
@@ -369,8 +324,10 @@ public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger 
         };
     }
 
-    private static RoutineParameterDirection? ResolveRoutineParameterDirection(
-        ConfigParsing.Attributes.RoutineParameterDirection? given, RoutineParameterDirection? defaultValue, string label)
+    protected static RoutineParameterDirection? ResolveRoutineParameterDirection(
+        ConfigParsing.Attributes.RoutineParameterDirection? given,
+        RoutineParameterDirection? defaultValue,
+        string label)
     {
         return given switch
         {
@@ -437,63 +394,6 @@ public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger 
             CteDeclarationNameQuotationHandling = overrideSettings.CteDeclarationNameQuotationHandling ?? baseSettings.CteDeclarationNameQuotationHandling,
             AccountQuoteStyle = overrideSettings.AccountQuoteStyle ?? baseSettings.AccountQuoteStyle,
         };
-    }
-
-    private static NumericLength? GetNumericLengthFromPrecisionAndScale(int? precision, int? scale, NumericLength? defaultValue, string label)
-    {
-        int? semifinalPrec;
-        int? semifinalScale;
-        if (defaultValue is NumericLength.PrecisionScale basePrecScale)
-        {
-            semifinalPrec = (int)basePrecScale.Length;
-            semifinalScale = (int)basePrecScale.Scale;
-        }
-        else
-        {
-            semifinalPrec = null;
-            semifinalScale = null;
-        }
-
-        if (precision == null)
-        {
-            semifinalPrec = null;
-        }
-        else if (precision >= 0)
-        {
-            semifinalPrec = precision;
-        }
-
-        if (scale == null)
-        {
-            semifinalScale = null;
-        }
-        else if (scale >= 0)
-        {
-            semifinalScale = scale;
-        }
-
-        NumericLength? finalPrecision;
-        if (semifinalPrec == null && semifinalScale == null)
-        {
-            finalPrecision = null;
-        }
-        else if (semifinalPrec != null && semifinalScale == null)
-        {
-            finalPrecision = new NumericLength.Precision((uint)semifinalPrec.Value);
-        }
-        else if (semifinalPrec != null && semifinalScale != null)
-        {
-            if (semifinalScale > semifinalPrec)
-            {
-                throw new ConfigurationException.InvalidNumericScaleGreaterThanPrecision(label, semifinalPrec, semifinalScale);
-            }
-            finalPrecision = new NumericLength.PrecisionScale((uint)semifinalPrec.Value, (uint)semifinalScale.Value);
-        }
-        else
-        {
-            throw new ConfigurationException.InvalidNumericScaleMissingPrecision(label);
-        }
-        return finalPrecision;
     }
 
     #region Log Delegates

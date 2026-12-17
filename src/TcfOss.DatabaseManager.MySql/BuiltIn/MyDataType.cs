@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.MySql.BuiltIn;
@@ -36,9 +37,10 @@ public abstract record MyDataType() : DataType
             }
 
             BaseMyIntegerType dataType = this;
-            bool signed = NumericAttribute == MySqlNumericAttribute.Signed || (NumericAttribute == null && manager.AttributeDefaults.NumericAttribute == MySqlNumericAttribute.Signed);
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            bool signed = NumericAttribute == MySqlNumericAttribute.Signed || (NumericAttribute == null && defaults.NumericAttribute == MySqlNumericAttribute.Signed);
 
-            if (NumericAttribute == manager.AttributeDefaults.NumericAttribute)
+            if (NumericAttribute == defaults.NumericAttribute)
             {
                 dataType = dataType with { NumericAttribute = null };
             }
@@ -63,7 +65,8 @@ public abstract record MyDataType() : DataType
 
         protected override uint? GetUpdatedWidth(DifferFormatManager manager, bool signed)
         {
-            return Width == (signed ? manager.AttributeDefaults.SignedTinyIntWidth : manager.AttributeDefaults.UnsignedTinyIntWidth) ? null : Width;
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            return Width == (signed ? defaults.SignedTinyIntWidth : defaults.UnsignedTinyIntWidth) ? null : Width;
         }
     }
 
@@ -77,7 +80,8 @@ public abstract record MyDataType() : DataType
 
         protected override uint? GetUpdatedWidth(DifferFormatManager manager, bool signed)
         {
-            return Width == (signed ? manager.AttributeDefaults.SignedSmallIntWidth : manager.AttributeDefaults.UnsignedSmallIntWidth) ? null : Width;
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            return Width == (signed ? defaults.SignedSmallIntWidth : defaults.UnsignedSmallIntWidth) ? null : Width;
         }
     }
 
@@ -91,7 +95,8 @@ public abstract record MyDataType() : DataType
 
         protected override uint? GetUpdatedWidth(DifferFormatManager manager, bool signed)
         {
-            return Width == (signed ? manager.AttributeDefaults.SignedMediumIntWidth : manager.AttributeDefaults.UnsignedMediumIntWidth) ? null : Width;
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            return Width == (signed ? defaults.SignedMediumIntWidth : defaults.UnsignedMediumIntWidth) ? null : Width;
         }
     }
 
@@ -105,7 +110,8 @@ public abstract record MyDataType() : DataType
 
         protected override uint? GetUpdatedWidth(DifferFormatManager manager, bool signed)
         {
-            return Width == (signed ? manager.AttributeDefaults.SignedIntWidth : manager.AttributeDefaults.UnsignedIntWidth) ? null : Width;
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            return Width == (signed ? defaults.SignedIntWidth : defaults.UnsignedIntWidth) ? null : Width;
         }
     }
 
@@ -119,7 +125,8 @@ public abstract record MyDataType() : DataType
 
         protected override uint? GetUpdatedWidth(DifferFormatManager manager, bool signed)
         {
-            return Width == (signed ? manager.AttributeDefaults.SignedBigIntWidth : manager.AttributeDefaults.UnsignedBigIntWidth) ? null : Width;
+            MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
+            return Width == (signed ? defaults.SignedBigIntWidth : defaults.UnsignedBigIntWidth) ? null : Width;
         }
     }
 
@@ -142,7 +149,7 @@ public abstract record MyDataType() : DataType
         {
             if (manager.Formatting.OmitModifiersIfDefault)
             {
-                AttributeDefaults defaults = manager.AttributeDefaults;
+                MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
                 MyDecimal dataType = this;
                 if (NumericAttribute == defaults.NumericAttribute)
                 {
@@ -177,7 +184,7 @@ public abstract record MyDataType() : DataType
         {
             if (manager.Formatting.OmitModifiersIfDefault)
             {
-                AttributeDefaults defaults = manager.AttributeDefaults;
+                MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
                 MyDouble dataType = this;
                 if (NumericAttribute == defaults.NumericAttribute)
                 {
@@ -212,7 +219,7 @@ public abstract record MyDataType() : DataType
         {
             if (manager.Formatting.OmitModifiersIfDefault)
             {
-                AttributeDefaults defaults = manager.AttributeDefaults;
+                MyAttributeDefaults defaults = manager.GetMyAttributeDefaults();
                 MyFloat dataType = this;
                 if (NumericAttribute == defaults.NumericAttribute)
                 {

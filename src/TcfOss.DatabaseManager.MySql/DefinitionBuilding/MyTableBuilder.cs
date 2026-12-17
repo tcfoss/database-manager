@@ -38,7 +38,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
 
     private readonly SqlDialect _dialect = config.Dialect;
     private readonly QuoteStyle _quoteStyle = config.QuoteStyle;
-    private readonly AttributeDefaults _attributeDefaults = config.AttributeDefaults;
+    private readonly MyAttributeDefaults _attributeDefaults = config.AttributeDefaults;
     private readonly ValidationSettings _validationSettings = config.ValidationSettings;
 
     private readonly TableBuildingHelper _helper = new(componentNormalizer, expressionNormalizer);

@@ -6,27 +6,10 @@ namespace TcfOss.DatabaseManager.Postgres.Configuration;
 
 public static class DefaultSettings
 {
-    public static AttributeDefaults GetAttributeDefaults()
+    public static PgAttributeDefaults GetAttributeDefaults()
     {
-        return new AttributeDefaults
+        return new PgAttributeDefaults
         {
-            NumericAttribute = null,
-            SignedIntWidth = null,
-            UnsignedIntWidth = null,
-            SignedBigIntWidth = null,
-            UnsignedBigIntWidth = null,
-            SignedMediumIntWidth = null,
-            UnsignedMediumIntWidth = null,
-            SignedSmallIntWidth = null,
-            UnsignedSmallIntWidth = null,
-            SignedTinyIntWidth = null,
-            UnsignedTinyIntWidth = null,
-            DecimalPrecision = null,
-            FloatPrecision = null,
-            DoublePrecision = null,
-            YearPrecision = null,
-            ForeignKeyOnUpdate = ReferentialAction.NoAction,
-            ForeignKeyOnDelete = ReferentialAction.NoAction,
             FunctionDataRelation = null,
             ProcedureDataRelation = null,
             FunctionSecurityContext = SecurityContext.Invoker,

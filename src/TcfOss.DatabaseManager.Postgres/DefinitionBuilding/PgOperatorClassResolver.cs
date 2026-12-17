@@ -103,7 +103,7 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
 
     private IEnumerable<string> GetSearchPath()
     {
-        return _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling))
+        return _config.SearchPath.Select(schema => schema.Name)
             .Where(schema => schema != "pg_temp");
     }
 

@@ -9,5 +9,8 @@ public record PgServerDefaults
     public required Identifier CatalogTablespace { get; init; }
     // Null represents an empty default_tablespace setting, retaining PostgreSQL's inheritance rules.
     public required Identifier? Tablespace { get; init; }
+    public required string DatabaseEncoding { get; init; }
+    public required string DatabaseCollation { get; init; }
+    public required string DatabaseCharacterType { get; init; }
     public PgOperatorClassCatalog OperatorClasses { get; init; } = PgOperatorClassCatalog.Empty;
 }

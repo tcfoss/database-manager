@@ -532,7 +532,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
-        string[] searchPath = [.. Config.SearchPath.Select(schema => Handle.GetNamePart(schema, Config.NameHandling))];
+        string[] searchPath = [.. Config.SearchPath.Select(schema => schema.Name)];
 
         foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {

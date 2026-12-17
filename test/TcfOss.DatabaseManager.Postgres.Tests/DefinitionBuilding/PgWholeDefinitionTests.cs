@@ -376,7 +376,7 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
         {
             QuoteStyle = QuoteStyle.Ansi,
             Formatting = new DifferFormattingSettings(),
-            AttributeDefaults = new AttributeDefaults(),
+            AttributeDefaults = new PgAttributeDefaults(),
         };
         Dictionary<ObjectHandle, DbObjectNode> nodeMap = new DependencyResolver(NullLogger.Instance).ConstructNodeMap(
             objects, definition, new PseudoTableSet(GetSchema(), []), new PgFunctionNameProvider(), manager,
