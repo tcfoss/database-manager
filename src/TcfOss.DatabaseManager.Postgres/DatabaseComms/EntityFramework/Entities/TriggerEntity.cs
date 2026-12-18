@@ -16,8 +16,10 @@ public class TriggerEntity
     public uint ConstraintId { get; set; }
     public bool IsDeferrable { get; set; }
     public bool IsInitiallyDeferred { get; set; }
+    public short ArgumentCount { get; set; }
     public required short[] UpdateColumnNumbers { get; set; }
     public required byte[] ArgumentBytes { get; set; }
+    public bool HasWhenClause { get; set; }
     public string? OldTransitionTableName { get; set; }
     public string? NewTransitionTableName { get; set; }
 }

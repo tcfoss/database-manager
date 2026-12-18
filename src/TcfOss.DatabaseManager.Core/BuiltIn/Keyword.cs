@@ -435,6 +435,7 @@ public enum Keyword
     LATERAL,
     LEAD,
     LEADING,
+    LEAKPROOF,
     LEAVE,
     LEFT,
     LEVEL,

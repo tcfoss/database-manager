@@ -46,6 +46,18 @@ public sealed class PgObjectRepo(
             .Where(relation => schemaIds.Contains(relation.SchemaId))
             .ToListAsync(cancellationToken);
         uint[] relationIds = [.. relations.Select(relation => relation.RelationId)];
+        List<TriggerEntity> triggers = await context.Triggers
+            .Where(trigger => relationIds.Contains(trigger.RelationId))
+            .ToListAsync(cancellationToken);
+        uint[] referencedRelationIds = [.. triggers
+            .Select(trigger => trigger.ReferencedRelationId)
+            .Where(id => id != 0 && !relationIds.Contains(id))
+            .Distinct()];
+        List<RelationEntity> referencedRelations = await context.Relations
+            .Where(relation => referencedRelationIds.Contains(relation.RelationId))
+            .ToListAsync(cancellationToken);
+        relations.AddRange(referencedRelations);
+        uint[] triggerFunctionIds = [.. triggers.Select(trigger => trigger.FunctionId).Distinct()];
         List<DataTypeEntity> dataTypes = await context.DataTypes
             .Where(type => lookupSchemaIds.Contains(type.SchemaId))
             .ToListAsync(cancellationToken);
@@ -84,8 +96,21 @@ public sealed class PgObjectRepo(
         ];
         List<RoutineEntity> routines = await context.Routines
             .Where(routine => schemaIds.Contains(routine.SchemaId)
-                || typeSupportRoutineIds.Contains(routine.RoutineId))
+                || typeSupportRoutineIds.Contains(routine.RoutineId)
+                || triggerFunctionIds.Contains(routine.RoutineId))
             .ToListAsync(cancellationToken);
+        uint[] referencedSchemaIds = [.. referencedRelations.Select(relation => relation.SchemaId)
+            .Concat(routines
+                .Where(routine => triggerFunctionIds.Contains(routine.RoutineId))
+                .Select(routine => routine.SchemaId))
+            .Where(id => !lookupSchemaIds.Contains(id))
+            .Distinct()];
+        if (referencedSchemaIds.Length != 0)
+        {
+            schemaRows.AddRange(await context.Schemas
+                .Where(schema => referencedSchemaIds.Contains(schema.SchemaId))
+                .ToListAsync(cancellationToken));
+        }
         List<ConstraintEntity> constraints = await context.Constraints
             .Where(constraint => schemaIds.Contains(constraint.SchemaId))
             .ToListAsync(cancellationToken);
@@ -98,6 +123,7 @@ public sealed class PgObjectRepo(
         HashSet<(uint ClassId, uint ObjectId)> scopedObjects =
         [
             .. relationIds.Select(id => (PgSystemTableIds.Relation, id)),
+            .. triggers.Select(trigger => (PgSystemTableIds.Trigger, trigger.TriggerId)),
             .. typeIds.Select(id => (PgSystemTableIds.DataType, id)),
             .. routines
                 .Where(routine => schemaIds.Contains(routine.SchemaId))
@@ -137,9 +163,7 @@ public sealed class PgObjectRepo(
                 .Where(index => relationIds.Contains(index.RelationId))
                 .ToListAsync(cancellationToken),
             Routines = routines,
-            Triggers = await context.Triggers
-                .Where(trigger => relationIds.Contains(trigger.RelationId))
-                .ToListAsync(cancellationToken),
+            Triggers = triggers,
             RewriteRules = await context.RewriteRules
                 .Where(rule => relationIds.Contains(rule.RelationId))
                 .ToListAsync(cancellationToken),

@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -29,6 +30,17 @@ public class ConstructionHelper(PgConfig config, IReadOnlyDictionary<uint, Schem
     {
         var state = new ParserState(_parser.Grammar, [.. _lexer.Tokenize(sql)]);
         return _parser.ParseStatement(state);
+    }
+
+    public Statement ParseRoutineBody(string sql)
+    {
+        var state = new ParserState(_parser.Grammar, [.. _lexer.Tokenize(sql)]);
+        SqlValueList<Statement> statements = _parser.Parse(state, null);
+        Statement[] bodyStatements = [.. statements.Where(statement => statement is not InertOnly)];
+        return bodyStatements.Length == 1
+            ? bodyStatements[0]
+            : throw new InvalidOperationException(
+                $"Routine body contains {bodyStatements.Length} top-level statements; expected one.");
     }
 
     internal Identifier ResolveTablespace(uint tablespaceId, IReadOnlyDictionary<uint, TablespaceEntity> tablespaces)

@@ -11,7 +11,7 @@ public class TriggerConfig : IEntityTypeConfiguration<TriggerEntity>
 {
     public void Configure(EntityTypeBuilder<TriggerEntity> builder)
     {
-        builder.ToSqlQuery("SELECT t.oid AS oid, t.tgrelid AS tgrelid, t.tgparentid AS tgparentid, t.tgname AS tgname, t.tgfoid AS tgfoid, t.tgtype AS tgtype, t.tgenabled AS tgenabled, t.tgconstrrelid AS tgconstrrelid, t.tgconstraint AS tgconstraint, t.tgdeferrable AS tgdeferrable, t.tginitdeferred AS tginitdeferred, t.tgattr AS tgattr, t.tgargs AS tgargs, t.tgoldtable AS tgoldtable, t.tgnewtable AS tgnewtable FROM pg_catalog.pg_trigger AS t WHERE NOT t.tgisinternal");
+        builder.ToSqlQuery("SELECT t.oid AS oid, t.tgrelid AS tgrelid, t.tgparentid AS tgparentid, t.tgname AS tgname, t.tgfoid AS tgfoid, t.tgtype AS tgtype, t.tgenabled AS tgenabled, t.tgconstrrelid AS tgconstrrelid, t.tgconstraint AS tgconstraint, t.tgdeferrable AS tgdeferrable, t.tginitdeferred AS tginitdeferred, t.tgnargs AS tgnargs, t.tgattr AS tgattr, t.tgargs AS tgargs, t.tgqual IS NOT NULL AS tgqual, t.tgoldtable AS tgoldtable, t.tgnewtable AS tgnewtable FROM pg_catalog.pg_trigger AS t WHERE NOT t.tgisinternal");
 
         builder.HasKey(e => e.TriggerId);
 
@@ -48,12 +48,18 @@ public class TriggerConfig : IEntityTypeConfiguration<TriggerEntity>
         builder.Property(e => e.IsInitiallyDeferred)
             .HasColumnName("tginitdeferred")
             .HasColumnType("boolean");
+        builder.Property(e => e.ArgumentCount)
+            .HasColumnName("tgnargs")
+            .HasColumnType("smallint");
         builder.Property(e => e.UpdateColumnNumbers)
             .HasColumnName("tgattr")
             .HasColumnType("smallint[]");
         builder.Property(e => e.ArgumentBytes)
             .HasColumnName("tgargs")
             .HasColumnType("bytea");
+        builder.Property(e => e.HasWhenClause)
+            .HasColumnName("tgqual")
+            .HasColumnType("bool");
         builder.Property(e => e.OldTransitionTableName)
             .HasColumnName("tgoldtable")
             .HasColumnType("name");

@@ -37,14 +37,15 @@ public record PgStoredProcedure(
 
     public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {
-        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd };
+        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd }
+            or PgRoutineBody.StatementBody { UseAsBeforeBody: true };
         return new CreateProcedure(Name.ToObjectName(includeSchema ? 2 : 1),
             Parameters.Map<StatementRoutineParameter>(parameter => parameter.ToStatementParameter()), Body)
         {
             PgOptionsBeforeBody = Options?.ToStatementOptions(),
             PgOptionsAfterBody = [],
             PgQuoteBody = quoteBody ? true : null,
-            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral,
+            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral or PgRoutineBody.Literal { UseAsBeforeBody: true },
             Meta = new MetaData { RawText = RawBodyText }
         };
     }

@@ -250,6 +250,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         SqlValueList<PgRoutineSetting> settings = [];
         PgRoutineVolatility volatility = Config.AttributeDefaults.PgFunctionVolatility;
         bool strict = Config.AttributeDefaults.PgFunctionStrict;
+        bool leakproof = false;
         PgRoutineParallel parallel = Config.AttributeDefaults.PgFunctionParallel;
         float? cost = null;
         float? rows = null;
@@ -285,6 +286,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         case PgStatementRoutineOption.NullHandling nullHandling:
                             strict = nullHandling.Mode != PgRoutineNullHandling.CalledOnNullInput;
                             break;
+                        case PgStatementRoutineOption.Leakproof:
+                            leakproof = true;
+                            break;
                         case PgStatementRoutineOption.Parallel parallelOption:
                             parallel = parallelOption.Mode;
                             break;
@@ -318,6 +322,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Settings = settings,
             Volatility = volatility,
             Strict = strict,
+            Leakproof = leakproof,
             Parallel = parallel
         };
     }

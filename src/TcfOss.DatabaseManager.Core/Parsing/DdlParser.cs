@@ -1162,7 +1162,7 @@ public class DdlParser
         {
             return new PgAlterRoutineOperation.SetOption(ParseStatementRoutineSetting(state, true));
         }
-        if (state.PeekKeyword(Keyword.LANGUAGE))
+        if (state.PeekKeyword(Keyword.LANGUAGE) || state.PeekKeyword(Keyword.LEAKPROOF))
         {
             return null;
         }
@@ -1254,6 +1254,11 @@ public class DdlParser
         if (!isFunction)
         {
             return null;
+        }
+
+        if (state.ParseKeyword(Keyword.LEAKPROOF))
+        {
+            return new PgStatementRoutineOption.Leakproof();
         }
 
         if (state.ParseKeyword(Keyword.PARALLEL))

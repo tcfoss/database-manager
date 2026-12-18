@@ -81,6 +81,16 @@ public abstract record PgStatementRoutineOption : IWriteSql
         public override string UniqueName => "VOLATILITY";
     }
 
+    public record Leakproof : PgStatementRoutineOption
+    {
+        public override void ToSql(SqlTextWriter writer)
+        {
+            writer.Write("LEAKPROOF");
+        }
+
+        public override string UniqueName => "LEAKPROOF";
+    }
+
     public record NullHandling(PgRoutineNullHandling Mode) : PgStatementRoutineOption
     {
         public override void ToSql(SqlTextWriter writer)
