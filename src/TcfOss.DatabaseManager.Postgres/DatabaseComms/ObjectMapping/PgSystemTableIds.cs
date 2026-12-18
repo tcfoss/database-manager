@@ -10,6 +10,7 @@ public static class PgSystemTableIds
     public const uint Routine = 1255;
     public const uint Relation = 1259;
     public const uint Constraint = 2606;
+    public const uint AttributeDefault = 2604;
     public const uint Schema = 2615;
     public const uint Trigger = 2620;
     public const uint Extension = 3079;

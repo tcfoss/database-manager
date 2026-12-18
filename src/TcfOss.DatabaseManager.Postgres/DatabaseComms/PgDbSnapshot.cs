@@ -98,6 +98,11 @@ public sealed class PgDbSnapshot(PgDbRows rows)
     public IReadOnlyDictionary<uint, TablespaceEntity> TablespacesById { get; } = ById(rows.Tablespaces, tablespace => tablespace.TablespaceId);
     public IReadOnlyDictionary<uint, OperatorClassEntity> OperatorClassesById { get; } = ById(rows.OperatorClasses, operatorClass => operatorClass.OperatorClassId);
     public IReadOnlyDictionary<uint, DeparsedDomainEntity> DeparsedDomainsByTypeId { get; } = ById(rows.Deparsed.Domains, domain => domain.TypeId);
+    public IReadOnlyDictionary<(uint RelationId, short ColumnNumber), DeparsedColumnEntity> DeparsedColumnsByRelationIdAndColumnNumber { get; } = rows.Deparsed.Columns.ToDictionary(
+            row => (row.RelationId, row.ColumnNumber));
+    public IReadOnlyDictionary<uint, DeparsedRelationEntity> DeparsedRelationsByRelationId { get; } = ById(
+        rows.Deparsed.Relations,
+        relation => relation.RelationId);
     public IReadOnlyDictionary<(uint ClassId, uint ObjectId), DeparsedObjectEntity> DeparsedObjectsByObject { get; } = rows.Deparsed.Objects.ToDictionary(
             row => (row.ClassId, row.ObjectId));
     public PgDeparsedText Deparsed { get; } = rows.Deparsed;
