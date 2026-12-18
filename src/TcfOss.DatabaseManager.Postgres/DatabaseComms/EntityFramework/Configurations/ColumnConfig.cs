@@ -11,7 +11,7 @@ public class ColumnConfig : IEntityTypeConfiguration<ColumnEntity>
 {
     public void Configure(EntityTypeBuilder<ColumnEntity> builder)
     {
-        builder.ToSqlQuery("SELECT t.attrelid AS attrelid, t.attname AS attname, t.atttypid AS atttypid, t.attnum AS attnum, t.atttypmod AS atttypmod, t.attndims::smallint AS attndims, t.attstorage AS attstorage, t.attcompression AS attcompression, t.attnotnull AS attnotnull, t.attidentity AS attidentity, t.attgenerated AS attgenerated, t.attislocal AS attislocal, t.attinhcount::smallint AS attinhcount, t.attcollation AS attcollation FROM pg_catalog.pg_attribute AS t");
+        builder.ToSqlQuery("SELECT t.attrelid AS attrelid, t.attname AS attname, t.atttypid AS atttypid, t.attnum AS attnum, t.atttypmod AS atttypmod, t.attndims::smallint AS attndims, t.attstorage AS attstorage, t.attcompression AS attcompression, t.attnotnull AS attnotnull, t.attidentity AS attidentity, t.attgenerated AS attgenerated, t.attislocal AS attislocal, t.attinhcount::smallint AS attinhcount, t.attcollation AS attcollation FROM pg_catalog.pg_attribute AS t WHERE t.attnum > 0 AND NOT t.attisdropped");
 
         builder.HasKey(e => new { e.RelationId, e.ColumnNumber });
 

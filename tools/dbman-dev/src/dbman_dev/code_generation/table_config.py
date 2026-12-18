@@ -123,17 +123,23 @@ class ModelConfig:
     def projection_sql(self) -> str | None:
         """Return the shared read projection, or None when the model reads table columns directly.
 
-        Fields with query templates normalize version-variant or driver-unfriendly columns. The
-        live EF mapping and the recorded test data must read the same expressions, so a model
-        with any templated field is mapped to this query rather than to its table.
+        Fields with query templates normalize version-variant or driver-unfriendly columns, and
+        the additional predicate drops rows that are never definition-relevant. The live EF
+        mapping and the recorded test data must read the same rows and expressions, so a model
+        with either is mapped to this query rather than to its table.
         """
-        if not any(field.query_template for field in self.fields):
+        if self.additional_predicate is None and not any(
+            field.query_template for field in self.fields
+        ):
             return None
         selections = ", ".join(
             f"{field.query_template or 't.' + field.column_name} AS {field.column_name}"
             for field in self.fields
         )
-        return f"SELECT {selections} FROM {self.schema_name}.{self.table_name} AS t"
+        query = f"SELECT {selections} FROM {self.schema_name}.{self.table_name} AS t"
+        if self.additional_predicate is not None:
+            query += f" WHERE {self.additional_predicate}"
+        return query
 
     @property
     def cs_config_to_table(self) -> str:

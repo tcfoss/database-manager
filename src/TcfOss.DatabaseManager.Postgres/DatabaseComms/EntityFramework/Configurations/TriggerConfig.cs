@@ -11,7 +11,7 @@ public class TriggerConfig : IEntityTypeConfiguration<TriggerEntity>
 {
     public void Configure(EntityTypeBuilder<TriggerEntity> builder)
     {
-        builder.ToTable("pg_trigger", "pg_catalog");
+        builder.ToSqlQuery("SELECT t.oid AS oid, t.tgrelid AS tgrelid, t.tgparentid AS tgparentid, t.tgname AS tgname, t.tgfoid AS tgfoid, t.tgtype AS tgtype, t.tgenabled AS tgenabled, t.tgconstrrelid AS tgconstrrelid, t.tgconstraint AS tgconstraint, t.tgdeferrable AS tgdeferrable, t.tginitdeferred AS tginitdeferred, t.tgattr AS tgattr, t.tgargs AS tgargs, t.tgoldtable AS tgoldtable, t.tgnewtable AS tgnewtable FROM pg_catalog.pg_trigger AS t WHERE NOT t.tgisinternal");
 
         builder.HasKey(e => e.TriggerId);
 

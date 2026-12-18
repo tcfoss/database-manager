@@ -336,7 +336,20 @@ class CatalogProjectionTests(unittest.TestCase):
         self.assertEqual(model.cs_config_to_table, 'builder.ToTable("pg_am", "pg_catalog");')
         self.assertEqual(model.fields[1].data_type.db_name, "regproc")
 
-    def _get_model(self, handler: table_config.ColumnConfig) -> table_config.ModelConfig:
+    def test_additional_predicate_filters_shared_projection(self):
+        model = self._get_model(
+            table_config.ColumnConfig("amhandler", "HandlerId"), additional_predicate="t.amtype = 'i'"
+        )
+        projection = (
+            "SELECT t.oid AS oid, t.amhandler AS amhandler FROM pg_catalog.pg_am AS t"
+            " WHERE t.amtype = 'i'"
+        )
+        self.assertEqual(model.projection_sql, projection)
+        self.assertEqual(model.cs_config_to_table, f'builder.ToSqlQuery("{projection}");')
+
+    def _get_model(
+        self, handler: table_config.ColumnConfig, additional_predicate: str | None = None
+    ) -> table_config.ModelConfig:
         container = MagicMock()
         container.query_dict.return_value = [
             self._column("oid", "oid"),
@@ -350,6 +363,7 @@ class CatalogProjectionTests(unittest.TestCase):
             schema_name="pg_catalog",
             base_name_override="AccessMethod",
             column_configs=[table_config.ColumnConfig("oid", "AccessMethodId"), handler],
+            additional_predicate=additional_predicate,
         )
         return queryer.get_model(container, table)
 
