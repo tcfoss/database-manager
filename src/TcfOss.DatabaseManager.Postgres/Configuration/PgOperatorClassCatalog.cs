@@ -14,7 +14,7 @@ public sealed record PgOperatorClassCatalog(
     /// <summary>A binary operator with the same left and right operand type.</summary>
     public sealed record BinaryOperator(SchemaQualifiedName Name, SchemaQualifiedName InputType);
 
-    public sealed record CatalogType(SchemaQualifiedName Name, string Kind, string Category, bool IsPreferred,
+    public sealed record CatalogType(SchemaQualifiedName Name, char Kind, char Category, bool IsPreferred,
         SchemaQualifiedName? BaseType = null, SchemaQualifiedName? ArrayType = null, SchemaQualifiedName? ArrayElement = null);
 
     public readonly record struct BinaryCast(SchemaQualifiedName Source, SchemaQualifiedName Target);

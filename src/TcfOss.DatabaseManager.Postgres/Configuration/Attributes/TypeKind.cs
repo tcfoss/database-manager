@@ -3,10 +3,10 @@ namespace TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
 /// <summary>PostgreSQL <c>pg_type.typtype</c> codes.</summary>
 public static class TypeKind
 {
-    public const string Base = "b";
-    public const string Composite = "c";
-    public const string Domain = "d";
-    public const string Enum = "e";
-    public const string Multirange = "m";
-    public const string Range = "r";
+    public const char Base = 'b';
+    public const char Composite = 'c';
+    public const char Domain = 'd';
+    public const char Enum = 'e';
+    public const char Multirange = 'm';
+    public const char Range = 'r';
 }

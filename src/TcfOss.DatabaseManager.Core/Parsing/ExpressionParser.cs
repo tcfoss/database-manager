@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Expressions.Attributes;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Lexing.Tokens;
@@ -108,6 +109,7 @@ public class ExpressionParser
             Word { Keyword: Keyword.CONVERT } => ParseConvert(state),
             Word { Keyword: Keyword.CAST } => ParseCast(state),
             Word { Keyword: Keyword.VALUE } when state.Context.HasFlag(ParseContext.DomainCheck) => ParseDomainValue(state),
+            Word { Keyword: Keyword.TRIM } when state.PeekNthIs<ParenOpen>(1) => ParseTrim(state),
             PositionalParameterToken => ParsePositionalParameter(state),
             Minus or Plus => ParseUnaryExpr(state),
             OperatorToken
@@ -1252,6 +1254,37 @@ public class ExpressionParser
         Word initialAsWord = (Word)state.Next(); // Only enter this function if state.Next() yields POSITION
 
         return ParseFunction(state, new ObjectName([new Identifier(initialAsWord.Value)]));
+    }
+
+    private Trim ParseTrim(ParserState state)
+    {
+        state.ExpectKeyword(Keyword.TRIM);
+        state.ExpectLeftParen();
+        TrimSpecification? spec = state.MaybeParseStringEnum<TrimSpecification>();
+        bool printFrom = state.ParseKeyword(Keyword.FROM);
+        Expression expression = ParseExpr(state);
+        Expression? characters = null;
+
+        if (!printFrom && state.ParseKeyword(Keyword.FROM))
+        {
+            printFrom = true;
+            characters = expression;
+            expression = ParseExpr(state);
+        }
+        else if (state.PgAny && state.ConsumeTokenIs<Comma>())
+        {
+            characters = ParseExpr(state);
+        }
+        else if (!printFrom && spec != null && !state.PgAny)
+        {
+            throw state.ExpectedException("FROM");
+        }
+
+        state.ExpectRightParen();
+        return new Trim(expression, characters, spec)
+        {
+            PrintFrom = printFrom
+        };
     }
 
     public Expression ParseDomainCheckExpr(ParserState state)

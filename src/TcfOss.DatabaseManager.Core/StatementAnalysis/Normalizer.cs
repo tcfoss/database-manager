@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Expressions.Attributes;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -199,6 +200,19 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
         return expression;
     }
 
+    private Trim NormalizeTrim(Trim trim, bool inSelect, bool flatten)
+    {
+        TrimSpecification? specification = flatten && trim.Specification == TrimSpecification.Both
+            ? null : trim.Specification;
+        return trim with
+        {
+            Expression = NormalizeExpression(trim.Expression, inSelect, flatten),
+            Characters = NormalizeNullableExpression(trim.Characters, inSelect, flatten),
+            Specification = specification,
+            PrintFrom = flatten ? specification != null || trim.Characters != null : trim.PrintFrom
+        };
+    }
+
     private BinaryOperator NormalizeBinaryOperator(BinaryOperator binaryOperator, bool inSelect = false, bool flatten = false)
     {
         return new BinaryOperator(
@@ -357,6 +371,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
                 Expression = NormalizeExpression(position.Expression, inSelect, flatten),
                 In = NormalizeExpression(position.In, inSelect, flatten)
             },
+            Trim trim => NormalizeTrim(trim, inSelect, flatten),
             Interval interval => interval with { Value = NormalizeExpression(interval.Value, inSelect, flatten) },
             LiteralValue literal when flatten => literal with { Value = ComponentNormalizer.NormalizeValue(literal.Value) },
             LiteralValue => expr,

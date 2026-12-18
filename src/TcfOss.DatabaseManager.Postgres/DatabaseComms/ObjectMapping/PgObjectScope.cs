@@ -37,13 +37,13 @@ public sealed class PgObjectScope
         _excludedNames = excludedNamesBySchema.ToDictionary(
             entry => entry.Key,
             entry => entry.Value.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
-        _schemaNames = snapshot.Schemas
+        _schemaNames = snapshot.SchemasById.Values
             .Where(schema => _excludedNames.ContainsKey(schema.Name))
             .ToDictionary(schema => schema.SchemaId, schema => schema.Name);
 
         _extensionMembers = [];
         _implicitObjects = [];
-        foreach (DependencyEntity dependency in snapshot.Dependencies)
+        foreach (DependencyEntity dependency in snapshot.DependenciesByObject.Values.SelectMany(rows => rows))
         {
             if (dependency.ObjectSubId != 0)
             {

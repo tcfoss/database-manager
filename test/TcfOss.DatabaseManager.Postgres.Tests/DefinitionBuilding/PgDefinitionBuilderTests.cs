@@ -9509,7 +9509,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                     ],
                     Types = [
                         .. catalog.Types,
-                        new(new("pg_catalog", "int4multirange"), TypeKind.Multirange, "R", false)
+                        new(new("pg_catalog", "int4multirange"), TypeKind.Multirange, TypeCategory.Range, false)
                     ]
                 }
             }
@@ -9580,7 +9580,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                 new("btree", new("public", "integer_ops"), int4, false)
             ],
             [
-                new(pair, TypeKind.Composite, "C", false, ArrayType: pairArray),
+                new(pair, TypeKind.Composite, TypeCategory.Composite, false, ArrayType: pairArray),
                 new(pairArray, TypeKind.Base, TypeCategory.Array, false, ArrayElement: pair)
             ], [], []);
         config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };

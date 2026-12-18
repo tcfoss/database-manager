@@ -1,6 +1,7 @@
 ﻿using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Expressions.Attributes;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Lexing;
@@ -150,6 +151,40 @@ public class ExpressionParserTests : ParserTestsBase<GenericLexer, Parser>
         var (expected, actual) = GetExpectedActual(parser.ExpressionParser.ParseExpr, sql);
 
         Assert.Equal(realExpected ?? expected, actual);
+    }
+
+    [Theory]
+    [InlineData("TRIM(value)", null, null)]
+    [InlineData("TRIM(BOTH FROM value)", TrimSpecification.ValueKind.Both, null)]
+    [InlineData("TRIM(LEADING 'x' FROM value)", TrimSpecification.ValueKind.Leading, "'x'")]
+    [InlineData("TRIM(TRAILING 'x' FROM value)", TrimSpecification.ValueKind.Trailing, "'x'")]
+    [InlineData("TRIM(LEADING value)", TrimSpecification.ValueKind.Leading, null)]
+    [InlineData("TRIM(value, 'x')", null, "'x'")]
+    public void ParseExpr_Trim_RoundTrips(string sql, TrimSpecification.ValueKind? direction, string? characters)
+    {
+        var trim = Assert.IsType<Trim>(ParseExpression(sql));
+
+        Assert.Equal("value", trim.Expression.ToSql());
+        Assert.Equal(direction, trim.Specification?.Kind);
+        Assert.Equal(characters, trim.Characters?.ToSql());
+        Assert.Equal(sql, trim.ToSql());
+        Assert.Equal(sql, Format(trim));
+    }
+
+    [Fact]
+    public void ParseExpr_TrimWithoutParentheses_IsAnIdentifier()
+    {
+        var identifier = Assert.IsType<SingleIdentifier>(ParseExpression("trim"));
+
+        Assert.Equal("trim", identifier.Identifier.Name);
+    }
+
+    [Theory]
+    [InlineData("TRIM(BOTH FROM value")]
+    [InlineData("TRIM(LEADING 'x' value)")]
+    public void ParseExpr_MalformedTrim_Throws(string sql)
+    {
+        Assert.Throws<ParseException.ExpectedButFound>(() => ParseExpression(sql));
     }
 
     /* Arithmetic, comparison, and logical operators */

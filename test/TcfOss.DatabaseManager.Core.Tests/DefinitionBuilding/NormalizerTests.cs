@@ -1156,6 +1156,26 @@ public class NormalizerTests
     }
 
     [Theory]
+    [InlineData("TRIM((value))", "TRIM(BOTH FROM value)", "TRIM((`value`))")]
+    [InlineData("TRIM((value), (characters))", "TRIM(BOTH characters FROM value)", "TRIM((`value`), (`characters`))")]
+    public void Trim_NormalizesOperandsAndCanonicalizesSyntax(string sourceSql, string deparsedSql, string expectedPrintable)
+    {
+        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
+        var parser = new Parser();
+        Expression source = Parse(sourceSql);
+        Expression deparsed = Parse(deparsedSql);
+
+        Assert.Equal(normalizer.NormalizeExpression(deparsed), normalizer.NormalizeExpression(source));
+        Assert.Equal(expectedPrintable, normalizer.NormalizeExpressionNoFlatten(source).ToSql());
+
+        Expression Parse(string sql)
+        {
+            return parser.ExpressionParser.ParseExpr(new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sql)]));
+        }
+    }
+
+    [Theory]
     [InlineData("WITH result AS (SELECT (1 + 2) AS id) SELECT id FROM result")]
     [InlineData("WITH result(id) AS (SELECT (1 + 2)) SELECT id FROM result")]
     [InlineData("WITH result AS (VALUES ((1 + 2), 0)) SELECT column1 FROM result")]

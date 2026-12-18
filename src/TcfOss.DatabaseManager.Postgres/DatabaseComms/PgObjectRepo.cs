@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
@@ -51,14 +52,46 @@ public sealed class PgObjectRepo(
         uint[] typeIds = [.. dataTypes
             .Where(type => schemaIds.Contains(type.SchemaId))
             .Select(type => type.DataTypeId)];
+        uint[] typeSupportRoutineIds =
+        [
+            .. dataTypes
+                .Where(type => schemaIds.Contains(type.SchemaId)
+                    && type.TypeKind == TypeKind.Base && type.TypeCategory != TypeCategory.Array)
+                .SelectMany(type => new[]
+                {
+                    type.InputFunctionId,
+                    type.OutputFunctionId,
+                    type.ReceiveFunctionId,
+                    type.SendFunctionId,
+                    type.TypeModifierInputFunctionId,
+                    type.TypeModifierOutputFunctionId,
+                    type.AnalyzeFunctionId,
+                    type.SubscriptFunctionId
+                })
+                .Where(routineId => routineId != 0)
+        ];
+        List<ColumnEntity> columns = await context.Columns
+            .Where(column => relationIds.Contains(column.RelationId))
+            .ToListAsync(cancellationToken);
+        List<RangeTypeEntity> rangeTypes = await context.RangeTypes
+            .Where(range => typeIds.Contains(range.DataTypeId))
+            .ToListAsync(cancellationToken);
+        uint[] collationIds =
+        [
+            .. dataTypes.Select(type => type.CollationId),
+            .. columns.Select(column => column.CollationId),
+            .. rangeTypes.Select(range => range.CollationId)
+        ];
         List<RoutineEntity> routines = await context.Routines
-            .Where(routine => schemaIds.Contains(routine.SchemaId))
+            .Where(routine => schemaIds.Contains(routine.SchemaId)
+                || typeSupportRoutineIds.Contains(routine.RoutineId))
             .ToListAsync(cancellationToken);
         List<ConstraintEntity> constraints = await context.Constraints
             .Where(constraint => schemaIds.Contains(constraint.SchemaId))
             .ToListAsync(cancellationToken);
         List<CollationEntity> collations = await context.Collations
-            .Where(collation => schemaIds.Contains(collation.SchemaId))
+            .Where(collation => schemaIds.Contains(collation.SchemaId)
+                || collationIds.Contains(collation.CollationId))
             .ToListAsync(cancellationToken);
         List<ExtensionEntity> extensions = await context.Extensions.ToListAsync(cancellationToken);
 
@@ -66,8 +99,12 @@ public sealed class PgObjectRepo(
         [
             .. relationIds.Select(id => (PgSystemTableIds.Relation, id)),
             .. typeIds.Select(id => (PgSystemTableIds.DataType, id)),
-            .. routines.Select(routine => (PgSystemTableIds.Routine, routine.RoutineId)),
-            .. collations.Select(collation => (PgSystemTableIds.Collation, collation.CollationId)),
+            .. routines
+                .Where(routine => schemaIds.Contains(routine.SchemaId))
+                .Select(routine => (PgSystemTableIds.Routine, routine.RoutineId)),
+            .. collations
+                .Where(collation => schemaIds.Contains(collation.SchemaId))
+                .Select(collation => (PgSystemTableIds.Collation, collation.CollationId)),
             .. constraints.Select(constraint => (PgSystemTableIds.Constraint, constraint.ConstraintId)),
             .. extensions
                 .Where(extension => schemaIds.Contains(extension.SchemaId))
@@ -89,13 +126,11 @@ public sealed class PgObjectRepo(
                 .ToListAsync(cancellationToken))
             .Where(comment => scopedObjects.Contains((comment.ObjectClassId, comment.ObjectId)))];
 
-        var snapshot = new PgDbSnapshot
+        var rows = new PgDbRows
         {
             Schemas = schemaRows,
             Relations = relations,
-            Columns = await context.Columns
-                .Where(column => relationIds.Contains(column.RelationId))
-                .ToListAsync(cancellationToken),
+            Columns = columns,
             DataTypes = dataTypes,
             Constraints = constraints,
             Indexes = await context.Indexes
@@ -121,9 +156,7 @@ public sealed class PgObjectRepo(
                 .Where(expression => relationIds.Contains(expression.RelationId))
                 .ToListAsync(cancellationToken),
             AccessMethods = await context.AccessMethods.ToListAsync(cancellationToken),
-            RangeTypes = await context.RangeTypes
-                .Where(range => typeIds.Contains(range.DataTypeId))
-                .ToListAsync(cancellationToken),
+            RangeTypes = rangeTypes,
             RelationInheritances = await context.RelationInheritances
                 .Where(inheritance => relationIds.Contains(inheritance.RelationId))
                 .ToListAsync(cancellationToken),
@@ -139,7 +172,7 @@ public sealed class PgObjectRepo(
             // The deparse setup changes search_path for the rest of the transaction, so it runs last.
             Deparsed = await _deparsedTextRetriever.GetDeparsedTextAsync(context, schemaNames, cancellationToken),
         };
-        return snapshot;
+        return new PgDbSnapshot(rows);
     }
 
     private static async Task<IDbContextTransaction?> BeginSnapshotAsync(

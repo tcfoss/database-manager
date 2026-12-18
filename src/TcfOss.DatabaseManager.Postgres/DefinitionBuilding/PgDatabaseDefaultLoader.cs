@@ -98,7 +98,7 @@ public sealed class PgDatabaseDefaultLoader(NpgsqlConnection connection)
 
         var types = new List<CatalogType>();
         using (var command = new NpgsqlCommand("""
-            SELECT n.nspname, t.typname, t.typtype::pg_catalog.text, t.typcategory::pg_catalog.text, t.typispreferred,
+            SELECT n.nspname, t.typname, t.typtype, t.typcategory, t.typispreferred,
                 bn.nspname, b.typname, an.nspname, a.typname, en.nspname, e.typname
             FROM pg_catalog.pg_type AS t
             INNER JOIN pg_catalog.pg_namespace AS n
@@ -123,8 +123,8 @@ public sealed class PgDatabaseDefaultLoader(NpgsqlConnection connection)
             {
                 types.Add(new CatalogType(
                     ReadName(reader, 0),
-                    reader.GetString(2),
-                    reader.GetString(3),
+                    reader.GetFieldValue<char>(2),
+                    reader.GetFieldValue<char>(3),
                     reader.GetBoolean(4),
                     reader.IsDBNull(5) ? null : ReadName(reader, 5),
                     reader.IsDBNull(7) ? null : ReadName(reader, 7),
