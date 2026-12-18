@@ -123,7 +123,7 @@ public class PgPartitionResolver(
     }
 
     private PgTable BuildPartitionOfTable(PgTableBuilder tableBuilder, PgTable parent, PgTableBuilder.PrePartition partitionOf,
-        INormalizeSql inheritedExpressionNormalizer)
+        InheritedExpressionNormalizer inheritedExpressionNormalizer)
     {
         ObjectIdentifier name = tableBuilder.Name;
         var helper = new PgTableBuildingHelper(_componentNormalizer, inheritedExpressionNormalizer);
@@ -338,7 +338,7 @@ public class PgPartitionResolver(
         };
     }
 
-    private static (SqlValueList<PgInheritedIndex> Indexes, SqlValueList<PgInheritedConstraint> Constraints) InheritIndexesAndConstraints(PgTable child, PgTable parent, INormalizeSql expressionNormalizer)
+    internal static (SqlValueList<PgInheritedIndex> Indexes, SqlValueList<PgInheritedConstraint> Constraints) InheritIndexesAndConstraints(PgTable child, PgTable parent, INormalizeSql expressionNormalizer)
     {
         SqlValueList<PgInheritedIndex> indexes = [];
         SqlValueList<PgInheritedConstraint> constraints = [];
@@ -607,7 +607,7 @@ public class PgPartitionResolver(
         return true;
     }
 
-    private sealed class InheritedExpressionNormalizer(PgConfig config, ComponentNormalizer normalizer,
+    internal sealed class InheritedExpressionNormalizer(PgConfig config, ComponentNormalizer normalizer,
         ObjectIdentifier parent, ObjectIdentifier child) : PgExpressionNormalizer(config, normalizer)
     {
         protected override Expression NormalizeIdentifier(CompoundIdentifier identifier, bool inSelect = false)

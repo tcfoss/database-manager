@@ -71,6 +71,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             tables.Add(ObjectHandle.Create(table.Name, _config.NameHandling), table);
         }
 
+        new PgIndexMapper(_config, _snapshot, _scope).Map(tables);
         return new PgTableMappingResult(tables, sequences);
     }
 

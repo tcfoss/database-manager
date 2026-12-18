@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
@@ -49,6 +50,12 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         PgTable partition = result.Tables[TableHandle("library_activity", "branch_closure_2026")];
         Assert.Equal(partitioned.Name, partition.PartitionOf?.Parent);
         Assert.IsType<PgPartitionBounds.Range>(partition.PartitionOf?.Bound);
+        PgInheritedConstraint inheritedPrimary = Assert.Single(partition.InheritedConstraints);
+        Assert.True(inheritedPrimary.IsPrimary);
+        Assert.Equal("branch_closure_pkey", inheritedPrimary.ParentName?.Name);
+        PgInheritedIndex.Generated inheritedIndex = Assert.IsType<PgInheritedIndex.Generated>(
+            Assert.Single(partition.InheritedIndexes));
+        Assert.Equal("branch_closure_pkey", inheritedIndex.ParentIndexName?.Name);
 
         PgSequence sequence = result.Sequences[SequenceHandle("library_catalog", "accession_number")];
         Assert.Equal(1000, sequence.Start);
@@ -86,6 +93,32 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
 
         PgColumn accessionCode = Assert.Single(table.Columns, column => column.Name.Name == "accession_code");
         Assert.Equal("accession_number", accessionCode.DefaultSequence?.Name);
+    }
+
+    [Fact]
+    public async Task MapsStandaloneIndexesAndBindsConstraintIndexes()
+    {
+        PgTableMappingResult result = await MapAsync();
+
+        PgTable edition = result.Tables[TableHandle("library_catalog", "book_edition")];
+        PgIndex partial = Assert.Single(edition.Indexes.Values);
+        Assert.Equal("idx_active_edition_accession", partial.Name.Name);
+        Assert.True(partial.Definition.Unique);
+        Assert.NotNull(partial.Definition.Predicate);
+        Assert.Empty(edition.UniqueConstraints.Values);
+        Assert.Null(edition.PrimaryKey?.BackingIndex.Name);
+
+        PgTable contributor = result.Tables[TableHandle("library_catalog", "contributor")];
+        Assert.Equal(
+            "idx_contributor_sortable_name",
+            Assert.Single(contributor.Indexes.Values).Name.Name);
+        Assert.Equal("contributor_pkey", contributor.PrimaryKey?.Name.Name);
+
+        PgTable search = result.Tables[TableHandle("library_catalog", "book_search")];
+        PgIndex gin = Assert.Single(search.Indexes.Values);
+        Assert.IsType<IndexMethod.BuiltIn>(gin.Definition.Method);
+        Assert.Equal(BuiltInIndexMethod.Gin, Assert.IsType<IndexMethod.BuiltIn>(gin.Definition.Method).Method);
+        Assert.IsType<PgKeyPart.IndexExpression>(Assert.Single(gin.Definition.Columns));
     }
 
     private async Task<PgTableMappingResult> MapAsync()
