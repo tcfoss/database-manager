@@ -3,7 +3,6 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
-using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
@@ -14,8 +13,6 @@ using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntiti
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
-using TcfOss.DatabaseManager.Postgres.Lexing;
-using TcfOss.DatabaseManager.Postgres.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 
@@ -25,6 +22,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
     private readonly PgConfig _config = config;
     private readonly PgDbSnapshot _snapshot = snapshot;
     private readonly PgObjectScope _scope = scope;
+    private readonly ConstructionHelper _helper = new(config, snapshot.SchemasById);
 
     public PgTypeMappingResult Map()
     {
@@ -39,7 +37,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             type => type.SchemaId,
             type => type.Name))
         {
-            ObjectIdentifier name = CreateName(row.SchemaId, row.Name);
+            ObjectIdentifier name = _helper.CreateObjectIdentifier(row.Name, row.SchemaId);
             PgCustomType type = row.TypeKind switch
             {
                 TypeKind.Enum => new PgCustomType.Enumerated(name, [.. GetEnumLabels(row.DataTypeId)]),
@@ -91,7 +89,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             }
 
             return new PgCustomType.Composite(
-                CreateName(type.SchemaId, type.Name),
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 [.. columns.Select(column => new PgCompositeTypeField(
                     new Identifier(column.Name, _config.QuoteStyle),
                     resolver.Resolve(column.DataTypeId, column.TypeModifier, column.ArrayDimensions),
@@ -119,7 +117,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                 }
                 if (!opClass.IsDefault)
                 {
-                    opClassName = CreateName(opClass.SchemaId, opClass.Name).ToObjectName(2);
+                    opClassName = _helper.CreateObjectIdentifier(opClass.Name, opClass.SchemaId).ToObjectName(2);
                 }
             }
 
@@ -127,7 +125,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                 ? null
                 : resolver.GetName(range.MultirangeTypeId);
             return new PgCustomType.Range(
-                CreateName(type.SchemaId, type.Name),
+                 _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 resolver.Resolve(range.SubtypeId))
             {
                 SubtypeOpClass = opClassName,
@@ -159,7 +157,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             {
                 foreach (ConstraintEntity constraint in constraints)
                 {
-                    if (constraint.ConstraintKind is not ('c' or 'n'))
+                    if (constraint.ConstraintKind is not (ConstraintKind.Check or ConstraintKind.NotNull))
                     {
                         continue;
                     }
@@ -180,7 +178,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             }
 
             return new PgCustomType.Domain(
-                CreateName(type.SchemaId, type.Name),
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 resolver.Resolve(type.BaseTypeId, type.TypeModifier))
             {
                 Collation = HasExplicitCollation(
@@ -208,7 +206,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             }
 
             return new PgCustomType.Base(
-                CreateName(type.SchemaId, type.Name),
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 new PgBaseTypeOptions(
                     RequiredFunction(type.InputFunctionId, "input"),
                     RequiredFunction(type.OutputFunctionId, "output"))
@@ -279,7 +277,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             }
 
             DataType[] parameters = [.. routine.InputParameterTypeIds.Select(typeId => resolver.Resolve(typeId))];
-            ObjectName routineName = CreateName(routine.SchemaId, routine.Name).ToObjectName(2);
+            ObjectName routineName = _helper.CreateObjectIdentifier(routine.Name, routine.SchemaId).ToObjectName(2);
             return new PgTypeSupportFunction(routineName, PgRoutineIdentityBuilder.GetSignature(parameters));
         }
 
@@ -309,16 +307,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             {
                 throw new InvalidOperationException($"Collation OID {collationId} is absent from the snapshot.");
             }
-            return CreateName(collation.SchemaId, collation.Name).ToObjectName(2);
-        }
-
-        ObjectIdentifier CreateName(uint schemaId, string name)
-        {
-            return ObjectIdentifier.FromStrings(
-                _config.CatalogName,
-                _snapshot.SchemasById[schemaId].Name,
-                name,
-                _config.QuoteStyle);
+            return _helper.CreateObjectIdentifier(collation.Name, collation.SchemaId).ToObjectName(2);
         }
 
         PgTypeAlignment ParseAlignment(char value, string typeName)
@@ -350,11 +339,9 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
     private readonly PgExpressionNormalizer _expressionNormalizer = new(config, new PgComponentNormalizer(config));
 
-    private static CreateDomain ParseDomain(string sql)
+    private CreateDomain ParseDomain(string sql)
     {
-        var parser = new PgParser();
-        var state = new ParserState(Grammar.Pg | Grammar.PgPl, [.. new PgLexer().Tokenize(sql)]);
-        return parser.ParseStatement(state) as CreateDomain
+        return _helper.ParseStatement(sql) as CreateDomain
             ?? throw new InvalidOperationException("Expected a PostgreSQL CREATE DOMAIN statement.");
     }
 

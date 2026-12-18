@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
@@ -12,8 +13,6 @@ namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
 
 public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgContextFixture>
 {
-    private static readonly string[] s_schemas = ["library_catalog", "library_identity", "library_activity"];
-
     private readonly PgContextFixture _fixture = fixture;
     private readonly PgConfig _config = PgTestConfig.GetTestConfig();
 
@@ -66,7 +65,7 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
     [Fact]
     public async Task BindsDirectNextvalDefaultsToTheirSequences()
     {
-        (PgDbSnapshot snapshot, _) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "book_edition");
         short columnNumber = snapshot.ColumnsByRelationId[relationId]
             .Single(column => column.Name == "accession_code")
@@ -82,11 +81,7 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
                         : column).ToArray()
             }
         });
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        var scope = new PgObjectScope(snapshot, excluded);
+        PgObjectScope scope = PgContextFixture.CreateLibraryScope(snapshot);
 
         PgTable table = new PgTableMapper(_config, snapshot, scope).Map()
             .Tables[TableHandle("library_catalog", "book_edition")];
@@ -121,22 +116,31 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         Assert.IsType<PgKeyPart.IndexExpression>(Assert.Single(gin.Definition.Columns));
     }
 
-    private async Task<PgTableMappingResult> MapAsync()
+    [Fact]
+    public async Task SelfReferencingForeignKeyDoesNotOwnItsReferencedUniqueIndex()
     {
-        (PgDbSnapshot snapshot, PgObjectScope scope) = await GetSnapshotAndScopeAsync();
-        return new PgTableMapper(_config, snapshot, scope).Map();
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint tableId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "book_edition");
+        uint indexId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "idx_active_edition_accession");
+        ConstraintEntity foreignKey = Assert.Single(snapshot.ConstraintsByRelationId[tableId], row => row.ConstraintKind == 'f');
+        foreignKey.IndexId = indexId;
+        foreignKey.ReferencedRelationId = tableId;
+        foreignKey.ColumnNumbers = snapshot.IndexesById[indexId].ColumnNumbers;
+        foreignKey.ReferencedColumnNumbers = foreignKey.ColumnNumbers;
+        snapshot.DeparsedRelationsByRelationId[indexId].IndexDefinition =
+            "CREATE UNIQUE INDEX idx_active_edition_accession ON library_catalog.book_edition (accession_code)";
+
+        PgTable table = new PgTableMapper(_config, snapshot, scope).Map()
+            .Tables[TableHandle("library_catalog", "book_edition")];
+
+        Assert.Equal(table.Name, Assert.Single(table.ForeignKeys.Values).ReferencedTable);
+        Assert.Equal("idx_active_edition_accession", Assert.Single(table.Indexes.Values).Name.Name);
     }
 
-    private async Task<(PgDbSnapshot Snapshot, PgObjectScope Scope)> GetSnapshotAndScopeAsync()
+    private async Task<PgTableMappingResult> MapAsync()
     {
-        var repo = new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever());
-        PgDbSnapshot snapshot = await repo.GetSnapshotAsync(s_schemas, TestContext.Current.CancellationToken);
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        var scope = new PgObjectScope(snapshot, excluded);
-        return (snapshot, scope);
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        return new PgTableMapper(_config, snapshot, scope).Map();
     }
 
     private ObjectHandle TableHandle(string schema, string name)

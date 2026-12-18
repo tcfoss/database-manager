@@ -21,4 +21,7 @@ public record DeparsedRelationEntity
 
     [Column("partition_bound")]
     public string? PartitionBound { get; set; }
+
+    [Column("toast_storage_options", TypeName = "text[]")]
+    public string[]? ToastStorageOptions { get; set; }
 }

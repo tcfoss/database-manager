@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 
@@ -6,6 +7,8 @@ namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
 
 public sealed class PgContextFixture : IDisposable
 {
+    private static readonly string[] s_librarySchemas = ["library_catalog", "library_identity", "library_activity"];
+
     private readonly DbContextOptions<PgContext> _options;
 
     public PgContext Context { get; }
@@ -80,6 +83,19 @@ public sealed class PgContextFixture : IDisposable
     public IDbContextFactory<PgContext> CreateFactory()
     {
         return new TestPgContextFactory(_options);
+    }
+
+    public async Task<(PgDbSnapshot Snapshot, PgObjectScope Scope)> GetLibrarySnapshotAndScopeAsync()
+    {
+        var repo = new PgObjectRepo(CreateFactory(), new RecordedDeparsedTextRetriever());
+        PgDbSnapshot snapshot = await repo.GetSnapshotAsync(s_librarySchemas, TestContext.Current.CancellationToken);
+        return (snapshot, CreateLibraryScope(snapshot));
+    }
+
+    public static PgObjectScope CreateLibraryScope(PgDbSnapshot snapshot)
+    {
+        return new PgObjectScope(snapshot, s_librarySchemas.ToDictionary(
+            schema => schema, _ => (IReadOnlyCollection<string>)[], StringComparer.Ordinal));
     }
 
     public void Dispose()

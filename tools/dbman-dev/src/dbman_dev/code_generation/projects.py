@@ -129,9 +129,8 @@ def _postgres_check_container(image: str) -> dbc.PostgresContainer:
 def _postgres_column(
     column: str, prop: str, db_type: str, nullable: bool = False
 ) -> rq.RecordedColumn:
-    data_type = dt.map_postgres_type(
-        dt.TypeQueryKey(db_type, nullable, None, db_type, "pg_catalog")
-    )
+    pg_type, udt_name = ("array", f"_{db_type[:-2]}") if db_type.endswith("[]") else (db_type, db_type)
+    data_type = dt.map_postgres_type(dt.TypeQueryKey(pg_type, nullable, None, udt_name, "pg_catalog"))
     return rq.RecordedColumn(column, prop, data_type)
 
 
@@ -178,6 +177,7 @@ _POSTGRES_RECORDED_QUERIES = [
         _postgres_column("view_query", "ViewQuery", "text", nullable=True),
         _postgres_column("partition_key", "PartitionKey", "text", nullable=True),
         _postgres_column("partition_bound", "PartitionBound", "text", nullable=True),
+        _postgres_column("toast_storage_options", "ToastStorageOptions", "text[]", nullable=True),
     ),
     _postgres_deparse_query(
         "DeparsedDomains",

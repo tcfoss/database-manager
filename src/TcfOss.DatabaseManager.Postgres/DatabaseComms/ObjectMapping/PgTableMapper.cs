@@ -6,7 +6,6 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
-using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -17,23 +16,12 @@ using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntiti
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
-using TcfOss.DatabaseManager.Postgres.Lexing;
-using TcfOss.DatabaseManager.Postgres.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 
 /// <summary>Maps relation, column, sequence, and constraint rows to canonical objects.</summary>
 public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObjectScope scope)
 {
-    private const char TableKind = 'r';
-    private const char PartitionedTableKind = 'p';
-    private const char SequenceKind = 'S';
-    private const char NotNullConstraintKind = 'n';
-    private const char CheckConstraintKind = 'c';
-    private const char ForeignKeyConstraintKind = 'f';
-    private const char PrimaryKeyConstraintKind = 'p';
-    private const char UniqueConstraintKind = 'u';
-    private const char ExclusionConstraintKind = 'x';
     private const char IdentityAlways = 'a';
     private const char IdentityByDefault = 'd';
     private const char GeneratedStored = 's';
@@ -53,13 +41,15 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
     private readonly PgPartitionNormalizer _partitionNormalizer = new(
         new PgComponentNormalizer(config),
         new PgExpressionNormalizer(config, new PgComponentNormalizer(config)));
+    private readonly ConstructionHelper _helper = new(config, snapshot.SchemasById);
 
     public PgTableMappingResult Map()
     {
         DatabaseObjectDict<PgSequence> sequences = MapSequences();
         var tables = new DatabaseObjectDict<PgTable>(_config.NameHandling);
+        var indexMapper = new PgIndexMapper(_config, _snapshot, _scope);
         IEnumerable<RelationEntity> tableRows = _snapshot.RelationsById.Values
-            .Where(relation => relation.RelationKind is TableKind or PartitionedTableKind);
+            .Where(relation => relation.RelationKind is RelationKind.Table or RelationKind.PartitionedTable);
         foreach (RelationEntity relation in _scope.SelectManaged(
             tableRows,
             PgSystemTableIds.Relation,
@@ -67,11 +57,11 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             row => row.SchemaId,
             row => row.Name))
         {
-            PgTable table = MapTable(relation);
+            PgTable table = indexMapper.MapTable(relation.RelationId, MapTable(relation));
             tables.Add(ObjectHandle.Create(table.Name, _config.NameHandling), table);
         }
 
-        new PgIndexMapper(_config, _snapshot, _scope).Map(tables);
+        indexMapper.MapInheritedIndexes(tables);
         return new PgTableMappingResult(tables, sequences);
     }
 
@@ -79,7 +69,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
     {
         var sequences = new DatabaseObjectDict<PgSequence>(_config.NameHandling);
         IEnumerable<RelationEntity> sequenceRelations = _snapshot.RelationsById.Values
-            .Where(relation => relation.RelationKind == SequenceKind);
+            .Where(relation => relation.RelationKind == RelationKind.Sequence);
         foreach (RelationEntity relation in _scope.SelectManaged(
             sequenceRelations,
             PgSystemTableIds.Relation,
@@ -103,7 +93,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             };
 
             PgSequence sequenceObject = new(
-                CreateName(relation.SchemaId, relation.Name),
+                _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId),
                 sequenceType,
                 sequence.StartValue,
                 sequence.Increment,
@@ -128,15 +118,13 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         }
 
         SqlValueList<PgColumn> columns = [.. columnRows.Select(column => MapColumn(relation, column))];
-        var table = new PgTable(CreateName(relation.SchemaId, relation.Name), columns)
+        var table = new PgTable(_helper.CreateObjectIdentifier(relation.Name, relation.SchemaId), columns)
         {
             Unlogged = relation.Persistence == 'u',
             AccessMethod = relation.AccessMethodId == 0
                 ? null
-                : new Identifier(GetRequired(_snapshot.AccessMethodsById, relation.AccessMethodId, "access method").Name, _config.QuoteStyle),
-            Tablespace = relation.TablespaceId == 0
-                ? _config.ServerDefaults.Tablespace ?? _config.ServerDefaults.CatalogTablespace
-                : new Identifier(GetRequired(_snapshot.TablespacesById, relation.TablespaceId, "tablespace").Name, _config.QuoteStyle),
+                : _helper.CreateIdentifier(ConstructionHelper.GetRequired(_snapshot.AccessMethodsById, relation.AccessMethodId, "access method").Name),
+            Tablespace = _helper.ResolveTablespace(relation.TablespaceId, _snapshot.TablespacesById),
             PartitionBy = MapPartitioning(relation.RelationId),
             PartitionOf = MapPartitionOf(relation),
             ReplicaIdentity = MapReplicaIdentity(relation),
@@ -173,7 +161,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 $"Unsupported PostgreSQL compression method '{column.CompressionMethod}' for {relation.Name}.{column.Name}.")
         };
 
-        var columnName = new ColumnIdentifier(column.Name, CreateName(relation.SchemaId, relation.Name), _config.QuoteStyle);
+        var columnName = new ColumnIdentifier(column.Name, _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId), _config.QuoteStyle);
         var result = new PgColumn(columnName, dataType)
         {
             Collation = PgColumnDefaults.GetCollation(dataType, explicitCollation),
@@ -255,7 +243,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
         ObjectIdentifier? sequenceName = IsDefaultIdentitySequenceName(relation, column, sequenceRelation)
             ? null
-            : CreateName(sequenceRelation.SchemaId, sequenceRelation.Name);
+            : _helper.CreateObjectIdentifier(sequenceRelation.Name, sequenceRelation.SchemaId);
         return new PgIdentity(
             column.IdentityKind == IdentityAlways,
             new PgBackingSequence(sequenceName, GetIdentityOptions(dataType, sequence)));
@@ -312,7 +300,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             return column;
         }
 
-        ObjectIdentifier sequenceName = CreateName(sequenceRelation.SchemaId, sequenceRelation.Name);
+        ObjectIdentifier sequenceName = _helper.CreateObjectIdentifier(sequenceRelation.Name, sequenceRelation.SchemaId);
         return column with
         {
             DefaultSequence = sequenceName,
@@ -355,7 +343,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             foreach (ConstraintEntity constraint in constraints)
             {
-                if (constraint.ConstraintKind == NotNullConstraintKind || !constraint.IsLocal)
+                if (constraint.ConstraintKind == ConstraintKind.NotNull || !constraint.IsLocal)
                 {
                     continue;
                 }
@@ -367,22 +355,22 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
                 switch (constraint.ConstraintKind)
                 {
-                    case PrimaryKeyConstraintKind:
+                    case ConstraintKind.PrimaryKey:
                         primaryKeys.Add(MapPrimaryKey(relation, constraint));
                         break;
-                    case UniqueConstraintKind:
+                    case ConstraintKind.Unique:
                         PgTableConstraint.Unique unique = MapUniqueConstraint(relation, constraint);
                         uniqueConstraints.Add(unique.Name, unique);
                         break;
-                    case ForeignKeyConstraintKind:
+                    case ConstraintKind.ForeignKey:
                         PgTableConstraint.ForeignKey foreignKey = MapForeignKey(relation, constraint);
                         foreignKeys.Add(foreignKey.Name, foreignKey);
                         break;
-                    case CheckConstraintKind:
+                    case ConstraintKind.Check:
                         PgTableConstraint.Check check = MapCheckConstraint(relation, constraint);
                         checks.Add(check.Name, check);
                         break;
-                    case ExclusionConstraintKind:
+                    case ConstraintKind.Exclusion:
                         PgTableConstraint.Exclusion exclusion = MapExclusionConstraint(relation, constraint);
                         exclusions.Add(exclusion.Name, exclusion);
                         break;
@@ -412,8 +400,9 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
     {
         return new PgPrimaryKey(
             GetConstraintColumns(relation.RelationId, constraint.ColumnNumbers, constraint.Name),
-            CreateIdentifier(constraint.Name))
+            _helper.CreateIdentifier(constraint.Name))
         {
+            IncludedColumns = constraint.IndexId == 0 ? null : GetIncludedColumns(GetBackingIndexRow(constraint)),
             Options = GetConstraintOptions(constraint),
             BackingIndex = GetBackingIndex(constraint),
         };
@@ -424,7 +413,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         IndexEntity index = GetBackingIndexRow(constraint);
         return new PgTableConstraint.Unique(
             GetConstraintColumns(relation.RelationId, constraint.ColumnNumbers, constraint.Name),
-            CreateIdentifier(constraint.Name))
+            _helper.CreateIdentifier(constraint.Name))
         {
             NullsDistinct = !index.NullsNotDistinct,
             IncludedColumns = GetIncludedColumns(index),
@@ -447,9 +436,9 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         }
         return new PgTableConstraint.ForeignKey(
             GetConstraintColumns(relation.RelationId, constraint.ColumnNumbers, constraint.Name),
-            CreateName(referencedRelation.SchemaId, referencedRelation.Name),
+            _helper.CreateObjectIdentifier(referencedRelation.Name, referencedRelation.SchemaId),
             GetConstraintColumns(referencedRelation.RelationId, constraint.ReferencedColumnNumbers, constraint.Name),
-            CreateIdentifier(constraint.Name))
+            _helper.CreateIdentifier(constraint.Name))
         {
             OnDelete = MapReferentialAction(constraint.DeleteAction),
             OnUpdate = MapReferentialAction(constraint.UpdateAction),
@@ -464,7 +453,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             ?? throw new InvalidOperationException(
                 $"Deparsed check constraint {relation.Name}.{constraint.Name} did not parse as CHECK.");
         Expression printable = _expressionNormalizer.NormalizeExpressionNoFlatten(statement.Expression);
-        return new PgTableConstraint.Check(printable, CreateIdentifier(constraint.Name))
+        return new PgTableConstraint.Check(printable, _helper.CreateIdentifier(constraint.Name))
         {
             NormalizedExpression = _expressionNormalizer.NormalizeExpression(statement.Expression),
             Options = GetConstraintOptions(constraint)
@@ -478,7 +467,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             ?? throw new InvalidOperationException(
                 $"Deparsed exclusion constraint {relation.Name}.{constraint.Name} did not parse as EXCLUDE.");
         var normalizer = new PgExclusionNormalizer(_componentNormalizer, _expressionNormalizer);
-        return normalizer.Normalize(statement, CreateIdentifier(constraint.Name),
+        return normalizer.Normalize(statement, _helper.CreateIdentifier(constraint.Name),
             statement.Method ?? IndexMethod.Default,
             GetBackingIndex(constraint).Tablespace,
             null) with
@@ -492,8 +481,8 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         ConstraintEntity constraint,
         string definition)
     {
-        string sql = $"CREATE TABLE pg_catalog.__dbman_constraint (CONSTRAINT {CreateIdentifier(constraint.Name).ToSql()} {definition})";
-        CreateTable table = ParseStatement(sql) as CreateTable
+        string sql = $"CREATE TABLE pg_catalog.__dbman_constraint (CONSTRAINT {_helper.CreateIdentifier(constraint.Name).ToSql()} {definition})";
+        CreateTable table = _helper.ParseStatement(sql) as CreateTable
             ?? throw new InvalidOperationException($"Failed to parse constraint definition for {relation.Name}.{constraint.Name}.");
         return table.Constraints.Single();
     }
@@ -504,7 +493,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             Deferrable = constraint.IsDeferrable,
             InitiallyDeferred = constraint.IsInitiallyDeferred,
-            NoInherit = constraint.ConstraintKind == CheckConstraintKind && constraint.NoInherit
+            NoInherit = constraint.ConstraintKind == ConstraintKind.Check && constraint.NoInherit
         };
     }
 
@@ -521,7 +510,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 $"Constraint {constraint.Name} refers to missing backing index OID {index.IndexId}.");
         }
         return new PgBackingIndex(
-            indexRelation.Name == constraint.Name ? null : CreateIdentifier(indexRelation.Name))
+            indexRelation.Name == constraint.Name ? null : _helper.CreateIdentifier(indexRelation.Name))
         {
             AdoptionHasExplicitConstraintName = indexRelation.Name == constraint.Name ? null : true
         };
@@ -571,7 +560,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         ColumnEntity column = columns.FirstOrDefault(row => row.ColumnNumber == columnNumber)
             ?? throw new InvalidOperationException(
                 $"Relation OID {relationId} has no column at attribute number {columnNumber}.");
-        return CreateIdentifier(column.Name);
+        return _helper.CreateIdentifier(column.Name);
     }
 
     private static ReferentialAction? MapReferentialAction(char action)
@@ -608,7 +597,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             throw new InvalidOperationException($"Partitioned relation OID {relationId} has no deparsed partition key.");
         }
-        CreateTable parsed = ParseStatement(
+        CreateTable parsed = _helper.ParseStatement(
             $"CREATE TABLE pg_catalog.__dbman_partitioned (value integer) PARTITION BY {partitionKey}") as CreateTable
             ?? throw new InvalidOperationException($"Failed to parse partition key for relation OID {relationId}.");
         PgPartitionBy statement = parsed.PgOptions?.PartitionBy
@@ -625,7 +614,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         RelationInheritanceEntity inheritance = _snapshot.RelationInheritancesByRelationId
             .GetValueOrDefault(relation.RelationId)?
             .FirstOrDefault(row => _snapshot.RelationsById.TryGetValue(row.ParentRelationId, out RelationEntity? parent)
-                && parent.RelationKind is TableKind or PartitionedTableKind)
+                && parent.RelationKind is RelationKind.Table or RelationKind.PartitionedTable)
             ?? throw new InvalidOperationException($"Partition {relation.Name} has no table parent dependency.");
         RelationEntity parentRelation = _snapshot.RelationsById[inheritance.ParentRelationId];
         if (!_snapshot.DeparsedRelationsByRelationId.TryGetValue(relation.RelationId, out DeparsedRelationEntity? deparsed)
@@ -633,12 +622,12 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             throw new InvalidOperationException($"Partition {relation.Name} has no deparsed partition bound.");
         }
-        CreateTable parsed = ParseStatement(
-            $"CREATE TABLE pg_catalog.__dbman_partition PARTITION OF {CreateName(parentRelation.SchemaId, parentRelation.Name).ToObjectName(2)} {partitionBound}") as CreateTable
+        CreateTable parsed = _helper.ParseStatement(
+            $"CREATE TABLE pg_catalog.__dbman_partition PARTITION OF {_helper.CreateObjectIdentifier(parentRelation.Name, parentRelation.SchemaId).ToObjectName(2)} {partitionBound}") as CreateTable
             ?? throw new InvalidOperationException($"Failed to parse partition bound for {relation.Name}.");
         PgPartitionBound bound = parsed.PgOptions?.PartitionOf?.Bound
             ?? throw new InvalidOperationException($"No partition bound parsed for {relation.Name}.");
-        return new PgTablePartition(CreateName(parentRelation.SchemaId, parentRelation.Name), bound switch
+        return new PgTablePartition(_helper.CreateObjectIdentifier(parentRelation.Name, parentRelation.SchemaId), bound switch
         {
             PgPartitionBound.DefaultPartition => new PgPartitionBounds.DefaultPartition(),
             PgPartitionBound.ListValues list => new PgPartitionBounds.List(
@@ -689,8 +678,8 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             .GetValueOrDefault(relation.RelationId)?
             .FirstOrDefault(candidate => candidate.IsReplicaIdentity)
             ?? throw new InvalidOperationException($"Table {relation.Name} has no replica identity index.");
-        RelationEntity indexRelation = GetRequired(_snapshot.RelationsById, index.IndexId, "replica identity index");
-        return new PgReplicaIdentity.UsingIndex(CreateIdentifier(indexRelation.Name));
+        RelationEntity indexRelation = ConstructionHelper.GetRequired(_snapshot.RelationsById, index.IndexId, "replica identity index");
+        return new PgReplicaIdentity.UsingIndex(_helper.CreateIdentifier(indexRelation.Name));
     }
 
     private ColumnIdentifier? GetSequenceOwner(uint sequenceId)
@@ -714,7 +703,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 $"Sequence OID {sequenceId} refers to missing owner column {relation.Name}.{dependency.ReferencedObjectSubId}.");
         return new ColumnIdentifier(
             column.Name,
-            CreateName(relation.SchemaId, relation.Name),
+            _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId),
             _config.QuoteStyle);
     }
 
@@ -743,7 +732,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             throw new InvalidOperationException($"Collation OID {collationId} is absent from the snapshot.");
         }
-        return CreateName(collation.SchemaId, collation.Name).ToObjectName(2);
+        return _helper.CreateObjectIdentifier(collation.Name, collation.SchemaId).ToObjectName(2);
     }
 
     private bool HasExplicitCollation(uint classId, uint objectId, int objectSubId, uint collationId)
@@ -758,20 +747,20 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
     private Identifier? GetNotNullName(uint relationId, short columnNumber)
     {
         ConstraintEntity? constraint = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId)?
-            .FirstOrDefault(row => row.ConstraintKind == NotNullConstraintKind
+            .FirstOrDefault(row => row.ConstraintKind == ConstraintKind.NotNull
                 && row.ColumnNumbers is [var number]
                 && number == columnNumber);
         if (constraint == null || constraint.Name == $"{_snapshot.RelationsById[relationId].Name}_{GetColumnName(relationId, columnNumber)}_not_null")
         {
             return null;
         }
-        return CreateIdentifier(constraint.Name);
+        return _helper.CreateIdentifier(constraint.Name);
     }
 
     private PgConstraintOptions GetNotNullOptions(uint relationId, short columnNumber)
     {
         ConstraintEntity? constraint = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId)?
-            .FirstOrDefault(row => row.ConstraintKind == NotNullConstraintKind
+            .FirstOrDefault(row => row.ConstraintKind == ConstraintKind.NotNull
                 && row.ColumnNumbers is [var number]
                 && number == columnNumber);
         return constraint == null ? new PgConstraintOptions() : GetConstraintOptions(constraint);
@@ -784,51 +773,19 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             ?? throw new InvalidOperationException($"Relation OID {relationId} has no attribute number {columnNumber}.");
     }
 
-    private static StatementColumnOption.Default ParseColumnDefault(string definition)
+    private StatementColumnOption.Default ParseColumnDefault(string definition)
     {
-        CreateTable table = ParseStatement(
+        CreateTable table = _helper.ParseStatement(
             $"CREATE TABLE pg_catalog.__dbman_default (value text DEFAULT {definition})") as CreateTable
             ?? throw new InvalidOperationException("Failed to parse a deparsed column default.");
         return table.Columns.Single().Options.OfType<StatementColumnOption.Default>().Single();
     }
 
-    private static Expression ParseGeneratedExpression(string definition)
+    private Expression ParseGeneratedExpression(string definition)
     {
-        CreateTable table = ParseStatement(
+        CreateTable table = _helper.ParseStatement(
             $"CREATE TABLE pg_catalog.__dbman_generated (value text GENERATED ALWAYS AS ({definition}) STORED)") as CreateTable
             ?? throw new InvalidOperationException("Failed to parse a deparsed generated-column expression.");
         return table.Columns.Single().Options.OfType<StatementColumnOption.Generated.AsExpression>().Single().Expression;
-    }
-
-    private static Statement ParseStatement(string sql)
-    {
-        var parser = new PgParser();
-        var state = new ParserState(Grammar.Pg | Grammar.PgPl, [.. new PgLexer().Tokenize(sql)]);
-        return parser.ParseStatement(state);
-    }
-
-    private ObjectIdentifier CreateName(uint schemaId, string name)
-    {
-        return ObjectIdentifier.FromStrings(
-            _config.CatalogName,
-            _snapshot.SchemasById[schemaId].Name,
-            name,
-            _config.QuoteStyle);
-    }
-
-    private Identifier CreateIdentifier(string name)
-    {
-        return new Identifier(name, _config.QuoteStyle);
-    }
-
-    private static TValue GetRequired<TKey, TValue>(
-        IReadOnlyDictionary<TKey, TValue> dictionary,
-        TKey key,
-        string itemName)
-        where TKey : notnull
-    {
-        return dictionary.TryGetValue(key, out TValue? value)
-            ? value
-            : throw new InvalidOperationException($"Referenced {itemName} OID {key} is absent from the snapshot.");
     }
 }

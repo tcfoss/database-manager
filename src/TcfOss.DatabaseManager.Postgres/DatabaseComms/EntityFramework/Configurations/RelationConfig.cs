@@ -45,6 +45,9 @@ public class RelationConfig : IEntityTypeConfiguration<RelationEntity>
         builder.Property(e => e.RowSecurityForced)
             .HasColumnName("relforcerowsecurity")
             .HasColumnType("boolean");
+        builder.Property(e => e.IsPopulated)
+            .HasColumnName("relispopulated")
+            .HasColumnType("boolean");
         builder.Property(e => e.ReplicaIdentity)
             .HasColumnName("relreplident")
             .HasColumnType("\"char\"");

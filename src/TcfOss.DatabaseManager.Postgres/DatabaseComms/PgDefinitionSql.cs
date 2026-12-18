@@ -54,8 +54,8 @@ public static class PgDefinitionSql
         """;
 
     /// <summary>
-    /// Per-relation definitions: an index definition, a view query, a partition key, or a
-    /// partition bound. A partitioned table that is itself a partition has both of the last two.
+    /// Per-relation definitions: index definitions, view queries, partition keys and bounds,
+    /// and storage options from a materialized view's TOAST relation.
     /// </summary>
     public const string DeparsedRelations = """
         WITH relations AS (
@@ -63,7 +63,8 @@ public static class PgDefinitionSql
                 c.oid,
                 c.relkind,
                 c.relispartition,
-                c.relpartbound
+                c.relpartbound,
+                c.reltoastrelid
             FROM pg_catalog.pg_class AS c
             INNER JOIN pg_catalog.pg_namespace AS n
                 ON n.oid = c.relnamespace
@@ -90,10 +91,13 @@ public static class PgDefinitionSql
                         AS partition_key,
                 CASE WHEN r.relispartition AND r.relkind IN ('r', 'p', 'f')
                     THEN pg_catalog.pg_get_expr(r.relpartbound, r.oid) END
-                        AS partition_bound
+                        AS partition_bound,
+                toast.reloptions AS toast_storage_options
             FROM relations AS r
+            LEFT JOIN pg_catalog.pg_class AS toast
+                ON r.relkind = 'm' AND toast.oid = r.reltoastrelid
         )
-        SELECT relation_id, index_definition, view_query, partition_key, partition_bound
+        SELECT relation_id, index_definition, view_query, partition_key, partition_bound, toast_storage_options
         FROM definitions
         WHERE index_definition IS NOT NULL
             OR view_query IS NOT NULL

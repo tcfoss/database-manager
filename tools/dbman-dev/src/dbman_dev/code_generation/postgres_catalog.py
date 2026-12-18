@@ -86,6 +86,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("relforcerowsecurity", "RowSecurityForced"),
             ColumnConfig("relreplident", "ReplicaIdentity"),
             ColumnConfig("relispartition", "IsPartition"),
+            ColumnConfig("relispopulated", "IsPopulated"),
             ColumnConfig("reloptions", "StorageOptions"),
         ],
         schemas_join=_namespace_join("relnamespace"),

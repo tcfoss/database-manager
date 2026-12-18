@@ -15,6 +15,7 @@ public class RelationEntity
     public char RelationKind { get; set; }
     public bool RowSecurityEnabled { get; set; }
     public bool RowSecurityForced { get; set; }
+    public bool IsPopulated { get; set; }
     public char ReplicaIdentity { get; set; }
     public bool IsPartition { get; set; }
     public string[]? StorageOptions { get; set; }

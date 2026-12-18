@@ -18,15 +18,13 @@ namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
 
 public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgContextFixture>
 {
-    private static readonly string[] s_schemas = ["library_catalog", "library_identity", "library_activity"];
-
     private readonly PgContextFixture _fixture = fixture;
     private readonly PgConfig _config = PgTestConfig.GetTestConfig();
 
     [Fact]
     public async Task MapsDeclaredCollationsAndSkipsCatalogCollations()
     {
-        (PgDbSnapshot snapshot, PgObjectScope scope) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
 
         DatabaseObjectDict<PgCollation> collations = new PgCollationMapper(_config, snapshot, scope).Map();
 
@@ -42,7 +40,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task MapsEnumsCompositesRangesDomainsAndMultirangeIdentity()
     {
-        (PgDbSnapshot snapshot, PgObjectScope scope) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
 
         PgCustomType.Enumerated enumeration = Assert.IsType<PgCustomType.Enumerated>(
@@ -92,7 +90,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task MapsExplicitCollationOnlyWhenTheCatalogRecordsAnObjectDependency()
     {
-        (PgDbSnapshot snapshot, PgObjectScope scope) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
         PgCustomType.Domain domain = Assert.IsType<PgCustomType.Domain>(
             result.Types[TypeHandle("library_catalog", "accession_code")]);
@@ -104,7 +102,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task KeepsExplicitCatalogCollationOnCompositeFieldWithoutMappingItAsManaged()
     {
-        (PgDbSnapshot snapshot, _) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "imprint");
         PgDbRows rows = snapshot.ToRows();
         snapshot = new PgDbSnapshot(rows with
@@ -161,11 +159,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
                 }
             ]
         });
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        var scope = new PgObjectScope(snapshot, excluded);
+        PgObjectScope scope = PgContextFixture.CreateLibraryScope(snapshot);
 
         PgTypeMappingResult types = new PgTypeMapper(_config, snapshot, scope).Map();
         DatabaseObjectDict<PgCollation> collations = new PgCollationMapper(_config, snapshot, scope).Map();
@@ -181,7 +175,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task MapsSupportedBaseTypeMetadataAndSupportFunctionSignatures()
     {
-        (PgDbSnapshot snapshot, _) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         uint schemaId = _fixture.SchemaId("library_catalog");
         PgDbRows rows = snapshot.ToRows();
         snapshot = new PgDbSnapshot(rows with
@@ -226,11 +220,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
                 }
             ]
         });
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        var scope = new PgObjectScope(snapshot, excluded);
+        PgObjectScope scope = PgContextFixture.CreateLibraryScope(snapshot);
 
         PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
 
@@ -246,7 +236,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task ParsesDomainDefaultFromDeparsedText()
     {
-        (PgDbSnapshot snapshot, _) = await GetSnapshotAndScopeAsync();
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
         DeparsedDomainEntity domainRow = Assert.Single(snapshot.Deparsed.Domains);
         PgDbRows rows = snapshot.ToRows();
         snapshot = new PgDbSnapshot(rows with
@@ -256,11 +246,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
                 Domains = [domainRow with { DefaultDefinition = "'prefix'::text" }]
             }
         });
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        var scope = new PgObjectScope(snapshot, excluded);
+        PgObjectScope scope = PgContextFixture.CreateLibraryScope(snapshot);
 
         PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
 
@@ -268,17 +254,6 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
             result.Types[TypeHandle("library_catalog", "accession_code")]);
         Assert.Equal("'prefix'::TEXT", domain.Default?.ToSql());
         Assert.NotNull(domain.NormalizedDefault);
-    }
-
-    private async Task<(PgDbSnapshot Snapshot, PgObjectScope Scope)> GetSnapshotAndScopeAsync()
-    {
-        var repo = new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever());
-        PgDbSnapshot snapshot = await repo.GetSnapshotAsync(s_schemas, TestContext.Current.CancellationToken);
-        var excluded = s_schemas.ToDictionary(
-            schema => schema,
-            _ => (IReadOnlyCollection<string>)[],
-            StringComparer.Ordinal);
-        return (snapshot, new PgObjectScope(snapshot, excluded));
     }
 
     private ObjectIdentifier TypeName(string schema, string name)
