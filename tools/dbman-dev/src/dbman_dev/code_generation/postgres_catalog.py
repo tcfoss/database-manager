@@ -20,14 +20,38 @@ def _namespace_join(column: str) -> SchemaJoinConfig:
     )
 
 
-def _relation_scope(column: str) -> str:
-    return f"""SELECT {{columns}} FROM {{table}}
-WHERE t.{column} IN (
-    SELECT c.oid FROM pg_catalog.pg_class AS c
-    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-    WHERE n.nspname IN ({{schemas}})
+def _type_join(column: str) -> SchemaJoinConfig:
+    return SchemaJoinConfig(
+        join_clause=(
+            f"JOIN pg_catalog.pg_type AS p ON p.oid = t.{column}"
+            " JOIN pg_catalog.pg_namespace AS n ON n.oid = p.typnamespace"
+        ),
+        schema_predicate_lhs="n.nspname",
+    )
+
+
+_SCOPED_OBJECTS = """WITH scoped_namespaces AS (
+    SELECT oid FROM pg_catalog.pg_namespace WHERE nspname IN ({schemas})
+), scoped_objects (class_id, object_id) AS (
+    SELECT 'pg_catalog.pg_class'::regclass, oid FROM pg_catalog.pg_class
+    WHERE relnamespace IN (SELECT oid FROM scoped_namespaces)
+    UNION ALL
+    SELECT 'pg_catalog.pg_type'::regclass, oid FROM pg_catalog.pg_type
+    WHERE typnamespace IN (SELECT oid FROM scoped_namespaces)
+    UNION ALL
+    SELECT 'pg_catalog.pg_proc'::regclass, oid FROM pg_catalog.pg_proc
+    WHERE pronamespace IN (SELECT oid FROM scoped_namespaces)
+    UNION ALL
+    SELECT 'pg_catalog.pg_collation'::regclass, oid FROM pg_catalog.pg_collation
+    WHERE collnamespace IN (SELECT oid FROM scoped_namespaces)
+    UNION ALL
+    SELECT 'pg_catalog.pg_constraint'::regclass, oid FROM pg_catalog.pg_constraint
+    WHERE connamespace IN (SELECT oid FROM scoped_namespaces)
+    UNION ALL
+    SELECT 'pg_catalog.pg_extension'::regclass, oid FROM pg_catalog.pg_extension
+    WHERE extnamespace IN (SELECT oid FROM scoped_namespaces)
 )
-{{order_by}}"""
+"""
 
 
 _POSTGRES_CONFIGS = {
@@ -41,7 +65,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("nspname", "Name"),
         ],
         data_query_template=(
-            "SELECT {columns} FROM {table} WHERE t.nspname IN ({schemas}) {order_by}"
+            "SELECT {columns} FROM {table} WHERE t.nspname IN ('pg_catalog', {schemas}) {order_by}"
         ),
     ),
     "PG_CLASS": TableConfig(
@@ -63,7 +87,6 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("relreplident", "ReplicaIdentity"),
             ColumnConfig("relispartition", "IsPartition"),
             ColumnConfig("reloptions", "StorageOptions"),
-            ColumnConfig("relpartbound", "PartitionBoundTree"),
         ],
         schemas_join=_namespace_join("relnamespace"),
     ),
@@ -78,14 +101,24 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("atttypid", "DataTypeId"),
             ColumnConfig("attnum", "ColumnNumber"),
             ColumnConfig("atttypmod", "TypeModifier"),
-            ColumnConfig("attndims", "ArrayDimensions"),
+            ColumnConfig(
+                "attndims",
+                "ArrayDimensions",
+                query_template="t.attndims::smallint",
+                projected_type="int2",
+            ),
             ColumnConfig("attstorage", "StorageMode"),
             ColumnConfig("attcompression", "CompressionMethod"),
             ColumnConfig("attnotnull", "IsNotNull"),
             ColumnConfig("attidentity", "IdentityKind"),
             ColumnConfig("attgenerated", "GenerationKind"),
             ColumnConfig("attislocal", "IsLocal"),
-            ColumnConfig("attinhcount", "InheritedCount"),
+            ColumnConfig(
+                "attinhcount",
+                "InheritedCount",
+                query_template="t.attinhcount::smallint",
+                projected_type="int2",
+            ),
             ColumnConfig("attcollation", "CollationId"),
         ],
         schemas_join=_class_join("attrelid"),
@@ -109,21 +142,52 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("typdelim", "ArrayDelimiter"),
             ColumnConfig("typrelid", "CompositeRelationId"),
             ColumnConfig(
-                "typsubscript", "SubscriptFunctionId", query_template="t.typsubscript::oid"
+                "typsubscript",
+                "SubscriptFunctionId",
+                query_template="t.typsubscript::oid",
+                projected_type="oid",
             ),
             ColumnConfig("typelem", "ElementTypeId"),
             ColumnConfig("typarray", "ArrayTypeId"),
-            ColumnConfig("typinput", "InputFunctionId", query_template="t.typinput::oid"),
-            ColumnConfig("typoutput", "OutputFunctionId", query_template="t.typoutput::oid"),
-            ColumnConfig("typreceive", "ReceiveFunctionId", query_template="t.typreceive::oid"),
-            ColumnConfig("typsend", "SendFunctionId", query_template="t.typsend::oid"),
             ColumnConfig(
-                "typmodin", "TypeModifierInputFunctionId", query_template="t.typmodin::oid"
+                "typinput",
+                "InputFunctionId",
+                query_template="t.typinput::oid",
+                projected_type="oid",
             ),
             ColumnConfig(
-                "typmodout", "TypeModifierOutputFunctionId", query_template="t.typmodout::oid"
+                "typoutput",
+                "OutputFunctionId",
+                query_template="t.typoutput::oid",
+                projected_type="oid",
             ),
-            ColumnConfig("typanalyze", "AnalyzeFunctionId", query_template="t.typanalyze::oid"),
+            ColumnConfig(
+                "typreceive",
+                "ReceiveFunctionId",
+                query_template="t.typreceive::oid",
+                projected_type="oid",
+            ),
+            ColumnConfig(
+                "typsend", "SendFunctionId", query_template="t.typsend::oid", projected_type="oid"
+            ),
+            ColumnConfig(
+                "typmodin",
+                "TypeModifierInputFunctionId",
+                query_template="t.typmodin::oid",
+                projected_type="oid",
+            ),
+            ColumnConfig(
+                "typmodout",
+                "TypeModifierOutputFunctionId",
+                query_template="t.typmodout::oid",
+                projected_type="oid",
+            ),
+            ColumnConfig(
+                "typanalyze",
+                "AnalyzeFunctionId",
+                query_template="t.typanalyze::oid",
+                projected_type="oid",
+            ),
             ColumnConfig("typalign", "Alignment"),
             ColumnConfig("typstorage", "StorageMode"),
             ColumnConfig("typnotnull", "IsNotNull"),
@@ -133,7 +197,11 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("typcollation", "CollationId"),
             ColumnConfig("typdefault", "DefaultExpression"),
         ],
-        schemas_join=_namespace_join("typnamespace"),
+        data_query_template=(
+            "SELECT {columns} FROM {table}"
+            " JOIN pg_catalog.pg_namespace AS n ON n.oid = t.typnamespace"
+            " WHERE n.nspname IN ('pg_catalog', {schemas}) {order_by}"
+        ),
     ),
     "PG_CONSTRAINT": TableConfig(
         table_name="pg_constraint",
@@ -157,13 +225,17 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("confdeltype", "DeleteAction"),
             ColumnConfig("confmatchtype", "MatchKind"),
             ColumnConfig("conislocal", "IsLocal"),
-            ColumnConfig("coninhcount", "InheritedCount"),
+            ColumnConfig(
+                "coninhcount",
+                "InheritedCount",
+                query_template="t.coninhcount::smallint",
+                projected_type="int2",
+            ),
             ColumnConfig("connoinherit", "NoInherit"),
             ColumnConfig("conkey", "ColumnNumbers"),
             ColumnConfig("confkey", "ReferencedColumnNumbers"),
             ColumnConfig("confdelsetcols", "DeleteActionColumnNumbers"),
             ColumnConfig("conexclop", "ExclusionOperatorIds"),
-            ColumnConfig("conbin", "CheckExpressionTree"),
         ],
         schemas_join=_namespace_join("connamespace"),
     ),
@@ -186,8 +258,6 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("indcollation", "CollationIds"),
             ColumnConfig("indclass", "OperatorClassIds"),
             ColumnConfig("indoption", "ColumnOptionFlags"),
-            ColumnConfig("indexprs", "ExpressionTrees"),
-            ColumnConfig("indpred", "PredicateTree"),
         ],
         schemas_join=_class_join("indrelid"),
     ),
@@ -204,7 +274,12 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("procost", "EstimatedCost"),
             ColumnConfig("prorows", "EstimatedRows"),
             ColumnConfig("provariadic", "VariadicTypeId"),
-            ColumnConfig("prosupport", "SupportFunctionId", query_template="t.prosupport::oid"),
+            ColumnConfig(
+                "prosupport",
+                "SupportFunctionId",
+                query_template="t.prosupport::oid",
+                projected_type="oid",
+            ),
             ColumnConfig("prokind", "RoutineKind"),
             ColumnConfig("prosecdef", "SecurityDefiner"),
             ColumnConfig("proleakproof", "IsLeakproof"),
@@ -218,11 +293,9 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("proallargtypes", "AllParameterTypeIds"),
             ColumnConfig("proargmodes", "ParameterModes"),
             ColumnConfig("proargnames", "ParameterNames"),
-            ColumnConfig("proargdefaults", "ParameterDefaultExpressionTree"),
             ColumnConfig("protrftypes", "TransformTypeIds"),
             ColumnConfig("prosrc", "BodySource"),
             ColumnConfig("probin", "LibraryName"),
-            ColumnConfig("prosqlbody", "ParsedSqlBodyTree"),
             ColumnConfig("proconfig", "Settings"),
         ],
         schemas_join=_namespace_join("pronamespace"),
@@ -246,7 +319,6 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("tginitdeferred", "IsInitiallyDeferred"),
             ColumnConfig("tgattr", "UpdateColumnNumbers"),
             ColumnConfig("tgargs", "ArgumentBytes"),
-            ColumnConfig("tgqual", "WhenExpressionTree"),
             ColumnConfig("tgoldtable", "OldTransitionTableName"),
             ColumnConfig("tgnewtable", "NewTransitionTableName"),
         ],
@@ -265,8 +337,6 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("ev_type", "CommandKind"),
             ColumnConfig("ev_enabled", "EnabledMode"),
             ColumnConfig("is_instead", "IsInstead"),
-            ColumnConfig("ev_qual", "ConditionTree"),
-            ColumnConfig("ev_action", "ActionTree"),
         ],
         schemas_join=_class_join("ev_class"),
     ),
@@ -292,7 +362,10 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("refobjsubid", "ReferencedObjectSubId"),
             ColumnConfig("deptype", "DependencyKind"),
         ],
-        data_query_template=_relation_scope("refobjid"),
+        data_query_template=_SCOPED_OBJECTS + """SELECT {columns} FROM {table}
+WHERE (t.classid, t.objid) IN (SELECT class_id, object_id FROM scoped_objects)
+OR    (t.refclassid, t.refobjid) IN (SELECT class_id, object_id FROM scoped_objects)
+{order_by}""",
     ),
     "PG_DESCRIPTION": TableConfig(
         table_name="pg_description",
@@ -305,7 +378,9 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("objsubid", "ObjectSubId"),
             ColumnConfig("description", "Comment"),
         ],
-        data_query_template=_relation_scope("objoid"),
+        data_query_template=_SCOPED_OBJECTS + """SELECT {columns} FROM {table}
+WHERE (t.classoid, t.objoid) IN (SELECT class_id, object_id FROM scoped_objects)
+{order_by}""",
     ),
     "PG_COLLATION": TableConfig(
         table_name="pg_collation",
@@ -321,8 +396,21 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("collencoding", "EncodingId"),
             ColumnConfig("collcollate", "CollateLocale"),
             ColumnConfig("collctype", "CharacterClassificationLocale"),
-            ColumnConfig("colllocale", "Locale"),
-            ColumnConfig("collicurules", "IcuRules"),
+            # PostgreSQL 17 renamed colliculocale to colllocale; 16 added collicurules.
+            # Reading them through the row's JSON keeps one projection valid on 15-19.
+            ColumnConfig(
+                "colllocale",
+                "Locale",
+                query_template=(
+                    "COALESCE(pg_catalog.to_jsonb(t) ->> 'colllocale', pg_catalog.to_jsonb(t) ->> 'colliculocale')"
+                ),
+            ),
+            ColumnConfig(
+                "collicurules",
+                "IcuRules",
+                query_template="pg_catalog.to_jsonb(t) ->> 'collicurules'",
+            ),
+            ColumnConfig("collversion", "Version"),
         ],
         schemas_join=_namespace_join("collnamespace"),
     ),
@@ -337,13 +425,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("enumsortorder", "SortOrder"),
             ColumnConfig("enumlabel", "Label"),
         ],
-        schemas_join=SchemaJoinConfig(
-            join_clause=(
-                "JOIN pg_catalog.pg_type AS p ON p.oid = t.enumtypid"
-                " JOIN pg_catalog.pg_namespace AS n ON n.oid = p.typnamespace"
-            ),
-            schema_predicate_lhs="n.nspname",
-        ),
+        schemas_join=_type_join("enumtypid"),
     ),
     "PG_SEQUENCE": TableConfig(
         table_name="pg_sequence",
@@ -371,7 +453,6 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("oid", "ExpressionId"),
             ColumnConfig("adrelid", "RelationId"),
             ColumnConfig("adnum", "ColumnNumber"),
-            ColumnConfig("adbin", "ExpressionTree"),
         ],
         schemas_join=_class_join("adrelid"),
     ),
@@ -383,10 +464,119 @@ _POSTGRES_CONFIGS = {
         column_configs=[
             ColumnConfig("oid", "AccessMethodId"),
             ColumnConfig("amname", "Name"),
-            ColumnConfig("amhandler", "HandlerFunctionId", query_template="t.amhandler::oid"),
+            ColumnConfig(
+                "amhandler",
+                "HandlerFunctionId",
+                query_template="t.amhandler::oid",
+                projected_type="oid",
+            ),
             ColumnConfig("amtype", "AccessMethodKind"),
         ],
         filter_by_schema=False,
+    ),
+    "PG_RANGE": TableConfig(
+        table_name="pg_range",
+        schema_name="pg_catalog",
+        base_name_override="RangeType",
+        key_properties=["DataTypeId"],
+        column_configs=[
+            ColumnConfig("rngtypid", "DataTypeId"),
+            ColumnConfig("rngsubtype", "SubtypeId"),
+            ColumnConfig("rngmultitypid", "MultirangeTypeId"),
+            ColumnConfig("rngcollation", "CollationId"),
+            ColumnConfig("rngsubopc", "OperatorClassId"),
+            ColumnConfig(
+                "rngcanonical",
+                "CanonicalFunctionId",
+                query_template="t.rngcanonical::oid",
+                projected_type="oid",
+            ),
+            ColumnConfig(
+                "rngsubdiff",
+                "SubtypeDifferenceFunctionId",
+                query_template="t.rngsubdiff::oid",
+                projected_type="oid",
+            ),
+        ],
+        schemas_join=_type_join("rngtypid"),
+    ),
+    "PG_INHERITS": TableConfig(
+        table_name="pg_inherits",
+        schema_name="pg_catalog",
+        base_name_override="RelationInheritance",
+        key_properties=["RelationId", "SequenceNumber"],
+        column_configs=[
+            ColumnConfig("inhrelid", "RelationId"),
+            ColumnConfig("inhparent", "ParentRelationId"),
+            ColumnConfig("inhseqno", "SequenceNumber"),
+            ColumnConfig("inhdetachpending", "IsDetachPending"),
+        ],
+        schemas_join=_class_join("inhrelid"),
+    ),
+    "PG_PARTITIONED_TABLE": TableConfig(
+        table_name="pg_partitioned_table",
+        schema_name="pg_catalog",
+        base_name_override="PartitionedTable",
+        key_properties=["RelationId"],
+        column_configs=[
+            ColumnConfig("partrelid", "RelationId"),
+            ColumnConfig("partstrat", "Strategy"),
+            ColumnConfig("partdefid", "DefaultPartitionId"),
+        ],
+        schemas_join=_class_join("partrelid"),
+    ),
+    "PG_EXTENSION": TableConfig(
+        table_name="pg_extension",
+        schema_name="pg_catalog",
+        base_name_override="Extension",
+        key_properties=["ExtensionId"],
+        column_configs=[
+            ColumnConfig("oid", "ExtensionId"),
+            ColumnConfig("extname", "Name"),
+            ColumnConfig("extnamespace", "SchemaId"),
+        ],
+        filter_by_schema=False,
+    ),
+    "PG_LANGUAGE": TableConfig(
+        table_name="pg_language",
+        schema_name="pg_catalog",
+        base_name_override="RoutineLanguage",
+        key_properties=["LanguageId"],
+        column_configs=[
+            ColumnConfig("oid", "LanguageId"),
+            ColumnConfig("lanname", "Name"),
+        ],
+        filter_by_schema=False,
+    ),
+    "PG_TABLESPACE": TableConfig(
+        table_name="pg_tablespace",
+        schema_name="pg_catalog",
+        base_name_override="Tablespace",
+        key_properties=["TablespaceId"],
+        column_configs=[
+            ColumnConfig("oid", "TablespaceId"),
+            ColumnConfig("spcname", "Name"),
+        ],
+        filter_by_schema=False,
+    ),
+    "PG_OPCLASS": TableConfig(
+        table_name="pg_opclass",
+        schema_name="pg_catalog",
+        base_name_override="OperatorClass",
+        key_properties=["OperatorClassId"],
+        column_configs=[
+            ColumnConfig("oid", "OperatorClassId"),
+            ColumnConfig("opcname", "Name"),
+            ColumnConfig("opcnamespace", "SchemaId"),
+            ColumnConfig("opcmethod", "AccessMethodId"),
+            ColumnConfig("opcintype", "InputTypeId"),
+            ColumnConfig("opcdefault", "IsDefault"),
+        ],
+        data_query_template=(
+            "SELECT {columns} FROM {table}"
+            " JOIN pg_catalog.pg_namespace AS n ON n.oid = t.opcnamespace"
+            " WHERE n.nspname IN ('pg_catalog', {schemas}) {order_by}"
+        ),
     ),
 }
 

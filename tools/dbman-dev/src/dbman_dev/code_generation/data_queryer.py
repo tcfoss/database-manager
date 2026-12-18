@@ -16,11 +16,11 @@ class DataQueryer:
     def get_data(
         self, con: dbc.DbContainerBase, table: tc.ModelConfig
     ) -> list[tuple[object, ...]]:
-        query, params = self._build_data_query(con, table)
+        query, params = self.build_data_query(con, table)
         logger.info("Executing query: %s", query)
         return con.query(query, params)
 
-    def _build_data_query(
+    def build_data_query(
         self, con: dbc.DbContainerBase, table: tc.ModelConfig
     ) -> tuple[str, dict[str, object]]:
 

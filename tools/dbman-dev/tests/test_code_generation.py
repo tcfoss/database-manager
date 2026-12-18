@@ -7,7 +7,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, call, mock_open, patch
 
-from dbman_dev.code_generation import containers, generate_models_and_data, main, projects
+from dbman_dev.code_generation import (
+    containers,
+    data_types,
+    generate_models_and_data,
+    main,
+    projects,
+    recorded_queries,
+    structure_queryer,
+    table_config,
+)
 from dbman_dev.code_generation.dialect import SqlDialect
 
 
@@ -137,6 +146,48 @@ class CliTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid model"):
             self._invoke(["mysql"])
 
+    def test_check_image_checks_instead_of_generating(self):
+        stdout = StringIO()
+        with (
+            patch.object(main.generate_models_and_data, "check_images", return_value=[]) as check,
+            redirect_stdout(stdout),
+        ):
+            self._invoke(["postgres", "--check-image", "postgres:15", "--check-image", "postgres:16"])
+        self.assertEqual(check.call_args.args[1], ["postgres:15", "postgres:16"])
+        self.assertIn("postgres:15, postgres:16", stdout.getvalue())
+        self.run.assert_not_called()
+
+    def test_check_image_mismatches_fail_with_each_problem(self):
+        stderr = StringIO()
+        with (
+            patch.object(
+                main.generate_models_and_data, "check_images", return_value=["first", "second"]
+            ),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            self._invoke(["postgres", "--check-image", "postgres:15"])
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(stderr.getvalue().splitlines(), ["first", "second"])
+
+    def test_invalid_check_image_usage_fails_before_checking(self):
+        for arguments, message in (
+            (["postgres", "--check-image", "postgres:15", "--skip-data"], "cannot be combined"),
+            (["mysql", "--check-image", "mysql:8"], "not supported"),
+        ):
+            with self.subTest(arguments=arguments):
+                stderr = StringIO()
+                with (
+                    patch.object(main.generate_models_and_data, "check_images") as check,
+                    redirect_stderr(stderr),
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    self._invoke(arguments)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+                check.assert_not_called()
+                self.run.assert_not_called()
+
     def _invoke(self, arguments: list[str]) -> None:
         with patch("sys.argv", ["dbman-dev-codegen", *arguments]):
             main.run_cli()
@@ -265,3 +316,88 @@ class ContainerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CatalogProjectionTests(unittest.TestCase):
+    def test_templated_model_reads_shared_projection_with_projected_type(self):
+        model = self._get_model(
+            table_config.ColumnConfig(
+                "amhandler", "HandlerId", query_template="t.amhandler::oid", projected_type="oid"
+            )
+        )
+        projection = "SELECT t.oid AS oid, t.amhandler::oid AS amhandler FROM pg_catalog.pg_am AS t"
+        self.assertEqual(model.projection_sql, projection)
+        self.assertEqual(model.cs_config_to_table, f'builder.ToSqlQuery("{projection}");')
+        self.assertEqual(model.fields[1].data_type.db_name, "oid")
+
+    def test_untemplated_model_reads_its_table(self):
+        model = self._get_model(table_config.ColumnConfig("amhandler", "HandlerId"))
+        self.assertIsNone(model.projection_sql)
+        self.assertEqual(model.cs_config_to_table, 'builder.ToTable("pg_am", "pg_catalog");')
+        self.assertEqual(model.fields[1].data_type.db_name, "regproc")
+
+    def _get_model(self, handler: table_config.ColumnConfig) -> table_config.ModelConfig:
+        container = MagicMock()
+        container.query_dict.return_value = [
+            self._column("oid", "oid"),
+            self._column("amhandler", "regproc"),
+        ]
+        queryer = structure_queryer.StructureQueryer(
+            SqlDialect.POSTGRES, "postgres", data_types.map_postgres_type
+        )
+        table = table_config.TableConfig(
+            table_name="pg_am",
+            schema_name="pg_catalog",
+            base_name_override="AccessMethod",
+            column_configs=[table_config.ColumnConfig("oid", "AccessMethodId"), handler],
+        )
+        return queryer.get_model(container, table)
+
+    @staticmethod
+    def _column(name: str, udt_name: str) -> dict[str, object]:
+        return {
+            "column_name": name,
+            "data_type": udt_name,
+            "is_nullable": "NO",
+            "character_maximum_length": None,
+            "numeric_precision": None,
+            "numeric_scale": None,
+            "udt_name": udt_name,
+            "udt_schema": "pg_catalog",
+        }
+
+
+class RecordedQueryTests(unittest.TestCase):
+    def test_schemas_parameter_becomes_psycopg_placeholder(self):
+        sql = recorded_queries.to_psycopg("SELECT 1 WHERE n = ANY (@schemas)", "query")
+        self.assertEqual(sql, "SELECT 1 WHERE n = ANY (%(schemas)s)")
+
+    def test_sql_psycopg_would_misread_is_rejected(self):
+        for sql in (
+            "SELECT 1 WHERE n = ANY (@schemas) AND x LIKE '%'",
+            "SELECT 1",
+            "SELECT 1 WHERE n = ANY (@schemas) AND o = @other",
+        ):
+            with self.subTest(sql=sql), self.assertRaisesRegex(ValueError, "query"):
+                recorded_queries.to_psycopg(sql, "query")
+
+    def test_cs_constants_are_read(self):
+        source = (
+            'public const string Setup = "SET LOCAL x = y";\n'
+            "public const string Query = \"\"\"\n"
+            "        SELECT a\n"
+            "\n"
+            "            FROM b\n"
+            "        \"\"\";\n"
+            "public static string NotConstant = \"ignored\";\n"
+        )
+        self.assertEqual(
+            recorded_queries.read_cs_constants(source),
+            {"Setup": "SET LOCAL x = y", "Query": "SELECT a\n\n    FROM b"},
+        )
+
+    def test_recorded_postgres_queries_load(self):
+        for query in projects._POSTGRES_RECORDED_QUERIES:
+            with self.subTest(query=query.query_name):
+                self.assertIn("%(schemas)s", query.load_sql())
+                self.assertEqual(query.load_setup(), ["SET LOCAL search_path = pg_catalog"])

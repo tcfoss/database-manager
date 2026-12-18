@@ -21,6 +21,8 @@ class ColumnConfig:
     nullable_override: bool | None = None
     ignored: bool = False
     query_template: str | None = None
+    # The PostgreSQL type the query_template projects, when it differs from the column's type.
+    projected_type: str | None = None
 
 
 @attrs.define
@@ -118,8 +120,27 @@ class ModelConfig:
     data_query_template: str | None = None
 
     @property
+    def projection_sql(self) -> str | None:
+        """Return the shared read projection, or None when the model reads table columns directly.
+
+        Fields with query templates normalize version-variant or driver-unfriendly columns. The
+        live EF mapping and the recorded test data must read the same expressions, so a model
+        with any templated field is mapped to this query rather than to its table.
+        """
+        if not any(field.query_template for field in self.fields):
+            return None
+        selections = ", ".join(
+            f"{field.query_template or 't.' + field.column_name} AS {field.column_name}"
+            for field in self.fields
+        )
+        return f"SELECT {selections} FROM {self.schema_name}.{self.table_name} AS t"
+
+    @property
     def cs_config_to_table(self) -> str:
         """Return the C# configuration table binding."""
+        projection = self.projection_sql
+        if projection is not None:
+            return f"builder.ToSqlQuery({cs_string_literal(projection)});"
         return f"builder.ToTable({cs_string_literal(self.table_name)}, {cs_string_literal(self.schema_name)});"
 
     @property

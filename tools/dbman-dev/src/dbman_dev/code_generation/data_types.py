@@ -160,9 +160,10 @@ class TemporalDataType(DataTypeBase):
 @attrs.frozen
 class ArrayDataType(DataTypeBase):
     element_type: DataTypeBase
+    is_vector: bool = False
 
     def _format_value(self, value: object) -> str:
-        if self.db_name in ("oidvector", "int2vector") and isinstance(value, str):
+        if self.is_vector and isinstance(value, str):
             value = value.split()
         if self.cs_name == "byte[]" and isinstance(value, (bytes, bytearray, memoryview)):
             value = list(bytes(value))
@@ -263,14 +264,12 @@ def map_postgres_type(key: TypeQueryKey) -> DataTypeBase:
             )
 
         element_db, element_cs = _POSTGRES_ARRAY_TYPES[key.udt_name]
-        db_name = (
-            key.udt_name if key.udt_name in ("int2vector", "oidvector") else element_db + "[]"
-        )
         return ArrayDataType(
             element_cs + "[]",
-            db_name,
+            element_db + "[]",
             key.nullable,
             get_type(element_cs, element_db, False),
+            is_vector=key.udt_name in ("int2vector", "oidvector"),
         )
 
     if key.db_type.lower() == "bytea":

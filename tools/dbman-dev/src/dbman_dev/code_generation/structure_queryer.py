@@ -113,16 +113,19 @@ class StructureQueryer:
         if property_name in (table.key_properties or []):
             nullable = False
 
-        try:
-            data_type = self.type_mapper(
-                dt.TypeQueryKey(
-                    col_info.data_type,
-                    nullable,
-                    col_info.column_type,
-                    col_info.udt_name,
-                    col_info.udt_schema,
-                )
+        projected_type = col_config.projected_type if col_config else None
+        if projected_type is not None:
+            key = dt.TypeQueryKey(projected_type, nullable, None, projected_type, "pg_catalog")
+        else:
+            key = dt.TypeQueryKey(
+                col_info.data_type,
+                nullable,
+                col_info.column_type,
+                col_info.udt_name,
+                col_info.udt_schema,
             )
+        try:
+            data_type = self.type_mapper(key)
         except ValueError as error:
             raise ValueError(f"{table.table_name}.{col_info.name}: {error}") from error
 
