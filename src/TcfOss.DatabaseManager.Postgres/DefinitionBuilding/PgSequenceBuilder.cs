@@ -112,7 +112,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
     {
         if (column.Default is not ColumnOption.ColumnDefault.DefaultExpression
             {
-                NormalizedExpression: FunctionCall
+                Expression: FunctionCall
                 {
                     Over: null, WithinGroup: null, Filter: null,
                     Arguments: FunctionArguments.List

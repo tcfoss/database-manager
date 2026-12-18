@@ -6751,6 +6751,48 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
+    public void ComparisonExpressions_CanonicalizeCastsOfTypedConstants()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+        (string Sql, string Equivalent)[] cases =
+        [
+            ("CAST('1' AS INT)", "1"),
+            ("'-1'::integer", "-1"),
+            ("'t'::boolean", "true"),
+            ("'value'::text", "'value'"),
+            ("'Y'::bpchar", "'Y'"),
+            ("'Y'::character(1)", "'Y'"),
+            ("NULL::bpchar", "NULL"),
+            ("'2020-01-01'::date", "DATE '2020-01-01'"),
+            ("'14 days'::interval", "INTERVAL '14 days'"),
+            ("'english'::regconfig", "'english'")
+        ];
+
+        foreach ((string sql, string equivalent) in cases)
+        {
+            Expression parsed = ParseExpression(sql);
+
+            Assert.Equal(
+                normalizer.NormalizeExpression(ParseExpression(equivalent)),
+                normalizer.NormalizeExpression(parsed));
+            Assert.IsType<Cast>(normalizer.NormalizeExpressionNoFlatten(parsed));
+        }
+    }
+
+    [Theory]
+    [InlineData("'not an integer'::integer")]
+    [InlineData("'2147483648'::integer")]
+    [InlineData("'not a boolean'::boolean")]
+    public void ComparisonExpressions_PreserveInvalidConstantCasts(string sql)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+
+        Assert.IsType<Cast>(normalizer.NormalizeExpression(ParseExpression(sql)));
+    }
+
+    [Fact]
     public void ComparisonExpressions_FlatteningIsIdempotentAndDoesNotAffectEmission()
     {
         var config = PgTestConfig.GetTestConfig();
