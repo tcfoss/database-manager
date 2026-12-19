@@ -63,12 +63,12 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
             throw new ConfigurationException.MissingFieldException("Credentials.Hostname");
         }
 
-        string? portValue = rawConfig.Credentials.Port == null
+        string portValue = rawConfig.Credentials.Port == null
             ? "5432"
             : environmentVariableReader.SubstituteVariables(rawConfig.Credentials.Port);
         if (!int.TryParse(portValue, out int port) || port is < 1 or > 65535)
         {
-            throw new ConfigurationException.InvalidPortException(portValue ?? "");
+            throw new ConfigurationException.InvalidPortException(portValue);
         }
 
         string username = rawConfig.Credentials.Username == null
@@ -86,7 +86,7 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
                 "Credentials.ConnectionTimeout", connectionTimeout, ["positive integer"]);
         }
 
-        string? sslModeValue = rawConfig.Credentials.SslMode == null
+        string sslModeValue = rawConfig.Credentials.SslMode == null
             ? nameof(SslMode.Prefer)
             : environmentVariableReader.SubstituteVariables(rawConfig.Credentials.SslMode);
         if (!Enum.TryParse(sslModeValue, ignoreCase: true, out SslMode sslMode)

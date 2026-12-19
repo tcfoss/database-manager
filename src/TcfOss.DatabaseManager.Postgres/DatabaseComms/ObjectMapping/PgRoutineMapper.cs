@@ -103,7 +103,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         {
             CreateFunction function when row.RoutineKind == RoutineKind.Function => (function, null),
             CreateProcedure procedure when row.RoutineKind == RoutineKind.Procedure => (null, procedure),
-            Statement statement => throw new InvalidOperationException(
+            var statement => throw new InvalidOperationException(
                 $"Deparsed definition for routine {row.Name} parsed as {statement.GetType().Name}.")
         };
     }
@@ -193,12 +193,8 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
     private static Expression? GetDefaultExpression(ParameterDefault? parameterDefault)
     {
-        return parameterDefault switch
-        {
-            ParameterDefault.ExpressionDefault expression => expression.Expression,
-            ParameterDefault.ValueDefault value => new LiteralValue(value.Value),
-            null => null
-        };
+        // The PostgreSQL parser accepts only expression parameter defaults.
+        return ((ParameterDefault.ExpressionDefault?)parameterDefault)?.Expression;
     }
 
     private static DataType GetVariadicElementType(DataType dataType, ObjectIdentifier routineName)
@@ -215,8 +211,10 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
     private FunctionReturn MapReturnType(RoutineEntity row)
     {
-        if (row.AllParameterTypeIds != null && row.ParameterModes?.Contains(TableMode) == true)
+        if (row.ParameterModes?.Contains(TableMode) == true)
         {
+            // pg_proc stores proallargtypes whenever it stores proargmodes.
+            uint[] allParameterTypeIds = row.AllParameterTypeIds!;
             var columns = new SqlValueList<FunctionReturn.TableColumn>();
             for (int index = 0; index < row.ParameterModes.Length; index++)
             {
@@ -226,7 +224,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
                 }
                 Identifier columnName = GetParameterName(row, index)
                     ?? throw new InvalidOperationException($"Routine {row.Name} has an unnamed TABLE return column.");
-                columns.Add(new FunctionReturn.TableColumn(columnName, _typeResolver.Resolve(row.AllParameterTypeIds[index])));
+                columns.Add(new FunctionReturn.TableColumn(columnName, _typeResolver.Resolve(allParameterTypeIds[index])));
             }
             return new FunctionReturn.Table(columns);
         }

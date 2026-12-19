@@ -1,14 +1,19 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.App;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
 using TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
@@ -162,12 +167,99 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         Assert.DoesNotContain("TABLESPACE", partitioned, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task KeepsExplicitStorageOnPartitionedTable()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        {
+            ObjectHandle handle = definition.Tables.Keys.Single(key => key.Name == "branch_closure");
+            definition.Tables[handle] = definition.Tables[handle] with { Tablespace = new Identifier("archive_space") };
+            return definition;
+        });
+
+        string partitioned = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure.sql")];
+        Assert.Contains("TABLESPACE \"archive_space\"", partitioned, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OmitsDefaultStorageOnPartitionWhoseParentIsNotDownloaded()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        {
+            definition.Tables.Remove(definition.Tables.Keys.Single(key => key.Name == "branch_closure"));
+            return definition;
+        });
+
+        Assert.DoesNotContain(Path.Combine("LibraryActivity", "Tables", "branch_closure.sql"), writer.Files.Keys);
+        string partition = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure_2026.sql")];
+        Assert.DoesNotContain("TABLESPACE", partition, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OmitsOwnerStatementForUnownedSequence()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        {
+            ObjectHandle handle = definition.Sequences.Keys.Single(key => key.Name == "accession_number");
+            definition.Sequences[handle] = definition.Sequences[handle] with { Owner = null };
+            return definition;
+        });
+
+        string sequence = writer.Files[Path.Combine("LibraryCatalog", "Sequences", "accession_number.sql")];
+        Assert.DoesNotContain("OWNER TO", sequence, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(null, "book_no_overlap")]
+    [InlineData("book_no_overlap_idx", "book_no_overlap_idx")]
+    public async Task WritesExclusionBackingIndexComment(string? backingIndexName, string commentedIndex)
+    {
+        PgConfig config = GetLibraryConfig();
+        RecordingFileWriter writer = await DownloadAsync(config, definition =>
+        {
+            PgTable book = definition.Tables.Values.Single(table => table.Name.Name == "book");
+            var exclusion = new PgTableConstraint.Exclusion(
+                [new PgTableConstraint.Exclusion.Element(new PgKeyPart.Column(book.Columns[0].Name), new PgOperatorReference("="))],
+                new Identifier("book_no_overlap"))
+            {
+                BackingIndex = new PgBackingIndex(backingIndexName == null ? null : new Identifier(backingIndexName))
+            };
+            book.Exclusions.Add(exclusion.Name, exclusion);
+            definition.Comments.Add(new PgCommentTarget.DatabaseObject(PgCommentObjectType.Index,
+                ObjectIdentifier.FromStrings(config.CatalogName, "library_catalog", commentedIndex, config.QuoteStyle)), "No overlaps");
+            return definition;
+        });
+
+        string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
+        PgLibraryDownloadExpectations.AssertInOrder(book, "EXCLUDE",
+            $"COMMENT ON INDEX \"library_catalog\".\"{commentedIndex}\" IS 'No overlaps'");
+    }
+
+    [Fact]
+    public async Task ReportsCommentsWhoseObjectIsNotDownloaded()
+    {
+        PgConfig config = GetLibraryConfig();
+        var logger = new TestLogger<PgDownloadSchema>();
+
+        RecordingFileWriter writer = await DownloadAsync(config, definition =>
+        {
+            definition.Comments.Add(new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table,
+                ObjectIdentifier.FromStrings(config.CatalogName, "library_catalog", "missing_table", config.QuoteStyle)), "Gone");
+            return definition;
+        }, logger);
+
+        Assert.DoesNotContain(writer.Files.Values, text => text.Contains("Gone", StringComparison.Ordinal));
+        TestLogger.LogEntry warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("missing_table", warning.Message, StringComparison.Ordinal);
+    }
+
     private static PgLibraryDownloadExpectations GetExpectations(RecordingFileWriter writer)
     {
         return new PgLibraryDownloadExpectations(path => writer.Files[path], PgLibraryDownloadVariant.ForMajorVersion(18));
     }
 
-    private async Task<RecordingFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null)
+    private async Task<RecordingFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null,
+        ILogger<PgDownloadSchema>? logger = null)
     {
         var writer = new RecordingFileWriter();
         var loader = new PgDbDefinitionLoader(
@@ -176,7 +268,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
             NullLogger<PgDbDefinitionLoader>.Instance);
         var download = new PgDownloadSchema(
             config,
-            NullLogger<PgDownloadSchema>.Instance,
+            logger ?? NullLogger<PgDownloadSchema>.Instance,
             new TransformingLoader(loader, transform ?? (definition => definition)),
             writer,
             new TextParser(new PgLexer(), new PgParser()),

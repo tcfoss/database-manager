@@ -143,7 +143,7 @@ public record SimpleSelect(SqlValueList<SimpleSelectItem> Selections) : Statemen
                     QualifiedWildcard => throw new DefinitionException.ViewSelectWildcard(name, itemSourceRef),
                     _ => throw new DefinitionException.ViewSelectUnexpectedItem(name, expr, itemSourceRef),
                 },
-                _ => throw new DefinitionException.ViewSelectUnexpectedItem(name, item, itemSourceRef),
+                _ => throw new DefensiveGuardException(true, "select item", item.GetType()),
             };
 
             if (!uniqueIdentifiers.Add(curr.Name))

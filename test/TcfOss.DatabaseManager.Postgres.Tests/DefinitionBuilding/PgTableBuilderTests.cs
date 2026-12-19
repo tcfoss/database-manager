@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -852,6 +853,27 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(column.Collation, Assert.Single(ToTable(rebuilt).Columns).Collation);
     }
 
+    [Theory]
+    [InlineData("pg_catalog.\"default\"", false)]
+    [InlineData("\"C\"", true)]
+    [InlineData("app.\"default\"", true)]
+    [InlineData("pg_catalog.\"C\"", true)]
+    public void ColumnCollations_OmitOnlyTheCatalogDefaultWhenOmittingDefaults(string collation, bool emitted)
+    {
+        var statement = Assert.IsType<CreateTable>(ParseStatement($"CREATE TABLE items (label TEXT COLLATE {collation})"));
+        var builder = CreateBuilder();
+        builder.ApplyCreateTable(statement);
+        PgColumn column = Assert.Single(ToTable(builder).Columns);
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager() with
+        {
+            Formatting = new DifferFormattingSettings { OmitModifiersIfDefault = true }
+        };
+
+        StatementColumn.Typed canonical = column.ToStatementColumn(manager);
+
+        Assert.Equal(emitted, canonical.Options.OfType<StatementColumnOption.PgCollation>().Any());
+    }
+
     [Fact]
     public void ColumnCollations_RejectDuplicateManualOptionsWithSource()
     {
@@ -957,6 +979,20 @@ public class PgTableBuilderTests : ParserTestsBase<PgLexer, PgParser>
         Assert.Equal(bounds.GetHashCode(), second.PartitionOf.Bound.GetHashCode());
         Assert.NotEqual(bounds, bounds with { Modulus = 8 });
         Assert.NotEqual(bounds, bounds with { Remainder = 2 });
+    }
+
+    [Fact]
+    public void RangeBoundExpressions_CompareAndHashUnnormalizedValuesByExpression()
+    {
+        Expression one = new LiteralValue(new Value.Number("1", false));
+        var unnormalized = new PgPartitionBounds.RangeValue.ExpressionValue(one);
+        var normalized = new PgPartitionBounds.RangeValue.ExpressionValue(new LiteralValue(new Value.Number("01", false)))
+        {
+            NormalizedExpression = one
+        };
+
+        Assert.Equal(unnormalized, normalized);
+        Assert.Equal(unnormalized.GetHashCode(), normalized.GetHashCode());
     }
 
     [Theory]

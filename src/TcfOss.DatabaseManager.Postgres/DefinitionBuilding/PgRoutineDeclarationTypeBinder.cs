@@ -57,7 +57,6 @@ internal sealed class PgRoutineDeclarationTypeBinder(
             PgForeach loop => BindForeach(loop, label),
             While.Pg loop => BindWhile(loop, label),
             If.My conditional => BindIf(conditional),
-            If.ElseIf conditional => conditional with { Statements = BindStatements(conditional.Statements) },
             SimpleCase simpleCase => BindSimpleCase(simpleCase),
             SearchedCase searchedCase => BindSearchedCase(searchedCase),
             _ => statement

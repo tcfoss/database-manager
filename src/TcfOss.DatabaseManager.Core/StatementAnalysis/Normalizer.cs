@@ -487,7 +487,7 @@ public class Normalizer(ConfigBase config, ComponentNormalizer componentNormaliz
             },
             SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard when !returnsValues => item,
             SimpleSelectItem.QualifiedWildcard or SimpleSelectItem.Wildcard => throw new DefinitionException.ViewSelectWildcard(_name, itemSourceRef),
-            _ => throw new NotImplementedException()
+            _ => throw new DefensiveGuardException(true, "select item", item.GetType())
         };
     }
 

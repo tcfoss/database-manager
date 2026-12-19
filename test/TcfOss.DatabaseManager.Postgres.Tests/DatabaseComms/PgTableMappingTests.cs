@@ -261,6 +261,22 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
     }
 
     [Fact]
+    public async Task MapsSequenceWithoutDependenciesAsUnowned()
+    {
+        PgDbSnapshot snapshot = await GetSnapshotAsync();
+        PgDbRows rows = snapshot.ToRows();
+        snapshot = new PgDbSnapshot(rows with
+        {
+            Dependencies = [.. rows.Dependencies.Where(dependency =>
+                dependency.ObjectClassId != PgSystemTableIds.Relation || dependency.ObjectId != AccessionNumberId)]
+        });
+
+        PgSequence sequence = Map(snapshot).Sequences[SequenceHandle("library_catalog", "accession_number")];
+
+        Assert.Null(sequence.OwnedBy);
+    }
+
+    [Fact]
     public async Task IgnoresSequenceAutoDependencyOnWholeRelation()
     {
         PgDbSnapshot snapshot = AddAccessionNumberOwner(await GetSnapshotAsync(), BookEditionId, 0);
@@ -282,6 +298,47 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
 
         Assert.True(table.Unlogged);
         Assert.Null(table.AccessMethod);
+    }
+
+    [Fact]
+    public async Task MapsPartitionedTableWithExplicitTablespace()
+    {
+        PgDbSnapshot snapshot = await GetSnapshotAsync();
+        snapshot.RelationsById[BranchClosureId].TablespaceId = PgDefaultTablespaceId;
+
+        PgTable table = Map(snapshot).Tables[TableHandle("library_activity", "branch_closure")];
+
+        Assert.Equal("pg_default", table.Tablespace?.Name);
+    }
+
+    [Fact]
+    public async Task MapsExplicitColumnCollationRecordedAsDependency()
+    {
+        PgDbSnapshot snapshot = await GetSnapshotAsync();
+        ColumnEntity title = Column(snapshot, BookId, "title");
+        uint collationId = snapshot.CollationsById.Values.Single(collation => collation.Name == "catalog_title").CollationId;
+        title.CollationId = collationId;
+        PgDbRows rows = snapshot.ToRows();
+        snapshot = new PgDbSnapshot(rows with
+        {
+            Dependencies =
+            [
+                .. rows.Dependencies,
+                new DependencyEntity
+                {
+                    ObjectClassId = PgSystemTableIds.Relation,
+                    ObjectId = BookId,
+                    ObjectSubId = title.ColumnNumber,
+                    ReferencedObjectClassId = PgSystemTableIds.Collation,
+                    ReferencedObjectId = collationId,
+                    DependencyKind = 'n'
+                }
+            ]
+        });
+
+        PgColumn column = MapColumn(snapshot, "title");
+
+        Assert.Equal(["library_catalog", "catalog_title"], column.Collation?.Values.Select(value => value.Name));
     }
 
     [Theory]
@@ -515,21 +572,23 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         Assert.Empty(withoutLocal.UniqueConstraints.Values);
     }
 
-    [Fact]
-    public async Task MapsExclusionConstraint()
+    [Theory]
+    [InlineData("EXCLUDE USING btree (first_name WITH =)")]
+    [InlineData("EXCLUDE (first_name WITH =)")]
+    public async Task MapsExclusionConstraint(string definition)
     {
         PgDbSnapshot snapshot = await GetSnapshotAsync();
         ConstraintEntity constraint = Constraint(snapshot, ContributorId, "uc_contributor");
         constraint.ConstraintKind = 'x';
         constraint.IsDeferrable = true;
         snapshot.IndexesById[constraint.IndexId].IsExclusionConstraint = true;
-        snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Constraint, constraint.ConstraintId)].Definition =
-            "EXCLUDE USING btree (first_name WITH =)";
+        snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Constraint, constraint.ConstraintId)].Definition = definition;
 
         PgTable table = Map(snapshot).Tables[TableHandle("library_catalog", "contributor")];
 
         PgTableConstraint.Exclusion exclusion = Assert.Single(table.Exclusions.Values);
         Assert.Equal("uc_contributor", exclusion.Name.Name);
+        Assert.Equal(IndexMethod.Default, exclusion.Method);
         Assert.True(exclusion.Options.Deferrable);
         Assert.Empty(table.UniqueConstraints.Values);
     }
@@ -858,11 +917,13 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         AssertMapFails<InvalidOperationException>(snapshot, "Unsupported PostgreSQL referential action");
     }
 
-    [Fact]
-    public async Task RejectsConstraintWithoutColumns()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RejectsConstraintWithoutColumns(bool columnNumbersNull)
     {
         PgDbSnapshot snapshot = await GetSnapshotAsync();
-        Constraint(snapshot, ContributorId, "uc_contributor").ColumnNumbers = [];
+        Constraint(snapshot, ContributorId, "uc_contributor").ColumnNumbers = columnNumbersNull ? null : [];
 
         AssertMapFails<InvalidOperationException>(snapshot, "has no recorded columns");
     }
@@ -937,7 +998,17 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         AssertMapFails<InvalidOperationException>(snapshot, message);
     }
 
+    [Fact]
+    public async Task RejectsTableWithAccessMethodAbsentFromSnapshot()
+    {
+        PgDbSnapshot snapshot = await GetSnapshotAsync();
+        snapshot.RelationsById[BookId].AccessMethodId = MissingObjectId;
+
+        AssertMapFails<InvalidOperationException>(snapshot, $"Referenced access method OID {MissingObjectId} is absent from the snapshot.");
+    }
+
     private const uint MissingObjectId = 1;
+    private const uint PgDefaultTablespaceId = 1663;
 
     private uint BookId => RelationId("library_catalog", "book");
     private uint BookEditionId => RelationId("library_catalog", "book_edition");
@@ -945,6 +1016,7 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
     private uint ContributorId => RelationId("library_catalog", "contributor");
     private uint AccessionNumberId => RelationId("library_catalog", "accession_number");
     private uint BookIdSequenceId => RelationId("library_catalog", "book_book_id_seq");
+    private uint BranchClosureId => RelationId("library_activity", "branch_closure");
     private uint BranchClosure2026Id => RelationId("library_activity", "branch_closure_2026");
 
     private async Task<PgDbSnapshot> GetSnapshotAsync()

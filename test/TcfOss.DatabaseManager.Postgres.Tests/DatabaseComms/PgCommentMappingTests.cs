@@ -170,6 +170,34 @@ public class PgCommentMappingTests(PgContextFixture fixture) : IClassFixture<PgC
     }
 
     [Theory]
+    [InlineData("library_activity", "branch_closure", '\0', "TABLE")]
+    [InlineData("library_catalog", "idx_active_edition_accession", RelationKind.PartitionedIndex, "INDEX")]
+    [InlineData("library_catalog", "book", 'f', null)]
+    public async Task MapsRelationCommentByRelationKind(string schema, string relation, char kindOverride, string? expected)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, schema, relation);
+        if (kindOverride != '\0')
+        {
+            snapshot.RelationsById[relationId].RelationKind = kindOverride;
+        }
+
+        ValueDict<PgCommentTarget, string> comments = MapWithComment(snapshot, PgSystemTableIds.Relation, relationId, 0);
+
+        if (expected == null)
+        {
+            Assert.DoesNotContain(comments, comment => comment.Value == AddedComment);
+        }
+        else
+        {
+            PgCommentTarget.DatabaseObject target = Assert.IsType<PgCommentTarget.DatabaseObject>(
+                Assert.Single(comments, comment => comment.Value == AddedComment).Key);
+            Assert.Equal(PgCommentObjectType.Parse(expected), target.ObjectType);
+            Assert.Equal(relation, target.Name.Name);
+        }
+    }
+
+    [Theory]
     [InlineData("library_catalog", "imprint", "publisher")]
     [InlineData("library_activity", "book_rental_totals", "book_id")]
     [InlineData("library_activity", "branch_closure", "branch_name")]

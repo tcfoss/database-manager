@@ -2,7 +2,6 @@ using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
-using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
@@ -160,8 +159,7 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
             if (!resolving.Add(handle))
             {
-                throw new DefensiveGuardException(
-                    "partition relationship cycle", handle.ToString(), "PostgreSQL partition hierarchies are trees.");
+                throw new InvalidOperationException($"Partition relationship cycle: {handle}-{string.Join(" -> ", resolving)}");
             }
 
             PgTable child = tables[handle];

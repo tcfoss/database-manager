@@ -143,6 +143,8 @@ public class StatementComponentTests
     [Theory]
     [InlineData("/*short*/", "short")]
     [InlineData("/*first\nsecond*/", "first\nsecond")]
+    [InlineData("/*first\n    second\nthird*/", "first\n\tsecond\nthird")]
+    [InlineData("/*first\n    \nthird*/", "first\n \t\nthird")]
     public void BlockComment_FormatsDirectEntryPoint(string expected, string body)
     {
         Assert.Equal(expected, FormatComponent(new NonSql.BlockComment(body)).ReplaceLineEndings("\n"));
@@ -981,19 +983,176 @@ public class StatementComponentTests
         Assert.Equal("ADD CHECK (\"id\" > 0)", FormatComponent(operation));
     }
 
-    private static string FormatComponent(IWriteSql component)
+    [Theory]
+    [InlineData(false, "LEFT OUTER JOIN")]
+    [InlineData(true, "CROSS JOIN ")]
+    public void Join_WithoutRelation_WritesOnlyTheOperator(bool cross, string expected)
+    {
+        JoinOperator joinOperator = cross ? new JoinOperator.CrossJoin() : new JoinOperator.LeftOuter(new JoinConstraint.None());
+        var join = new Join(null, joinOperator);
+        var pseudoTables = new PseudoTableSet(null, []);
+
+        join.AddTablesToContext(pseudoTables);
+
+        Assert.Equal(expected, FormatComponent(join));
+    }
+
+    [Fact]
+    public void Join_WithoutOperator_WritesNothing()
+    {
+        var join = new Join(new TableFactor.Table(new ObjectName(new Identifier("items"))), null);
+
+        Assert.Equal("", join.ToSql());
+        Assert.Equal("", FormatComponent(join));
+    }
+
+    [Fact]
+    public void NestedSelectBody_ReportsTrailingSelectInto()
+    {
+        Select select = ParseSelect("SELECT a FROM c INTO b");
+
+        Assert.NotNull(select.SelectInto);
+        Assert.True(new SelectBody.Nested(select).HasSelectInto());
+    }
+
+    [Theory]
+    [InlineData(null, new[] { "def", "app", "items" }, "\"app\".\"items\".*")]
+    [InlineData("i", new[] { "items" }, "\"i\".*")]
+    [InlineData(null, new[] { "items" }, "\"items\".*")]
+    public void QualifiedWildcard_FormatsResolvedPseudoTable(string? alias, string[] names, string expected)
+    {
+        var wildcard = new SimpleSelectItem.QualifiedWildcard(new ObjectName([.. names.Select(name => new Identifier(name))]));
+
+        Assert.Equal(expected, FormatComponent(wildcard, CreateQualifiedPseudoTables(alias)).TrimEnd().TrimEnd(','));
+    }
+
+    [Fact]
+    public void QualifiedSelectableItem_ResolvesCatalogQualifiedColumn()
+    {
+        FormatManager manager = CreateFormatManager(CreateQualifiedPseudoTables(null));
+
+        SqlValueList<Identifier>? actual = manager.GetQualifiedSelectableItem(new Identifier("app"), new Identifier("items"), new Identifier("id"));
+
+        Assert.Equal(["items", "id"], actual?.Select(identifier => identifier.Name));
+    }
+
+    [Fact]
+    public void PgUsingIndex_FormatsNamedConstraint()
+    {
+        var constraint = new StatementTableConstraint.PgUsingIndex(new Identifier("items_idx"), false, new Identifier("items_key"));
+
+        Assert.Equal("CONSTRAINT \"items_key\" UNIQUE USING INDEX \"items_idx\"", FormatComponent(constraint).Trim());
+    }
+
+    [Fact]
+    public void UniqueIndex_WithoutName_OmitsName()
+    {
+        var index = new StatementTableConstraint.UniqueIndex([new StatementKeyPart.Column(new Identifier("id"))], null);
+
+        Assert.Equal(" UNIQUE (id)", index.ToSql());
+        Assert.Equal(" UNIQUE (\"id\")", FormatComponent(index));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Statement_StartsWithNewLines_RequiresLeadingNewline(bool withNewline)
+    {
+        Statement statement = ParseStatement(withNewline ? "\nSELECT 1" : "SELECT 1");
+
+        Assert.Equal(withNewline, statement.StartsWithNewLines);
+    }
+
+    [Fact]
+    public void UnnamedCursorDirection_ExposesQuantifierReferences()
+    {
+        var count = new SingleIdentifier(new Identifier("row_count"));
+        var direction = new CursorDirection.Unnamed(new PgCursorDirectionQuantifier.Specified(count));
+
+        ItemRef reference = Assert.Single(direction.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
+
+        Assert.Equal("row_count", reference.Identifiers[^1].Name);
+    }
+
+    [Fact]
+    public void SpecifiedViewCheckOption_FormatsLikeToSql()
+    {
+        var option = new ViewCheckOption.Specified(ViewCheckOptionScope.Cascaded);
+
+        Assert.Equal("WITH CASCADED CHECK OPTION", option.ToSql());
+        Assert.Equal(option.ToSql(), FormatComponent(option));
+    }
+
+    [Fact]
+    public void CreateDomain_ExposesDefaultReferences()
+    {
+        var statement = Assert.IsType<CreateDomain>(ParseStatement("CREATE DOMAIN amount AS INT DEFAULT default_amount"));
+
+        ItemRef reference = Assert.Single(statement.GetReferencedItems(new ReferencedItemsManager { Filters = ObjectNameFilters.All }));
+
+        Assert.Equal("default_amount", reference.Identifiers[^1].Name);
+    }
+
+    [Theory]
+    [InlineData(false, null, false, false, "")]
+    [InlineData(true, false, true, true, " VARYING NOT NULL OUTPUT READONLY")]
+    [InlineData(false, true, false, false, " NULL")]
+    public void MsRoutineParameterOptions_FormatAllOptions(bool varying, bool? nullable, bool output, bool readOnly, string expected)
+    {
+        var options = new MsRoutineParameterOptions(varying, nullable, output ? OutputKeyword.Output : null, readOnly);
+
+        Assert.Equal(expected, options.ToSql());
+        Assert.Equal(expected, FormatComponent(options));
+    }
+
+    [Theory]
+    [InlineData(null, QuoteStyle.Backticks)]
+    [InlineData(QuoteStyle.Ansi, QuoteStyle.Ansi)]
+    public void ObjectIdentifier_FromIdentifier_PrefersExplicitQuoteStyle(QuoteStyle? quoteStyle, QuoteStyle expected)
+    {
+        var schema = new SchemaIdentifier("app", new CatalogIdentifier("def"));
+
+        var identifier = ObjectIdentifier.FromIdentifier(new Identifier("items", QuoteStyle.Backticks), schema, quoteStyle);
+
+        Assert.Equal(expected, identifier.QuoteStyle);
+    }
+
+    private static Statement ParseStatement(string sql)
+    {
+        var state = new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sql)]);
+        return new Parser().ParseStatement(state);
+    }
+
+    private static Select ParseSelect(string sql)
+    {
+        return Assert.IsType<Select>(ParseStatement(sql));
+    }
+
+    private static string FormatComponent(IWriteSql component, PseudoTableSet? pseudoTables = null)
+    {
+        FormatManager manager = CreateFormatManager(pseudoTables);
+        using var writer = new SqlTextWriter(new StringBuilder(), manager.Indenter);
+        component.FormatSql(writer, manager);
+        return writer.ToString();
+    }
+
+    private static FormatManager CreateFormatManager(PseudoTableSet? pseudoTables = null)
     {
         var functionNames = new FunctionNameProvider();
-        var indenter = new Indenter(4, false);
-        var manager = new FormatManager
+        return new FormatManager
         {
             Formatting = new FormattingSettings(),
             FunctionNameProvider = functionNames,
             ComponentNormalizer = new ComponentNormalizer(QuoteStyle.Ansi, functionNames),
-            Indenter = indenter,
+            Indenter = new Indenter(4, false),
+            PseudoTables = pseudoTables,
         };
-        using var writer = new SqlTextWriter(new StringBuilder(), indenter);
-        component.FormatSql(writer, manager);
-        return writer.ToString();
+    }
+
+    private static PseudoTableSet CreateQualifiedPseudoTables(string? alias)
+    {
+        var schema = new SchemaIdentifier("app", new CatalogIdentifier("def"));
+        PseudoTable items = new("items", new ObjectIdentifier("items", schema), ["id"], PseudoTableType.Table) { Alias = alias };
+        return new PseudoTableSet(schema, [items], [[items]]);
     }
 }

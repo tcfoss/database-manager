@@ -6979,6 +6979,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("'english'::pg_catalog.regconfig", "'english'")]
     [InlineData("' TRUE '::boolean", "true")]
     [InlineData("'yes'::boolean", "true")]
+    [InlineData("'y'::boolean", "true")]
     [InlineData("'on'::boolean", "true")]
     [InlineData("'1'::boolean", "true")]
     [InlineData("'false'::boolean", "false")]
@@ -7004,6 +7005,9 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("'ab'::bpchar(3)")]
     [InlineData("'english'::\"regconfig\"")]
     [InlineData("'not a boolean'::boolean")]
+    [InlineData("'o'::boolean")]
+    [InlineData("'of'::boolean")]
+    [InlineData("'tru'::boolean")]
     public void ComparisonExpressions_PreserveInvalidConstantCasts(string sql)
     {
         var config = PgTestConfig.GetTestConfig();

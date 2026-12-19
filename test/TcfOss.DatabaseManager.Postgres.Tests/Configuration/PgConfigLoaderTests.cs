@@ -46,6 +46,22 @@ public class PgConfigLoaderTests
         Assert.Equal(new DifferFormattingSettings().OmitModifiersIfDefault, config.DifferFormatting.OmitModifiersIfDefault);
     }
 
+    [Fact]
+    public void LoadConfig_UsesConfiguredFormattingAndParseSettings()
+    {
+        ConfigParsing.Config rawConfig = CreateRawConfig();
+        var formatting = new FormattingSettings { ObjectNamePrefixWithSchema = true };
+        var parseSettings = new ParseSettings { RemoveSlashesBeforeQuotesColumnDefault = true };
+        rawConfig.Formatting = formatting;
+        rawConfig.ParseSettings = parseSettings;
+
+        PgConfig config = new PgConfigLoader(NullLogger.Instance).LoadConfig(
+            Path.GetTempPath(), rawConfig, CreateOtherInformation());
+
+        Assert.Same(formatting, config.Formatting);
+        Assert.Same(parseSettings, config.ParseSettings);
+    }
+
     [Theory]
     [InlineData("Admin", "Admin", QuoteStyle.Ansi)]
     [InlineData("select", "select", QuoteStyle.None)]

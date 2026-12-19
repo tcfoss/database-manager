@@ -94,9 +94,9 @@ public class PgExpressionNormalizer(ConfigBase config, ComponentNormalizer compo
             _ => normalized
         };
 
-        static Expression Number<T>(T number) where T : IFormattable
+        static Expression Number(long number)
         {
-            string value = number.ToString(null, CultureInfo.InvariantCulture);
+            string value = number.ToString(CultureInfo.InvariantCulture);
             if (value.StartsWith('-', StringComparison.Ordinal))
             {
                 string magnitude = BigInteger.Abs(BigInteger.Parse(value, CultureInfo.InvariantCulture))

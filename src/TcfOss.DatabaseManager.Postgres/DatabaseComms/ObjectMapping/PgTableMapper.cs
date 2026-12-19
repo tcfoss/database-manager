@@ -236,8 +236,9 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 $"Unsupported PostgreSQL identity kind '{column.IdentityKind}' for {relation.Name}.{column.Name}.");
         }
 
+        // An identity column's backing sequence always records an internal dependency on the column.
         DependencyEntity? dependency = _snapshot.DependenciesByReferencedObject
-            .GetValueOrDefault((PgSystemTableIds.Relation, relation.RelationId, column.ColumnNumber))?
+            [(PgSystemTableIds.Relation, relation.RelationId, column.ColumnNumber)]
             .FirstOrDefault(item =>
                 item.ObjectClassId == PgSystemTableIds.Relation
                 && item.DependencyKind == InternalDependency
@@ -662,8 +663,8 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             return null;
         }
-        RelationInheritanceEntity inheritance = _snapshot.RelationInheritancesByRelationId
-            .GetValueOrDefault(relation.RelationId)?
+        // Every partition has a pg_inherits row.
+        RelationInheritanceEntity inheritance = _snapshot.RelationInheritancesByRelationId[relation.RelationId]
             .FirstOrDefault(row => _snapshot.RelationsById.TryGetValue(row.ParentRelationId, out RelationEntity? parent)
                 && parent.RelationKind is RelationKind.Table or RelationKind.PartitionedTable)
             ?? throw new InvalidOperationException($"Partition {relation.Name} has no table parent dependency.");
@@ -719,8 +720,8 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private PgReplicaIdentity.UsingIndex MapReplicaIdentityIndex(RelationEntity relation)
     {
-        IndexEntity index = _snapshot.IndexesByRelationId
-            .GetValueOrDefault(relation.RelationId)?
+        // PostgreSQL only records REPLICA IDENTITY USING INDEX for a table with that index.
+        IndexEntity index = _snapshot.IndexesByRelationId[relation.RelationId]
             .FirstOrDefault(candidate => candidate.IsReplicaIdentity)
             ?? throw new InvalidOperationException($"Table {relation.Name} has no replica identity index.");
         RelationEntity indexRelation = ConstructionHelper.GetRequired(_snapshot.RelationsById, index.IndexId, "replica identity index");
@@ -741,8 +742,8 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             throw new InvalidOperationException(
                 $"Sequence OID {sequenceId} refers to missing owner relation OID {dependency.ReferencedObjectId}.");
         }
-        ColumnEntity column = _snapshot.ColumnsByRelationId
-            .GetValueOrDefault(relation.RelationId)?
+        // A relation that owns a sequence through one of its columns has attribute rows.
+        ColumnEntity column = _snapshot.ColumnsByRelationId[relation.RelationId]
             .FirstOrDefault(row => row.ColumnNumber == dependency.ReferencedObjectSubId)
             ?? throw new InvalidOperationException(
                 $"Sequence OID {sequenceId} refers to missing owner column {relation.Name}.{dependency.ReferencedObjectSubId}.");
@@ -815,17 +816,15 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private StatementColumnOption.Default ParseColumnDefault(string definition)
     {
-        CreateTable table = _helper.ParseStatement(
-            $"CREATE TABLE pg_catalog.__dbman_default (value text DEFAULT {definition})") as CreateTable
-            ?? throw new InvalidOperationException("Failed to parse a deparsed column default.");
+        var table = (CreateTable)_helper.ParseStatement(
+            $"CREATE TABLE pg_catalog.__dbman_default (value text DEFAULT {definition})");
         return table.Columns.Single().Options.OfType<StatementColumnOption.Default>().Single();
     }
 
     private Expression ParseGeneratedExpression(string definition)
     {
-        CreateTable table = _helper.ParseStatement(
-            $"CREATE TABLE pg_catalog.__dbman_generated (value text GENERATED ALWAYS AS ({definition}) STORED)") as CreateTable
-            ?? throw new InvalidOperationException("Failed to parse a deparsed generated-column expression.");
+        var table = (CreateTable)_helper.ParseStatement(
+            $"CREATE TABLE pg_catalog.__dbman_generated (value text GENERATED ALWAYS AS ({definition}) STORED)");
         return table.Columns.Single().Options.OfType<StatementColumnOption.Generated.AsExpression>().Single().Expression;
     }
 }

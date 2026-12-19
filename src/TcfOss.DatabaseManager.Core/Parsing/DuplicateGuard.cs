@@ -41,6 +41,4 @@ public class DuplicateGuard
     {
         return _seen.Contains(key);
     }
-
-    public int Count => _seen.Count;
 }

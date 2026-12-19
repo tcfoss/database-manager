@@ -345,7 +345,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         };
     }
 
-    protected override DataType GetNormalizedDataType(DataType dataType)
+    protected DataType GetNormalizedDataType(DataType dataType)
     {
         dataType = _dataTypeNormalizer.NormalizeDataType(dataType);
         return dataType;

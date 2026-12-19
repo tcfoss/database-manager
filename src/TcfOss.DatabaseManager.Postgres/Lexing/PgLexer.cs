@@ -21,11 +21,6 @@ public class PgLexer : Lexer<RunState>
     protected override bool SupportExclamationAsNot => false;
     protected override SearchValues<char> IdentifierAsciiCharacters => s_identifierCharacters;
 
-    protected override bool IsIdentifierPart(char character)
-    {
-        return base.IsIdentifierPart(character) || character == CharSymbols.Dollar;
-    }
-
     protected override bool IsIdentifierStart(char character)
     {
         return base.IsIdentifierStart(character) && character is not CharSymbols.At and not CharSymbols.Num;

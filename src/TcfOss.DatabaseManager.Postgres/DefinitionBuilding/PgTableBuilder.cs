@@ -821,11 +821,6 @@ public class PgTableBuilder(
         PgTableBuildingHelper.ValidateExpressionScope(expression, Name, NameHandling, sourceRef);
     }
 
-    protected override DataType GetNormalizedDataType(DataType dataType)
-    {
-        throw new NotImplementedException();
-    }
-
     public sealed record PreColumn(ColumnIdentifier Name, DataTypeReference DataType,
         ColumnOption.Nullability? Nullability, ColumnOption.ColumnDefault? Default, bool NotNull)
     {

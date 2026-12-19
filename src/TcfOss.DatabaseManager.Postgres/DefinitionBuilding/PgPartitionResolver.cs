@@ -321,8 +321,8 @@ public class PgPartitionResolver(
 
         return result with
         {
-            AccessMethod = partitionOf.Statement.PgOptions?.AccessMethod == null ? parent.AccessMethod ?? result.AccessMethod : result.AccessMethod,
-            Tablespace = partitionOf.Statement.PgOptions?.Tablespace == null ? parent.Tablespace ?? result.Tablespace : result.Tablespace,
+            AccessMethod = partitionOf.Statement.PgOptions!.AccessMethod == null ? parent.AccessMethod ?? result.AccessMethod : result.AccessMethod,
+            Tablespace = partitionOf.Statement.PgOptions.Tablespace == null ? parent.Tablespace ?? result.Tablespace : result.Tablespace,
             Checks = checks,
             Exclusions = exclusions,
             InheritedIndexes = inheritedIndexes,
@@ -391,10 +391,8 @@ public class PgPartitionResolver(
         }
         foreach (PgInheritedConstraint constraint in constraints)
         {
-            if (constraint.ParentName is not { } name)
-            {
-                throw new DefensiveGuardException("local constraint index name", "null", "GetLocalConstraints always names constraint indexes.");
-            }
+            // GetLocalConstraints always names constraint indexes.
+            Identifier name = constraint.ParentName!;
             if (!table.Indexes.ContainsKey(name))
             {
                 yield return (CreateConstraintIndex(table, name, constraint), constraint);
@@ -580,8 +578,7 @@ public class PgPartitionResolver(
                 && range.From.Count == parent.Keys.Count && range.To.Count == parent.Keys.Count
                 && HasConsistentInfiniteSuffix(range.From) && HasConsistentInfiniteSuffix(range.To),
             PgPartitionBounds.Hash hash => parent.Strategy == PgPartitionStrategy.Hash
-                && hash.Modulus > 0 && hash.Remainder >= 0 && hash.Remainder < hash.Modulus,
-            _ => false
+                && hash.Modulus > 0 && hash.Remainder >= 0 && hash.Remainder < hash.Modulus
         };
         if (!matches)
         {

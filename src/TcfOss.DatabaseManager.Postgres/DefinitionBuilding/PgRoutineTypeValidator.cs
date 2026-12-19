@@ -84,7 +84,7 @@ public static class PgRoutineTypeValidator
                     }
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"function return shape {result.GetType().Name}", source);
+                    throw new DefensiveGuardException(true, "PostgreSQL function return shape", result.GetType());
             }
         }
     }

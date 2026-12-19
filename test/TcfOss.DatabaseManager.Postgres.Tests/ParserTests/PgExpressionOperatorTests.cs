@@ -738,6 +738,27 @@ public class PgExpressionOperatorTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("$1[1]", typeof(PositionalParameter))]
+    [InlineData("(SELECT arr)[1]", typeof(Subquery))]
+    [InlineData("(item).arr[1]", typeof(CompositeAccess.Field))]
+    [InlineData("tbl.arr[1]", typeof(CompoundIdentifier))]
+    public void ArraySubscripts_AcceptEverySubscriptableOperand(string sql, Type operandType)
+    {
+        var subscript = Assert.IsType<ArraySubscript>(ParseExpression(sql));
+
+        Assert.IsType(operandType, subscript.Array);
+        Assert.Equal(sql, subscript.ToSql());
+    }
+
+    [Theory]
+    [InlineData("1[1]")]
+    [InlineData("f()[1]")]
+    public void ArraySubscripts_RejectNonSubscriptableOperands(string sql)
+    {
+        Assert.Throws<ParseException.ExpectedButFound>(() => ParseExpression(sql));
+    }
+
+    [Theory]
     [InlineData("ROW()")]
     [InlineData("ROW(value, nested + 1)")]
     [InlineData("ROW(items.*, 42)")]

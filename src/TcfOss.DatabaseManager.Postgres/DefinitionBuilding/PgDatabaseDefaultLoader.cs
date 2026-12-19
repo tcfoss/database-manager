@@ -11,8 +11,8 @@ public sealed class PgDatabaseDefaultLoader(NpgsqlConnection connection)
     public Version GetVersion()
     {
         using var command = new NpgsqlCommand("SELECT pg_catalog.current_setting('server_version_num')::integer", connection);
-        int versionNumber = (int)(command.ExecuteScalar()
-            ?? throw new InvalidOperationException("PostgreSQL did not return server_version_num."));
+        // server_version_num is always set.
+        int versionNumber = (int)command.ExecuteScalar()!;
 
         int major = versionNumber / 10_000;
         int minor = versionNumber % 10_000;
@@ -22,8 +22,8 @@ public sealed class PgDatabaseDefaultLoader(NpgsqlConnection connection)
     public SqlValueList<Identifier> GetSearchPath()
     {
         using var command = new NpgsqlCommand("SELECT pg_catalog.current_schemas(false)", connection);
-        string[] schemas = command.ExecuteScalar() as string[]
-            ?? throw new InvalidOperationException("PostgreSQL did not return the effective search path.");
+        // current_schemas always returns an array, which may be empty.
+        string[] schemas = (string[])command.ExecuteScalar()!;
         return [.. schemas.Select(schema => new Identifier(schema, QuoteStyle.Ansi))];
     }
 
@@ -62,10 +62,8 @@ public sealed class PgDatabaseDefaultLoader(NpgsqlConnection connection)
             """, connection))
         using (NpgsqlDataReader reader = command.ExecuteReader())
         {
-            if (!reader.Read())
-            {
-                throw new InvalidOperationException("PostgreSQL did not return server defaults for the current database.");
-            }
+            // The current database and pg_catalog.float8 always exist.
+            reader.Read();
             float8PassByValue = reader.GetBoolean(0);
             tableAccessMethod = reader.GetString(1);
             catalogTablespace = reader.GetString(2);

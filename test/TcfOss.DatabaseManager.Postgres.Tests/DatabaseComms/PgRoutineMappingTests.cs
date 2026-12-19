@@ -263,6 +263,18 @@ public class PgRoutineMappingTests(PgContextFixture fixture) : IClassFixture<PgC
         Assert.Contains(expectedMessage, exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task RejectsDeparsedDefinitionThatIsNotARoutine()
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.BodySource = "";
+        rows = ReplaceDeparsed(rows, routine.RoutineId, "SELECT 1");
+
+        var exception = Assert.Throws<InvalidOperationException>(() => Map(rows));
+
+        Assert.Contains("Deparsed definition for routine get_late_charge parsed as", exception.Message, StringComparison.Ordinal);
+    }
+
     public static TheoryData<string, Action<RoutineEntity>, string> InvalidRoutineRows => new()
     {
         { "get_late_charge", routine => routine.RoutineKind = 'x', "unsupported catalog kind 'x'" },

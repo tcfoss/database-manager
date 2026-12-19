@@ -126,6 +126,30 @@ public class PgIndexMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         Assert.Contains("absent", exception.Message);
     }
 
+    [Fact]
+    public async Task PartitionCycleThrowsDefensiveGuard()
+    {
+        (PgDbSnapshot original, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint parentId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "branch_closure");
+        uint childId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "branch_closure_2026");
+        original.RelationsById[parentId].IsPartition = true;
+        original.DeparsedRelationsByRelationId[parentId].PartitionBound = "DEFAULT";
+        PgDbRows rows = original.ToRows();
+        var snapshot = new PgDbSnapshot(rows with
+        {
+            RelationInheritances =
+            [
+                .. rows.RelationInheritances,
+                new RelationInheritanceEntity { RelationId = parentId, ParentRelationId = childId, SequenceNumber = 1 }
+            ]
+        });
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTableMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map());
+
+        Assert.Contains("Partition relationship cycle", exception.Message);
+    }
+
     private static void SetIndexDefinition(PgDbSnapshot snapshot, string schema, string name, string definition)
     {
         RelationEntity index = snapshot.RelationsById.Values.Single(

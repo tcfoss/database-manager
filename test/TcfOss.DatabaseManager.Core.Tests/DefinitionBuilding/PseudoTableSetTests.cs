@@ -160,6 +160,12 @@ public class PseudoTableSetTests
     }
 
     [Fact]
+    public void GetSelectableItems_ParentQualifierSkipsSourcesWithoutIdentifier()
+    {
+        Assert.Empty(_pseudoTableSet.GetSelectableElements("colX", "local4", "schema1"));
+    }
+
+    [Fact]
     public void LeaveSelectScope_NoScope_Throws()
     {
         Assert.Throws<InvalidOperationException>(() =>

@@ -34,15 +34,6 @@ public class PgParser : Parser
         ControlFlowParser = new PgControlFlowParser(this);
     }
 
-    protected override Statement ParseNormalStatement(ParserState state, Token token)
-    {
-        if (!state.PgPl && state.StatementLabel != null)
-        {
-            throw ParserState.ExpectedException("SQL statement", token);
-        }
-        return base.ParseNormalStatement(state, token);
-    }
-
     protected override Statement ParseKeywordStatement(ParserState state, Word first)
     {
         if (state.PgPl)

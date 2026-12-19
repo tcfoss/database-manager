@@ -62,6 +62,18 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     }
 
     [Fact]
+    public async Task RejectsCollationWithUnsupportedProvider()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        snapshot.CollationsById.Values.Single(collation => collation.Name == "catalog_title").Provider = 'z';
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgCollationMapper(_config, snapshot, scope).Map());
+
+        Assert.Contains("Unsupported PostgreSQL collation provider 'z' for catalog_title", exception.Message);
+    }
+
+    [Fact]
     public async Task MapsEnumsCompositesRangesDomainsAndMultirangeIdentity()
     {
         (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();

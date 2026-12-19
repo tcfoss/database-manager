@@ -80,7 +80,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
             PgSequenceDataType.ValueKind.SmallInt => (short.MinValue, short.MaxValue),
             PgSequenceDataType.ValueKind.Integer => (int.MinValue, int.MaxValue),
             PgSequenceDataType.ValueKind.BigInt => (long.MinValue, long.MaxValue),
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"sequence data type {type}", source)
+            _ => throw new DefensiveGuardException("sequence data type", type.ToString(), "PgSequenceDataType only defines SMALLINT, INTEGER, and BIGINT.")
         };
         (long min, long max, long first) = ResolveBounds(typeMin, typeMax, increment, minimum, maximum, start, cache, "sequence", source);
         return new PgSequence(name, type, first, increment, min, max, cache, cycle) { OwnedBy = owner, Unlogged = statement.Unlogged };

@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntities;
@@ -16,31 +15,15 @@ public class DeparsedTextRetriever : IRetrieveDeparsedText
     public async Task<PgDeparsedText> GetDeparsedTextAsync(
         PgContext context, IReadOnlyCollection<string> schemas, CancellationToken cancellationToken = default)
     {
-        IDbContextTransaction? ownTransaction = null;
-        if (context.Database.CurrentTransaction == null)
-        {
-            ownTransaction = await context.Database.BeginTransactionAsync(cancellationToken);
-        }
+        await context.Database.ExecuteSqlRawAsync(PgDefinitionSql.DeparseSetup, cancellationToken);
+        string[] schemaArray = [.. schemas];
+        return new PgDeparsedText(
+            await QueryAsync<DeparsedColumnEntity>(context, PgDefinitionSql.DeparsedColumns, schemaArray, cancellationToken),
+            await QueryAsync<DeparsedRelationEntity>(context, PgDefinitionSql.DeparsedRelations, schemaArray, cancellationToken),
+            await QueryAsync<DeparsedDomainEntity>(context, PgDefinitionSql.DeparsedDomains, schemaArray, cancellationToken),
+            await QueryAsync<DeparsedObjectEntity>(context, PgDefinitionSql.DeparsedObjects, schemaArray, cancellationToken),
+            await QueryAsync<DeparsedPolicyEntity>(context, PgDefinitionSql.DeparsedPolicies, schemaArray, cancellationToken));
 
-        try
-        {
-            await context.Database.ExecuteSqlRawAsync(PgDefinitionSql.DeparseSetup, cancellationToken);
-            string[] schemaArray = [.. schemas];
-            return new PgDeparsedText(
-                await QueryAsync<DeparsedColumnEntity>(context, PgDefinitionSql.DeparsedColumns, schemaArray, cancellationToken),
-                await QueryAsync<DeparsedRelationEntity>(context, PgDefinitionSql.DeparsedRelations, schemaArray, cancellationToken),
-                await QueryAsync<DeparsedDomainEntity>(context, PgDefinitionSql.DeparsedDomains, schemaArray, cancellationToken),
-                await QueryAsync<DeparsedObjectEntity>(context, PgDefinitionSql.DeparsedObjects, schemaArray, cancellationToken),
-                await QueryAsync<DeparsedPolicyEntity>(context, PgDefinitionSql.DeparsedPolicies, schemaArray, cancellationToken));
-        }
-        finally
-        {
-            if (ownTransaction != null)
-            {
-                await ownTransaction.RollbackAsync(CancellationToken.None);
-                await ownTransaction.DisposeAsync();
-            }
-        }
     }
 
     private static async Task<List<T>> QueryAsync<T>(PgContext context, string sql, string[] schemas, CancellationToken cancellationToken)

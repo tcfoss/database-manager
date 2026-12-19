@@ -642,6 +642,9 @@ public class DdlParserTests : ParserTestsBase<GenericLexer, Parser>
     [InlineData("CREATE UNLOGGED VIEW summary AS SELECT 1")]
     [InlineData("CREATE UNLOGGED INDEX ix ON items (id)")]
     [InlineData("CREATE UNLOGGED FUNCTION f() RETURNS INT RETURN 1")]
+    [InlineData("CREATE SQL SECURITY INVOKER TABLE items (id INT)")]
+    [InlineData("CREATE SQL SECURITY INVOKER PROCEDURE p() SELECT 1")]
+    [InlineData("CREATE SQL SECURITY DEFINER FUNCTION f() RETURNS INT RETURN 1")]
     public void CreateModifiers_RejectUnsupportedTargets(string sql)
     {
         Assert.ThrowsAny<ParseException>(() => ParseStatements(sql));
