@@ -13,6 +13,8 @@ public class DownloadSchemaTests_Postgres_18_07 : PgDownloadSchemaTests<PostgreS
         Fixture = fixture;
     }
 
+    protected override int MajorVersion => 18;
+
     public class ThisFixture : PgDownloadSchemaFixture<PostgreSqlBuilder, PostgreSqlContainer>
     {
         public ThisFixture(IMessageSink messageSink)

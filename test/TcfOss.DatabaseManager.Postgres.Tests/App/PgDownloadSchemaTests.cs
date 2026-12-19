@@ -35,58 +35,56 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
                 Path.Combine("LibraryIdentity", "Functions"), Path.Combine("LibraryIdentity", "Tables")
             ],
             writer.Directories.Order(StringComparer.Ordinal));
-        Assert.Contains(Path.Combine("LibraryCatalog", "Tables", "book.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "Tables", "branch_closure_2026.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "Views", "available_books.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "MaterializedViews", "book_rental_totals.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "Functions", "log_active_rental.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "Procedures", "refresh_book_rental_totals.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryActivity", "Types", "closure_period.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryCatalog", "Domains", "accession_code.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryCatalog", "Sequences", "accession_number.sql"), writer.Files.Keys);
-        Assert.Contains(Path.Combine("LibraryCatalog", "Collations", "catalog_title.sql"), writer.Files.Keys);
+        GetExpectations(writer).AssertFileSet(writer.Files.Keys);
         Assert.DoesNotContain(writer.Files.Keys, path => Path.GetFileNameWithoutExtension(path) == StoredMetadataConstants.TableName);
     }
 
     [Fact]
-    public async Task FormatsTablesThroughTheFormatter()
+    public async Task WritesTableWithGeneratedColumnAndTriggers()
     {
         RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
-        string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
-        Assert.StartsWith("CREATE TABLE \"library_catalog\".\"book\"", book, StringComparison.Ordinal);
-        Assert.EndsWith(";" + Environment.NewLine, book, StringComparison.Ordinal);
+        GetExpectations(writer).AssertTableWithGeneratedColumnAndTriggers();
     }
 
     [Fact]
-    public async Task WritesTableIndexesStateTriggersAndCommentsInTableOrder()
+    public async Task WritesTableWithConstraintsIndexesTriggersAndComments()
     {
         RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
-        string rental = writer.Files[Path.Combine("LibraryActivity", "Tables", "active_rental.sql")];
-        AssertInOrder(rental,
-            "CREATE TABLE \"library_activity\".\"active_rental\"",
-            "CREATE INDEX \"idx_active_rental_patron_id\"",
-            "OWNER TO \"admin\";",
-            "TRIGGER \"tr_active_rental_after_insert\"",
-            "TRIGGER \"tr_active_rental_before_delete\"",
-            "COMMENT ON COLUMN \"library_activity\".\"active_rental\".\"really_active\" IS ");
-        string user = writer.Files[Path.Combine("LibraryIdentity", "Tables", "site_user.sql")];
-        AssertInOrder(user, "ENABLE ROW LEVEL SECURITY", "CREATE POLICY \"site_user_employee_only\"");
+        GetExpectations(writer).AssertTableWithConstraintsIndexesTriggersAndComments();
     }
 
     [Fact]
-    public async Task WritesViewsAndMaterializedViewsWithOwnersAndIndexes()
+    public async Task WritesTableWithRowLevelSecurityAndPolicies()
     {
         RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
-        string view = writer.Files[Path.Combine("LibraryActivity", "Views", "available_books.sql")];
-        AssertInOrder(view, "VIEW \"library_activity\".\"available_books\"",
-            "ALTER VIEW \"library_activity\".\"available_books\" OWNER TO \"admin\";");
-        string totals = writer.Files[Path.Combine("LibraryActivity", "MaterializedViews", "book_rental_totals.sql")];
-        AssertInOrder(totals, "CREATE MATERIALIZED VIEW \"library_activity\".\"book_rental_totals\"",
-            "ALTER MATERIALIZED VIEW \"library_activity\".\"book_rental_totals\" OWNER TO \"admin\";",
-            "CREATE UNIQUE INDEX \"idx_book_rental_totals_book_id\"");
+        GetExpectations(writer).AssertTableWithRowLevelSecurityAndPolicies();
+    }
+
+    [Fact]
+    public async Task WritesPartitionedTableAndPartition()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+
+        GetExpectations(writer).AssertPartitionedTableAndPartition();
+    }
+
+    [Fact]
+    public async Task WritesView()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+
+        GetExpectations(writer).AssertView();
+    }
+
+    [Fact]
+    public async Task WritesMaterializedViewWithIndex()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+
+        GetExpectations(writer).AssertMaterializedViewWithIndex();
     }
 
     [Fact]
@@ -94,12 +92,23 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     {
         RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
-        string function = writer.Files[Path.Combine("LibraryActivity", "Functions", "get_late_charge.sql")];
-        AssertInOrder(function, "FUNCTION \"library_activity\".\"get_late_charge\"",
-            "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT, NUMERIC)", "OWNER TO \"librarian\";");
-        string procedure = writer.Files[Path.Combine("LibraryActivity", "Procedures", "refresh_book_rental_totals.sql")];
-        AssertInOrder(procedure, "PROCEDURE \"library_activity\".\"refresh_book_rental_totals\"",
-            "ALTER PROCEDURE \"library_activity\".\"refresh_book_rental_totals\"()", "OWNER TO \"admin\";");
+        GetExpectations(writer).AssertRoutinesWithOwners();
+    }
+
+    [Fact]
+    public async Task WritesTypesWithOwnersAndComments()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+
+        GetExpectations(writer).AssertTypesWithOwnersAndComments();
+    }
+
+    [Fact]
+    public async Task WritesDomainSequenceAndCollationWithOwners()
+    {
+        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+
+        GetExpectations(writer).AssertDomainSequenceAndCollationWithOwners();
     }
 
     [Fact]
@@ -114,39 +123,8 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         });
 
         string functions = writer.Files[Path.Combine("LibraryActivity", "Functions", "get_late_charge.sql")];
-        AssertInOrder(functions, "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT)",
+        PgLibraryDownloadExpectations.AssertInOrder(functions, "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT)",
             "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT, NUMERIC)");
-    }
-
-    [Fact]
-    public async Task WritesTypesDomainsSequencesAndCollationsWithOwnersAndComments()
-    {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
-
-        AssertInOrder(writer.Files[Path.Combine("LibraryCatalog", "Types", "book_format.sql")],
-            "CREATE TYPE \"library_catalog\".\"book_format\" AS ENUM",
-            "ALTER TYPE \"library_catalog\".\"book_format\" OWNER TO \"admin\";",
-            "COMMENT ON TYPE \"library_catalog\".\"book_format\" IS ");
-        AssertInOrder(writer.Files[Path.Combine("LibraryCatalog", "Domains", "accession_code.sql")],
-            "CREATE DOMAIN \"library_catalog\".\"accession_code\"",
-            "ALTER DOMAIN \"library_catalog\".\"accession_code\" OWNER TO \"librarian\";");
-        AssertInOrder(writer.Files[Path.Combine("LibraryCatalog", "Sequences", "accession_number.sql")],
-            "CREATE SEQUENCE \"library_catalog\".\"accession_number\"",
-            "ALTER SEQUENCE \"library_catalog\".\"accession_number\" OWNER TO \"librarian\";");
-        AssertInOrder(writer.Files[Path.Combine("LibraryCatalog", "Collations", "catalog_title.sql")],
-            "CREATE COLLATION \"library_catalog\".\"catalog_title\"",
-            "ALTER COLLATION \"library_catalog\".\"catalog_title\" OWNER TO \"admin\";");
-    }
-
-    [Fact]
-    public async Task EmitsPostgresTableOptions()
-    {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
-
-        string partition = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure_2026.sql")];
-        Assert.Contains("PARTITION OF", partition, StringComparison.Ordinal);
-        string parent = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure.sql")];
-        Assert.Contains("PARTITION BY", parent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -184,15 +162,9 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         Assert.DoesNotContain("TABLESPACE", partitioned, StringComparison.Ordinal);
     }
 
-    private static void AssertInOrder(string text, params string[] fragments)
+    private static PgLibraryDownloadExpectations GetExpectations(RecordingFileWriter writer)
     {
-        int position = 0;
-        foreach (string fragment in fragments)
-        {
-            int index = text.IndexOf(fragment, position, StringComparison.Ordinal);
-            Assert.True(index >= 0, $"Expected '{fragment}' after position {position} in:{Environment.NewLine}{text}");
-            position = index + fragment.Length;
-        }
+        return new PgLibraryDownloadExpectations(path => writer.Files[path], PgLibraryDownloadVariant.ForMajorVersion(18));
     }
 
     private async Task<RecordingFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null)
