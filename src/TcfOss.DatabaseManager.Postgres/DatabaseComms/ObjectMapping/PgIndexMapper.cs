@@ -1,0 +1,218 @@
+using TcfOss.DatabaseManager.Core;
+using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
+using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
+
+namespace TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
+
+/// <summary>Maps index rows and deparsed definitions onto their owning relations.</summary>
+internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgObjectScope scope)
+{
+    private readonly PgConfig _config = config;
+    private readonly PgDbSnapshot _snapshot = snapshot;
+    private readonly PgObjectScope _scope = scope;
+    private readonly PgComponentNormalizer _componentNormalizer = new(config);
+    private readonly PgIndexNormalizer _indexNormalizer = new(new PgComponentNormalizer(config), new PgExpressionNormalizer(config, new PgComponentNormalizer(config)));
+    private readonly ConstructionHelper _helper = new(config, snapshot.SchemasById);
+
+    public PgTable MapTable(uint relationId, PgTable table)
+    {
+        var indexes = new DatabaseComponentDict<PgIndex>(_config.NameHandling);
+        IReadOnlyList<ConstraintEntity> constraints = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId) ?? [];
+        foreach ((uint indexId, CreateIndex? statement, PgIndex? index) in MapIndexes(relationId, table.Name))
+        {
+            ConstraintEntity? constraint = FindBackingConstraint(constraints, indexId);
+            if (constraint == null)
+            {
+                indexes.Add(index.Name, index);
+            }
+            else
+            {
+                table = AttachBackingIndex(table, constraint, statement, index);
+            }
+        }
+
+        return table with { Indexes = indexes };
+    }
+
+    public DatabaseComponentDict<PgIndex> MapMaterializedViewIndexes(uint relationId, ObjectIdentifier owner)
+    {
+        var indexes = new DatabaseComponentDict<PgIndex>(_config.NameHandling);
+        foreach ((uint _, CreateIndex _, PgIndex? index) in MapIndexes(relationId, owner))
+        {
+            indexes.Add(index.Name, index);
+        }
+        return indexes;
+    }
+
+    private IEnumerable<(uint IndexId, CreateIndex Statement, PgIndex Index)> MapIndexes(uint relationId, ObjectIdentifier owner)
+    {
+        IReadOnlyList<ConstraintEntity> constraints = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId) ?? [];
+        foreach (IndexEntity row in _snapshot.IndexesByRelationId.GetValueOrDefault(relationId) ?? [])
+        {
+            RelationEntity indexRelation = ConstructionHelper.GetRequired(_snapshot.RelationsById, row.IndexId, "index relation");
+            // A constraint's backing index is an implicit dependent of the constraint, which the
+            // scope excludes, but its storage options still belong to the managed constraint.
+            if (FindBackingConstraint(constraints, row.IndexId) == null
+                && !_scope.IsManaged(PgSystemTableIds.Relation, indexRelation.RelationId, indexRelation.SchemaId, indexRelation.Name))
+            {
+                continue;
+            }
+
+            CreateIndex statement = ParseIndex(indexRelation);
+            PgIndex index = NormalizeIndex(statement, owner);
+            if (indexRelation.RelationKind == RelationKind.PartitionedIndex && HasChildIndexes(row.IndexId))
+            {
+                index = index with { Only = false };
+            }
+            yield return (row.IndexId, statement, index);
+        }
+    }
+
+    private static ConstraintEntity? FindBackingConstraint(IReadOnlyList<ConstraintEntity> constraints, uint indexId)
+    {
+        return constraints.FirstOrDefault(candidate => candidate.IndexId == indexId
+            && candidate.ConstraintKind is ConstraintKind.PrimaryKey or ConstraintKind.Unique or ConstraintKind.Exclusion);
+    }
+
+    private bool HasChildIndexes(uint parentIndexId)
+    {
+        return _snapshot.RelationInheritancesByRelationId.Values
+            .SelectMany(inheritances => inheritances)
+            .Any(inheritance => inheritance.ParentRelationId == parentIndexId);
+    }
+
+    private PgTable AttachBackingIndex(
+        PgTable table,
+        ConstraintEntity constraint,
+        CreateIndex statement,
+        PgIndex index)
+    {
+        PgBackingIndex backingIndex = GetBackingIndexOptions(GetConstraintBackingIndex(table, constraint), statement, index);
+        Identifier constraintName = _helper.CreateIdentifier(constraint.Name);
+        return constraint.ConstraintKind switch
+        {
+            ConstraintKind.PrimaryKey when table.PrimaryKey is { } primary => table with
+            {
+                PrimaryKey = primary with { BackingIndex = backingIndex }
+            },
+            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(constraintName, out PgTableConstraint.Unique? unique) => table with
+            {
+                UniqueConstraints = table.UniqueConstraints.Map(existing => existing.Name == unique.Name
+                    ? unique with { BackingIndex = backingIndex }
+                    : existing)
+            },
+            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(constraintName, out PgTableConstraint.Exclusion? exclusion) => table with
+            {
+                Exclusions = table.Exclusions.Map(existing => existing.Name == exclusion.Name
+                    ? exclusion with { BackingIndex = backingIndex }
+                    : existing)
+            },
+            _ => table
+        };
+    }
+
+    private PgBackingIndex GetConstraintBackingIndex(PgTable table, ConstraintEntity constraint)
+    {
+        return constraint.ConstraintKind switch
+        {
+            ConstraintKind.PrimaryKey when table.PrimaryKey is { } primary => primary.BackingIndex,
+            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Unique? unique) => unique.BackingIndex,
+            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Exclusion? exclusion) => exclusion.BackingIndex,
+            _ => new PgBackingIndex()
+        };
+    }
+
+    private static PgBackingIndex GetBackingIndexOptions(PgBackingIndex backingIndex, CreateIndex statement, PgIndex index)
+    {
+        return backingIndex with
+        {
+            Tablespace = statement.PgOptions?.Tablespace == null ? null : index.Definition.Tablespace,
+            FillFactor = index.Definition.FillFactor,
+            Buffering = index.Definition.Buffering,
+            DeduplicateItems = index.Definition.DeduplicateItems
+        };
+    }
+
+    public void MapInheritedIndexes(DatabaseObjectDict<PgTable> tables)
+    {
+        var resolving = new HashSet<ObjectHandle>();
+        var resolved = new HashSet<ObjectHandle>();
+        foreach (ObjectHandle handle in tables.Keys)
+        {
+            Resolve(handle);
+        }
+
+        void Resolve(ObjectHandle handle)
+        {
+            if (resolved.Contains(handle))
+            {
+                return;
+            }
+
+            if (!resolving.Add(handle))
+            {
+                throw new InvalidOperationException($"Partition relationship cycle: {handle}-{string.Join(" -> ", resolving)}");
+            }
+
+            PgTable child = tables[handle];
+            if (child.PartitionOf is { } partition)
+            {
+                ObjectHandle parentHandle = ObjectHandle.Create(partition.Parent, _config.NameHandling);
+                if (!tables.TryGetValue(parentHandle, out _))
+                {
+                    throw new InvalidOperationException(
+                        $"Partition parent {partition.Parent} is absent while mapping inherited indexes.");
+                }
+
+                Resolve(parentHandle);
+                PgTable parent = tables[parentHandle];
+
+                var inheritedExpressionNormalizer = new PgPartitionResolver.InheritedExpressionNormalizer(
+                    _config,
+                    _componentNormalizer,
+                    parent.Name,
+                    child.Name);
+                (SqlValueList<PgInheritedIndex> inheritedIndexes, SqlValueList<PgInheritedConstraint> inheritedConstraints) =
+                    PgPartitionResolver.InheritIndexesAndConstraints(child, parent, inheritedExpressionNormalizer);
+                tables[handle] = child with
+                {
+                    InheritedIndexes = inheritedIndexes,
+                    InheritedConstraints = inheritedConstraints
+                };
+            }
+            resolving.Remove(handle);
+            resolved.Add(handle);
+        }
+    }
+
+    private PgIndex NormalizeIndex(CreateIndex statement, ObjectIdentifier table)
+    {
+        SourceRef source = new(0, 0, 0);
+        return _indexNormalizer.NormalizeIndex(
+            statement,
+            table,
+            BuiltInIndexMethod.Btree,
+            _config.ServerDefaults,
+            _config.NameHandling,
+            source,
+            (name, schema, _) =>
+            {
+                ObjectIdentifier id = ObjectIdentifier.FromIdentifier(name, schema, _config.QuoteStyle);
+                return new ObjectNameAndHandle(id, ObjectHandle.Create(id, _config.NameHandling));
+            });
+    }
+
+    private CreateIndex ParseIndex(RelationEntity indexRelation)
+    {
+        string definition = _snapshot.DeparsedRelationsByRelationId[indexRelation.RelationId].IndexDefinition!;
+        return (CreateIndex)_helper.ParseStatement(definition);
+    }
+}

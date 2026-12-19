@@ -140,15 +140,12 @@ public class PgTypeDefaultsResolver(
                     _ => throw new DefensiveGuardException("PostgreSQL type defaults", declaration.GetType())
                 };
             }
-            else if (_typeResolver.TypeIdentities.TryGetValue(handle, out PgTypeIdentity? identity))
+            else
             {
+                PgTypeIdentity identity = _typeResolver.TypeIdentities[handle];
                 metadata = identity.Owner == null
                     ? Variable(PgTypeAlignment.Double, PgColumnStorageMode.Extended)
                     : Resolve(new PgDataType.Custom(identity.Owner)) with { Collation = null, Default = null };
-            }
-            else
-            {
-                throw new DefensiveGuardException("PostgreSQL type identity", handle.ToString());
             }
             _metadata.Add(handle, metadata);
             return metadata;

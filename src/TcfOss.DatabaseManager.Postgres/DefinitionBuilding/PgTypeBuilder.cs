@@ -55,7 +55,7 @@ public class PgTypeBuilder(PgConfig config, ComponentNormalizer componentNormali
             case CreateType.PgShell:
                 throw new DefinitionException.UnresolvedShellType(name, source);
             default:
-                throw new DefinitionException("PostgreSQL type " + statement.GetType().Name, source);
+                throw new DefensiveGuardException(true, "PostgreSQL type statement", statement.GetType());
         }
     }
 

@@ -35,12 +35,6 @@ public class GenericConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
             differFormattingSettings = MergeDifferFormattingSettings(differFormattingSettings, rawConfig.DifferFormatting);
         }
 
-        AttributeDefaults attributeDefaults = new();
-        if (rawConfig.AttributeDefaults != null)
-        {
-            attributeDefaults = MergeAttributeDefaults(attributeDefaults, rawConfig.AttributeDefaults);
-        }
-
         return new GenericConfig
         {
             ProjectDirectory = projectDirectory,
@@ -50,7 +44,7 @@ public class GenericConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
             Schemas = schemaMappings,
             Formatting = rawConfig.Formatting ?? new(),
             DifferFormatting = differFormattingSettings,
-            AttributeDefaults = attributeDefaults,
+            AttributeDefaults = new GenericAttributeDefaults(),
             Logging = rawConfig.Logging,
             ValidationSettings = GetValidationSettings(),
             NormalizationSettings = viewNormalizationSettings,

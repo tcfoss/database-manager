@@ -103,7 +103,7 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
 
     private IEnumerable<string> GetSearchPath()
     {
-        return _config.SearchPath.Select(schema => Handle.GetNamePart(schema, _config.NameHandling))
+        return _config.SearchPath.Select(schema => schema.Name)
             .Where(schema => schema != "pg_temp");
     }
 
@@ -177,7 +177,7 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
             return new TypeInfo(customName, TypeKind.Domain, null, BaseType: baseType.BaseType ?? baseType);
         }
 
-        string kind = declaration switch
+        char kind = declaration switch
         {
             PgCustomType.Enumerated => TypeKind.Enum,
             PgCustomType.Range => TypeKind.Range,
@@ -210,6 +210,6 @@ internal sealed class PgOperatorClassResolver(PgConfig config, DatabaseObjectDic
         return s_builtInNames.TryGetValue(PgRoutineIdentityBuilder.NormalizeIdentityType(type), out SchemaQualifiedName name) ? name : null;
     }
 
-    private sealed record TypeInfo(SchemaQualifiedName? Name, string? Kind, string? Category,
+    private sealed record TypeInfo(SchemaQualifiedName? Name, char? Kind, char? Category,
         bool IsArray = false, bool IsCompositeArray = false, TypeInfo? BaseType = null);
 }

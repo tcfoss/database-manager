@@ -100,7 +100,7 @@ public class PgCommentResolutionManager(
     {
         bool isType = target.ObjectType.Kind is ObjectTypeKind.Type or ObjectTypeKind.Domain;
 
-        if (!isType && target.ObjectType.Kind is not (ObjectTypeKind.Table or ObjectTypeKind.View or ObjectTypeKind.Index or ObjectTypeKind.Sequence))
+        if (!isType && target.ObjectType.Kind is not (ObjectTypeKind.Table or ObjectTypeKind.View or ObjectTypeKind.MaterializedView or ObjectTypeKind.Index or ObjectTypeKind.Sequence))
         {
             throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "definition construction for COMMENT ON " + target.ObjectType.ToString(), source);
         }
@@ -119,6 +119,11 @@ public class PgCommentResolutionManager(
             if (target.ObjectType == PgCommentObjectType.View && _definition.Views.TryGetValue(candidate, out PgView? view))
             {
                 return new PgCommentTarget.DatabaseObject(PgCommentObjectType.View, view.Name);
+            }
+            if (target.ObjectType == PgCommentObjectType.MaterializedView
+                && _definition.MaterializedViews.TryGetValue(candidate, out PgMaterializedView? materializedView))
+            {
+                return new PgCommentTarget.DatabaseObject(PgCommentObjectType.MaterializedView, materializedView.Name);
             }
             if (target.ObjectType == PgCommentObjectType.Type
                 && _definition.CustomTypes.TryGetValue(typeCandidate, out PgCustomType? customType))

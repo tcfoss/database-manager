@@ -17,7 +17,10 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
     {
         PgCollation collation = BuildSingle("CREATE COLLATION german (LOCALE = 'de_DE.utf8')");
 
-        Assert.Equal(new PgCollation(collation.Name, PgCollationProvider.Libc, null, "de_DE.utf8", "de_DE.utf8"), collation);
+        Assert.Equal(new PgCollation(collation.Name, PgCollationProvider.Libc, null, "de_DE.utf8", "de_DE.utf8")
+        {
+            Owner = PgTestConfig.DefaultOwner
+        }, collation);
         Assert.Equal("german", collation.Name.Name);
         Assert.True(collation.Deterministic);
         Assert.Null(collation.Version);
@@ -153,6 +156,46 @@ public class PgCollationBuilderTests : PgDefinitionBuildingTestsBase
         builder.ProcessStatements([statement], GetSchema(), 1);
 
         Assert.Throws<SqlSyntaxException.SpecifiedMoreThanOnce>(builder.ToDefinition);
+    }
+
+    [Theory]
+    [InlineData("ALTER COLLATION german OWNER TO Writer; CREATE COLLATION german (LOCALE = 'de_DE')")]
+    [InlineData("CREATE COLLATION german (LOCALE = 'de_DE'); ALTER COLLATION public.german OWNER TO \"writer\"")]
+    public void Collations_ApplyDeclaredOwners(string sql)
+    {
+        PgCollation collation = BuildSingle(sql);
+
+        Assert.Equal(new Identifier("writer"), collation.Owner);
+        string emitted = Assert.IsType<PgAlterObjectOwner>(collation.ToAlterOwnerStatement(true)).ToSql();
+        Assert.Equal("ALTER COLLATION \"public\".\"german\" OWNER TO writer", emitted);
+        Assert.Equal(collation, BuildSingle($"CREATE COLLATION german (LOCALE = 'de_DE'); {emitted}"));
+    }
+
+    [Fact]
+    public void Collations_RejectOwnersOfUndeclaredCollations()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE german AS ENUM ('a');
+            ALTER COLLATION german OWNER TO writer
+            """), GetSchema(), 2);
+
+        var error = Assert.Throws<SqlSyntaxException.SelectIdentifierNotFound>(builder.ToDefinition);
+        Assert.Equal(2, error.ObjectSourceRef?.SourceId);
+    }
+
+    [Fact]
+    public void Collations_RejectDuplicateOwners()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE COLLATION german (LOCALE = 'de_DE');
+            ALTER COLLATION german OWNER TO writer;
+            ALTER COLLATION german OWNER TO reader
+            """), GetSchema(), 3);
+
+        var error = Assert.Throws<SqlSyntaxException.DuplicateObject>(builder.ToDefinition);
+        Assert.Equal(3, error.ObjectSourceRef?.SourceId);
     }
 
     private static PgCollation BuildSingle(string sql)

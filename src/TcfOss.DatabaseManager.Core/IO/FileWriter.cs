@@ -32,6 +32,11 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
         s_logRenamedExistingFile(_logger, filePath, newFilePath, null);
     }
 
+    public void CreateDirectory(string path)
+    {
+        Directory.CreateDirectory(path);
+    }
+
     public string? GetNextBackupExtension(string directory, string fileName)
     {
         string filePath = Path.Combine(directory, fileName);

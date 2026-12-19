@@ -6,4 +6,5 @@ public enum SqlDialect
     MySql,
     MariaDb,
     MsSql,
+    Postgres,
 }

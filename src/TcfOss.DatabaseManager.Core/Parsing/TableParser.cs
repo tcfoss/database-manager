@@ -1,3 +1,4 @@
+using System.Globalization;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
@@ -1169,7 +1170,7 @@ public class TableParser
             }
             state.Next();
             state.ExpectToken<Equal>();
-            uint fillFactor = ValueParser.ParseLiteralUInt(state);
+            uint fillFactor = state.Ms ? ValueParser.ParseLiteralUInt(state) : ParsePgIndexUInt(state);
             return new StatementIndexOption.FillFactor(fillFactor);
         }
 
@@ -1222,7 +1223,7 @@ public class TableParser
                     case "buffering" when builtIn == BuiltInIndexMethod.Gist:
                         state.Next();
                         state.ExpectToken<Equal>();
-                        return new StatementIndexOption.PgBuffering(state.ParseStringEnum<PgIndexBufferingMode>());
+                        return new StatementIndexOption.PgBuffering(ParsePgIndexBufferingMode(state));
                     case "deduplicate_items" when builtIn == BuiltInIndexMethod.Btree:
                         state.Next();
                         return new StatementIndexOption.PgDeduplicateItems(ParsePgIndexBoolean(state));
@@ -1235,11 +1236,11 @@ public class TableParser
                     case "gin_pending_list_limit" when builtIn == BuiltInIndexMethod.Gin:
                         state.Next();
                         state.ExpectToken<Equal>();
-                        return new StatementIndexOption.PgGinPendingListLimit(ValueParser.ParseLiteralUInt(state));
+                        return new StatementIndexOption.PgGinPendingListLimit(ParsePgIndexUInt(state));
                     case "pages_per_range" when builtIn == BuiltInIndexMethod.Brin:
                         state.Next();
                         state.ExpectToken<Equal>();
-                        return new StatementIndexOption.PgPagesPerRange(ValueParser.ParseLiteralUInt(state));
+                        return new StatementIndexOption.PgPagesPerRange(ParsePgIndexUInt(state));
                     case "buffering" or "deduplicate_items" or "fastupdate" or "autosummarize" or "gin_pending_list_limit" or "pages_per_range":
                         return null;
                 }
@@ -1253,6 +1254,35 @@ public class TableParser
         }
 
         return null;
+    }
+
+    // PostgreSQL stores reloption values as text, and pg_get_indexdef quotes any value that is not a plain identifier.
+    private static uint ParsePgIndexUInt(ParserState state)
+    {
+        if (state.Peek() is not StringLiteral literal)
+        {
+            return ValueParser.ParseLiteralUInt(state);
+        }
+        if (!uint.TryParse(literal.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint value))
+        {
+            throw ParserState.ExpectedCategoryException("literal_int", literal);
+        }
+        state.Next();
+        return value;
+    }
+
+    private static PgIndexBufferingMode ParsePgIndexBufferingMode(ParserState state)
+    {
+        if (state.Peek() is not StringLiteral literal)
+        {
+            return state.ParseStringEnum<PgIndexBufferingMode>();
+        }
+        if (!PgIndexBufferingMode.TryParse(literal.Value, out PgIndexBufferingMode? mode))
+        {
+            throw state.ExpectedException<PgIndexBufferingMode>(literal);
+        }
+        state.Next();
+        return mode;
     }
 
     private static bool? ParsePgIndexBoolean(ParserState state)

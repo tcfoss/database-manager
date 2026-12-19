@@ -1,10 +1,5 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <ItemGroup>
-    <ProjectReference Include="..\TcfOss.DatabaseManager.Core.Hosting\TcfOss.DatabaseManager.Core.Hosting.csproj" />
-    <ProjectReference Include="..\TcfOss.DatabaseManager.MsSql\TcfOss.DatabaseManager.MsSql.csproj" />
-  </ItemGroup>
-
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Description>Convenience startup, configuration loading, logging, and dependency-injection setup for the DatabaseManager SQL Server parsing and formatting provider.</Description>
@@ -12,5 +7,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TcfOss.DatabaseManager.Core.Hosting\TcfOss.DatabaseManager.Core.Hosting.csproj" />
+    <ProjectReference Include="..\TcfOss.DatabaseManager.MsSql\TcfOss.DatabaseManager.MsSql.csproj" />
+  </ItemGroup>
 
 </Project>

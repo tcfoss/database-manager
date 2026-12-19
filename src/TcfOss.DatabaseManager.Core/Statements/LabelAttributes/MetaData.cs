@@ -105,9 +105,10 @@ public sealed class MetaData : IEquatable<MetaData>
             {
                 spaceCount += s.Number;
             }
-            else if (components[i] is NonSql.Tabs t)
+            else
             {
-                int tabCount = t.Number;
+                // The backward scan above only admits spaces and tabs.
+                int tabCount = ((NonSql.Tabs)components[i]).Number;
                 if (spaceCount % spacesPerTab != 0)
                 {
                     spaceCount += spacesPerTab - (spaceCount % spacesPerTab);

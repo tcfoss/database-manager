@@ -184,10 +184,8 @@ public class FormatManager
             return false;
         }
 
-        private bool GetExpectingQualifiedColumn(FormatContext? topContext)
+        private bool GetExpectingQualifiedColumn(FormatContext topContext)
         {
-            topContext ??= _manager._contextStack.Peek();
-
             if (topContext == FormatContext.SelectItem
                 || topContext == FormatContext.JoinCondition
                 || topContext == FormatContext.WhereClause

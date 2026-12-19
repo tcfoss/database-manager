@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
@@ -17,6 +18,7 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DefinitionBuilding;
@@ -1041,7 +1043,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         {
             QuoteStyle = QuoteStyle.Ansi,
             Formatting = new DifferFormattingSettings(),
-            AttributeDefaults = new AttributeDefaults(),
+            AttributeDefaults = new PgAttributeDefaults(),
         };
 
         Dictionary<ObjectHandle, DbObjectNode> nodeMap = resolver.ConstructNodeMap([caller, helper, items, mood], definition,
@@ -1593,6 +1595,27 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         Assert.Collection(view.GetReferencedItems(CreateDependencyContext(definition, ObjectNameFilters.AnyObject)),
             reference => AssertResolved(reference, ItemType.View, "public.item_view", "item_view"),
             reference => AssertResolved(reference, ItemType.View, "public.item_snapshot", "item_snapshot"));
+    }
+
+    [Fact]
+    public void ResolveType_IgnoresTypeIdentitiesWhoseCustomTypeIsNotDeclared()
+    {
+        var definition = new PgDefinition
+        {
+            TypeIdentities = new DatabaseObjectDict<PgTypeIdentity>(NameHandling.Postgres)
+            {
+                {
+                    new ObjectHandle("catalog", "public", "dangling", PgNameScopes.Type),
+                    new PgTypeIdentity(ObjectIdentifier.FromStrings("catalog", "public", "dangling"),
+                        new PgDataType.Custom(ObjectIdentifier.FromStrings("catalog", "public", "missing")))
+                }
+            }
+        };
+
+        IHaveObjects objects = definition;
+
+        Assert.Null(objects.ResolveType(new ObjectName(new Identifier("dangling")), [new ObjectHandle("catalog", "public", "dangling")],
+            NameHandling.Postgres));
     }
 
     public static TheoryData<string> CatalogOnlyTypeNames()

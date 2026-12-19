@@ -201,8 +201,8 @@ public class PgCollationReferenceTests : PgDefinitionBuildingTestsBase
         var formatManager = new DifferFormatManager
         {
             QuoteStyle = QuoteStyle.Ansi,
-            Formatting = new TcfOss.DatabaseManager.Core.Configuration.DifferFormattingSettings(),
-            AttributeDefaults = new TcfOss.DatabaseManager.Core.Configuration.AttributeDefaults()
+            Formatting = new Core.Configuration.DifferFormattingSettings(),
+            AttributeDefaults = new Core.Configuration.PgAttributeDefaults()
         };
         Dictionary<ObjectHandle, DbObjectNode> nodeMap = resolver.ConstructNodeMap(
             [view, collation], definition, new PseudoTableSet(GetSchema(), []),

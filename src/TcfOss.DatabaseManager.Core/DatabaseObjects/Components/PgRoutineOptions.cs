@@ -17,6 +17,7 @@ public abstract record PgRoutineOptions(Identifier Language)
     {
         public PgRoutineVolatility Volatility { get; init; } = PgRoutineVolatility.Volatile;
         public bool Strict { get; init; }
+        public bool Leakproof { get; init; }
         public PgRoutineParallel Parallel { get; init; } = PgRoutineParallel.Unsafe;
 
         public override SqlValueList<PgStatementRoutineOption> ToStatementOptions()
@@ -31,6 +32,10 @@ public abstract record PgRoutineOptions(Identifier Language)
                 new PgStatementRoutineOption.Parallel(Parallel),
                 new PgStatementRoutineOption.Cost(new Value.Number(Cost.ToString("R", CultureInfo.InvariantCulture), false))
             ];
+            if (Leakproof)
+            {
+                options.Add(new PgStatementRoutineOption.Leakproof());
+            }
             if (Rows > 0)
             {
                 options.Add(new PgStatementRoutineOption.Rows(new Value.Number(Rows.ToString("R", CultureInfo.InvariantCulture), false)));

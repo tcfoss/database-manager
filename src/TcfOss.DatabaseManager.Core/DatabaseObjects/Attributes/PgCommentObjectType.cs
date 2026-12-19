@@ -4,6 +4,7 @@ namespace TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 
 [StringEnum("TABLE")]
 [StringEnum("VIEW")]
+[StringEnum("MATERIALIZED VIEW")]
 [StringEnum("INDEX")]
 [StringEnum("TYPE")]
 [StringEnum("DOMAIN")]

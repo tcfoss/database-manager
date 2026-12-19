@@ -4,7 +4,6 @@ using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
-using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
@@ -145,55 +144,17 @@ public class ConfigLoaderTests
         Assert.True(config.Formatting.SelectItemPrefixWithObject);
     }
 
-    [Theory]
-    [InlineData(null, "ENABLE")]
-    [InlineData("ENABLE", "ENABLE")]
-    [InlineData("DISABLE", "DISABLE")]
-    public void AtributeDefaults_EventEnabledStatus(string? given, string expected)
-    {
-        EventEnabledStatus? givenStatus = null;
-        if (given != null)
-        {
-            givenStatus = EventEnabledStatus.Parse(given);
-        }
-        EventEnabledStatus expectedStatus = EventEnabledStatus.Parse(expected);
-
-        var rawConfig = TestDataRawConfig.MyTestRawConfig;
-        rawConfig.AttributeDefaults = new ConfigParsing.AttributeDefaults() { EventEnabledStatus = givenStatus };
-
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []);
-
-        Assert.Equal(expectedStatus, config.AttributeDefaults.EventEnabledStatus);
-    }
-
     [Fact]
-    public void AttributeDefaults_MergingOverridesPreservesTargetOnlySettings()
+    public void GenericConfig_IgnoresProviderAttributeDefaults()
     {
-        var defaults = new AttributeDefaults
-        {
-            GeneratedColumnMode = GenerationMode.Stored,
-            PgFunctionVolatility = PgRoutineVolatility.Immutable,
-            PgFunctionStrict = true,
-            PgFunctionParallel = PgRoutineParallel.Safe,
-            PgFunctionCost = 25,
-            PgNativeFunctionCost = 2,
-            PgFunctionRows = 50
-        };
-        var overrides = new ConfigParsing.AttributeDefaults
+        var rawConfig = TestDataRawConfig.MyTestRawConfig;
+        rawConfig.AttributeDefaults = new ConfigParsing.AttributeDefaults
         {
             ForeignKeyOnUpdate = ConfigParsing.Attributes.ReferentialAction.Cascade
         };
 
-        AttributeDefaults merged = AttributeDefaultsMerger.Merge(defaults, overrides);
+        var config = new GenericConfigLoader(NullLogger.Instance).LoadConfig("/home/username/database", rawConfig, []);
 
-        Assert.Equal(defaults with { ForeignKeyOnUpdate = ReferentialAction.Cascade }, merged);
-    }
-
-    private sealed class AttributeDefaultsMerger() : GenericConfigLoader(NullLogger.Instance)
-    {
-        public static AttributeDefaults Merge(AttributeDefaults defaults, ConfigParsing.AttributeDefaults overrides)
-        {
-            return MergeAttributeDefaults(defaults, overrides);
-        }
+        Assert.IsType<GenericAttributeDefaults>(config.AttributeDefaults);
     }
 }

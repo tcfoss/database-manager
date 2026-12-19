@@ -73,9 +73,10 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
         {
             OutputColumns = output,
             DeclaredColumns = declaredColumns,
-            AccessMethod = componentNormalizer.NormalizeSingleIdentifier(statement.AccessMethod ?? config.ServerDefaults.TableAccessMethod),
+            AccessMethod = componentNormalizer.NormalizeSingleIdentifier(statement.AccessMethod
+                ?? PgStorageDefaults.GetMaterializedViewAccessMethod(config.ServerDefaults)),
             Tablespace = componentNormalizer.NormalizeSingleIdentifier(statement.Tablespace
-                ?? config.ServerDefaults.Tablespace ?? config.ServerDefaults.CatalogTablespace),
+                ?? PgStorageDefaults.GetMaterializedViewTablespace(config.ServerDefaults)),
             StorageParameters = [.. storageParameters.Values],
             WithData = statement.WithData ?? true
         };
@@ -213,7 +214,7 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
     private Select NormalizeQuery(ObjectIdentifier name, SqlValueList<Identifier> outputColumns, Select comparisonBody,
         IEnumerable<PseudoTable> relations, SourceRef source, PseudoTable? recursiveSource = null)
     {
-        string[] searchPath = [.. config.SearchPath.Select(schema => Handle.GetNamePart(schema, config.NameHandling))];
+        string[] searchPath = [.. config.SearchPath.Select(schema => schema.Name)];
 
         var context = new PseudoTableSet(name.Schema, relations, searchPath: searchPath);
         if (recursiveSource != null)

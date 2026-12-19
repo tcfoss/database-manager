@@ -89,7 +89,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             Unique = unique,
             Method = method,
             Tablespace = _componentNormalizer.NormalizeSingleIdentifier(pgOptions?.Tablespace
-                ?? serverDefaults.Tablespace ?? serverDefaults.CatalogTablespace),
+                ?? PgStorageDefaults.GetIndexTablespace(serverDefaults)),
             NullsNotDistinct = pgOptions?.NullsDistinct == false,
             FillFactor = storage.FillFactor,
             Buffering = storage.Buffering,

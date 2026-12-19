@@ -19,6 +19,9 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
             TableAccessMethod = new Identifier("heap"),
             CatalogTablespace = new Identifier("pg_default"),
             Tablespace = null,
+            DatabaseEncoding = "UTF8",
+            DatabaseCollation = "C",
+            DatabaseCharacterType = "C",
             OperatorClasses = s_operatorClasses
         };
     }
@@ -68,6 +71,6 @@ public partial class FallbackDatabaseDefaultLoader(ILogger logger)
         }
     }
 
-    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (64-bit values passed by value, heap table access method, pg_default catalog tablespace, no default_tablespace override, and a subset of built-in operator classes). These may not match the actual server defaults.")]
+    [LoggerMessage(EventId = 1, Level = LogLevel.Warning, Message = "Using fallback PostgreSQL defaults (64-bit values passed by value, heap table access method, pg_default catalog tablespace, no default_tablespace override, UTF8 encoding, C locale, and a subset of built-in operator classes). These may not match the actual server defaults.")]
     private static partial void s_logUsingFallbackDatabaseDefaults(ILogger logger);
 }

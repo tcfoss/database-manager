@@ -1,10 +1,13 @@
 """Database containers."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 import shutil
 import tempfile
 from pathlib import Path
 import time
+
+import attrs
 
 import docker
 from docker.models.containers import Container
@@ -18,6 +21,14 @@ _DB_TIMEOUT = 60
 _DOCKER_IP_ADDRESS = "172.17.0.1"  # Default Docker bridge IP address
 
 type QueryParams = tuple[object, ...] | dict[str, object]
+
+
+@attrs.frozen
+class QueryResult:
+    """Rows plus each result column's name and driver type code."""
+
+    columns: list[tuple[str, object]]
+    rows: list[tuple[object, ...]]
 
 
 class DbContainerBase(ABC):
@@ -145,6 +156,12 @@ class DbContainerBase(ABC):
     @abstractmethod
     def query(self, sql: str, params: QueryParams | None = None) -> list[tuple[object, ...]]:
         """Execute a query on the database and return raw results."""
+
+    def query_in_transaction(
+        self, setup: Sequence[str], sql: str, params: QueryParams | None = None
+    ) -> QueryResult:
+        """Run setup statements and a query in one transaction, then roll it back."""
+        raise NotImplementedError(f"{type(self).__name__} does not support transactional queries")
 
 
 class MySqlContainer(DbContainerBase):
@@ -330,3 +347,18 @@ class PostgresContainer(DbContainerBase):
         with self._con.cursor() as cur:
             cur.execute(sql, params)  # type: ignore
             return cur.fetchall()
+
+    def query_in_transaction(
+        self, setup: Sequence[str], sql: str, params: QueryParams | None = None
+    ) -> QueryResult:
+        if not self._con:
+            raise RuntimeError("Not connected to the database.")
+
+        with self._con.transaction(force_rollback=True), self._con.cursor() as cur:
+            for statement in setup:
+                cur.execute(statement)  # type: ignore
+            cur.execute(sql, params)  # type: ignore
+            columns: list[tuple[str, object]] = [
+                (column.name, column.type_code) for column in cur.description or []
+            ]
+            return QueryResult(columns, cur.fetchall())

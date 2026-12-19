@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Lexing.Tokens;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 
 namespace TcfOss.DatabaseManager.Core.Tests.ParserTests;
 
@@ -135,5 +136,16 @@ public class ControlFlowParserTests : ParserTestsBase<GenericLexer, Parser>
         Statement statement = Assert.IsType<Statement>(ParseStatement(sql), exactMatch: false);
         Assert.IsType(expectedType, statement);
         Assert.Equal(statement, ParseStatement(statement.ToSql()));
+    }
+
+    [Theory]
+    [InlineData("WORK")]
+    [InlineData("TRANSACTION")]
+    [InlineData("TRAN")]
+    public void ParseRequiredTransactionNoun_AcceptsEveryNoun(string sql)
+    {
+        TransactionNoun noun = new Parser().ControlFlowParser.ParseRequiredTransactionNoun(GetState(sql));
+
+        Assert.Equal(TransactionNoun.Parse(sql), noun);
     }
 }

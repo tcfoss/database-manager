@@ -259,6 +259,8 @@ public class ReferencedItemsTests
     [InlineData("a REGEXP 'pattern'")]
     [InlineData("a RLIKE 'pattern'")]
     [InlineData("a IN (1, 2, 3)")]
+    [InlineData("TRIM(a)")]
+    [InlineData("TRIM(LEADING 'x' FROM a)")]
     public void VariousSimpleOneComponentExpressions(string sql)
     {
         var expr = ParseExpression(sql);
@@ -283,6 +285,8 @@ public class ReferencedItemsTests
     [InlineData("a RLIKE b")]
     [InlineData("a IN (b, 'c', 'd')")]
     [InlineData("EXISTS (SELECT b FROM a)")]
+    [InlineData("TRIM(b FROM a)")]
+    [InlineData("TRIM(a, b)")]
     public void VariousSimpleTwoComponentExpressions(string sql)
     {
         var expr = ParseExpression(sql);
@@ -1437,6 +1441,95 @@ public class ReferencedItemsTests
                 Assert.Equal("missing_type", item.N());
                 Assert.Null(item.ObjectHandle);
             });
+    }
+
+    [Theory]
+    [InlineData(ItemType.Event, ObjectNameFilters.Event, true)]
+    [InlineData(ItemType.UnanalyzedContent, ObjectNameFilters.UnanalyzedContent, true)]
+    [InlineData(ItemType.Event, ObjectNameFilters.AnyColumn, false)]
+    public void ResolvedObjectRefs_AreReportedOnlyWhenTheirTypeIsFiltered(ItemType type, ObjectNameFilters filters,
+        bool reported)
+    {
+        var manager = new ReferencedItemsManager { Filters = filters };
+
+        ItemRef? reference = manager.CreateResolvedObjectRef(type, new ObjectName(new Identifier("item")), null);
+
+        Assert.Equal(reported, reference != null);
+    }
+
+    [Fact]
+    public void CollationRefs_WithoutDefinition_AreNotReported()
+    {
+        var manager = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+
+        Assert.Null(manager.CreateCollationRef(new ObjectName(new Identifier("some_collation"))));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RoutineRefs_WithoutArguments_BindTheSoleVisibleOverload(bool procedureOnly)
+    {
+        var schema = new SchemaIdentifier("myschema", new CatalogIdentifier("def"));
+        ObjectHandle handle = ObjectHandle.Create([new Identifier("routine")], schema, NameHandling.None);
+        var manager = new ReferencedItemsManager
+        {
+            Filters = ObjectNameFilters.All,
+            Definition = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType> { [handle] = ObjectType.Procedure }),
+            ActiveSchema = schema,
+        };
+        var name = new ObjectName(new Identifier("routine"));
+
+        ItemRef? reference = procedureOnly ? manager.CreateProcedureRef(name) : manager.CreateFunctionOrProcRef(name);
+
+        Assert.NotNull(reference);
+        Assert.Equal(ItemType.Procedure, reference.Type);
+        Assert.Equal(handle, reference.ObjectHandle);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScopedParameters_AreAddressableByOrdinalWhetherOrNotNamed(bool named)
+    {
+        var manager = new ReferencedItemsManager { NameHandling = NameHandling.Postgres, Filters = ObjectNameFilters.All };
+        var name = new Identifier("p_value");
+        using ReferencedItemsManager.LocalScope scope = manager.EnterLocalScope();
+
+        manager.AddScopedParameter(named ? name : null, 1);
+
+        var positional = Assert.IsType<ItemRef.PositionalParameterRef>(manager.CreateParameterRef(new PositionalParameter(1)));
+        Assert.Equal(ItemType.Parameter, positional.Type);
+        Assert.Equal(named ? "p_value" : "$1", positional.LocalBinding?.Name.Name);
+        ItemType? namedType = manager.CreateItemRef(new SingleIdentifier(name))?.Type;
+        Assert.Equal(named ? ItemType.Parameter : ItemType.Unknown, namedType);
+    }
+
+    [Fact]
+    public void LocalTargetRefs_EmptyManuallyConstructedTarget_IsUnknown()
+    {
+        var manager = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
+        using ReferencedItemsManager.LocalScope scope = manager.EnterLocalScope();
+        manager.AddScopedLocal(new Identifier("value"));
+
+        var reference = Assert.IsType<ItemRef.LocalTargetRef>(
+            Assert.Single(manager.GetLocalTargetReferences([new ObjectName([])])));
+
+        Assert.Equal(ItemType.Unknown, reference.Type);
+        Assert.Null(reference.LocalBinding);
+    }
+
+    [Fact]
+    public void SimpleObjectProvider_ResolvesNamesInTheActiveSchema()
+    {
+        var schema = new SchemaIdentifier("myschema", new CatalogIdentifier("def"));
+        var provider = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType>
+        {
+            [ObjectHandle.Create([new Identifier("items")], schema, NameHandling.None)] = ObjectType.Table,
+        });
+
+        Assert.Equal(ObjectType.Table, provider.GetObjectType([new Identifier("items")], schema, NameHandling.None));
+        Assert.Null(provider.GetObjectType([new Identifier("missing")], schema, NameHandling.None));
     }
 
     // ===== Parse helpers =====

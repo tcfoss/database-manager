@@ -250,6 +250,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         SqlValueList<PgRoutineSetting> settings = [];
         PgRoutineVolatility volatility = Config.AttributeDefaults.PgFunctionVolatility;
         bool strict = Config.AttributeDefaults.PgFunctionStrict;
+        bool leakproof = false;
         PgRoutineParallel parallel = Config.AttributeDefaults.PgFunctionParallel;
         float? cost = null;
         float? rows = null;
@@ -285,6 +286,9 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                         case PgStatementRoutineOption.NullHandling nullHandling:
                             strict = nullHandling.Mode != PgRoutineNullHandling.CalledOnNullInput;
                             break;
+                        case PgStatementRoutineOption.Leakproof:
+                            leakproof = true;
+                            break;
                         case PgStatementRoutineOption.Parallel parallelOption:
                             parallel = parallelOption.Mode;
                             break;
@@ -318,6 +322,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             Settings = settings,
             Volatility = volatility,
             Strict = strict,
+            Leakproof = leakproof,
             Parallel = parallel
         };
     }
@@ -454,8 +459,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ApplyPolicies(definition);
         _declarativeAlters.Apply(definition);
         ApplyRoutineOwners(definition, routineReferenceResolver);
+        List<SourcedException> errors =
+            new PgOwnerPolicy(Config, SourceManager, _declarativeAlters.SequenceOwnerSources).Apply(definition);
         ApplyComments(definition, routineReferenceResolver);
-        List<SourcedException> errors = ValidateDefinition(definition);
+        errors.AddRange(ValidateDefinition(definition));
         if (errors.Count != 0)
         {
             throw new ValidationExceptionSet(errors);
@@ -532,7 +539,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         var functions = new DatabaseObjectDict<PgStoredFunction>(Config.NameHandling);
         var procedures = new DatabaseObjectDict<PgStoredProcedure>(Config.NameHandling);
         var registered = new Dictionary<ObjectHandle, (int Order, SourceRef Source)>();
-        string[] searchPath = [.. Config.SearchPath.Select(schema => Handle.GetNamePart(schema, Config.NameHandling))];
+        string[] searchPath = [.. Config.SearchPath.Select(schema => schema.Name)];
 
         foreach ((Declaration<CreateFunction> declaration, int order) in _functions)
         {

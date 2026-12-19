@@ -3,7 +3,13 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 
 namespace TcfOss.DatabaseManager.Core.Configuration;
 
-public record AttributeDefaults
+public abstract record AttributeDefaults;
+
+public sealed record GenericAttributeDefaults : AttributeDefaults;
+
+public sealed record MsAttributeDefaults : AttributeDefaults;
+
+public record MyAttributeDefaults : AttributeDefaults
 {
     public MySqlNumericAttribute? NumericAttribute { get; init; } = MySqlNumericAttribute.Signed;
 
@@ -29,6 +35,25 @@ public record AttributeDefaults
     public ReferentialAction? ForeignKeyOnDelete { get; init; } = ReferentialAction.Restrict;
 
     public BuiltInIndexMethod IndexMethod { get; init; } = BuiltInIndexMethod.Btree;
+
+    public SqlDataRelation? FunctionDataRelation { get; init; } = SqlDataRelation.ContainsSql;
+    public SqlDataRelation? ProcedureDataRelation { get; init; } = SqlDataRelation.ContainsSql;
+
+    public SecurityContext FunctionSecurityContext { get; init; } = SecurityContext.Definer;
+    public SecurityContext ProcedureSecurityContext { get; init; } = SecurityContext.Definer;
+    public SecurityContext ViewSecurityContext { get; init; } = SecurityContext.Definer;
+
+    public RoutineParameterDirection? FunctionParameterDirection { get; init; } = RoutineParameterDirection.In;
+    public RoutineParameterDirection? ProcedureParameterDirection { get; init; } = RoutineParameterDirection.In;
+
+    public EventEnabledStatus EventEnabledStatus { get; init; } = EventEnabledStatus.Enable;
+}
+
+public record PgAttributeDefaults : AttributeDefaults
+{
+    public BuiltInIndexMethod IndexMethod { get; init; } = BuiltInIndexMethod.Btree;
+    public ReferentialAction? ForeignKeyOnUpdate { get; init; } = ReferentialAction.NoAction;
+    public ReferentialAction? ForeignKeyOnDelete { get; init; } = ReferentialAction.NoAction;
     public GenerationMode GeneratedColumnMode { get; init; } = GenerationMode.Virtual;
 
     public PgRoutineVolatility PgFunctionVolatility { get; init; } = PgRoutineVolatility.Volatile;
@@ -47,6 +72,4 @@ public record AttributeDefaults
 
     public RoutineParameterDirection? FunctionParameterDirection { get; init; } = RoutineParameterDirection.In;
     public RoutineParameterDirection? ProcedureParameterDirection { get; init; } = RoutineParameterDirection.In;
-
-    public EventEnabledStatus EventEnabledStatus { get; init; } = EventEnabledStatus.Enable;
 }

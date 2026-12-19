@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects;
@@ -26,6 +27,8 @@ public sealed record PgCollation(
 
     /// <summary>The declared collation version, or <see langword="null"/> to let the server record the provider's version.</summary>
     public string? Version { get; init; }
+
+    public Identifier? Owner { get; init; }
 
     public ObjectHandle GetHandle(NameHandling nameHandling)
     {
@@ -67,6 +70,13 @@ public sealed record PgCollation(
             options.Add(new PgStatementCollationOption.Version(Version));
         }
         return new CreateCollation.Defined(Name.ToObjectName(includeSchema ? 2 : 1), options);
+    }
+
+    public PgAlterObjectOwner? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new PgAlterObjectOwner(Name.ToObjectName(includeSchema ? 2 : 1), PgOwnerObjectKind.Collation, new Account.Identity(owner))
+            : null;
     }
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)

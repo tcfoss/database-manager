@@ -19,6 +19,10 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
     private readonly PgConfig _config = config;
     private readonly INormalizeComponents _normalizer = normalizer;
     private readonly List<PendingTargetedDeclaration<Operation>> _alters = [];
+    private readonly Dictionary<ObjectHandle, SourceRef> _sequenceOwnerSources = [];
+
+    /// <summary>The sources of explicit sequence owners, available after <see cref="Apply"/>.</summary>
+    public IReadOnlyDictionary<ObjectHandle, SourceRef> SequenceOwnerSources => _sequenceOwnerSources;
 
     public void Add(AlterTable statement, SchemaIdentifier schema, SourceRef source,
         List<PendingTargetedDeclaration<StatementTableConstraint.PgUsingIndex>> adoptions)
@@ -69,6 +73,7 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
                     { Kind: PgOwnerObjectKind.ValueKind.View } => TargetKind.View,
                     { Kind: PgOwnerObjectKind.ValueKind.Type } => TargetKind.Type,
                     { Kind: PgOwnerObjectKind.ValueKind.Domain } => TargetKind.Domain,
+                    { Kind: PgOwnerObjectKind.ValueKind.Collation } => TargetKind.Collation,
                     _ => throw new DefensiveGuardException("PostgreSQL owner object kind", alter.Kind.ToString())
                 }, role),
             _ => throw Unsupported(statement, source)
@@ -87,7 +92,6 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
 
     public void Apply(PgDefinition definition)
     {
-        var ownedSequences = new List<(PgSequence Sequence, ObjectIdentifier Table, SourceRef Source)>();
         foreach ((ObjectName target, SchemaIdentifier schema, Operation operation, SourceRef source) in _alters)
         {
             TargetKind kind = operation is Operation.Owner ownership ? ownership.Kind : TargetKind.Table;
@@ -98,11 +102,7 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
                     ApplyOwner(definition, handle, owner, source);
                     if (owner.Kind == TargetKind.Sequence)
                     {
-                        PgSequence sequence = definition.Sequences[handle];
-                        if (sequence.OwnedBy is { } column)
-                        {
-                            ownedSequences.Add((sequence, column.Table, source));
-                        }
+                        _sequenceOwnerSources.Add(handle, source);
                     }
                     break;
                 case Operation.ReplicaIdentity identity:
@@ -116,14 +116,6 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
                 case Operation.RowSecurity security:
                     definition.Tables[handle] = ApplyRowSecurity(definition.Tables[handle], handle, security.Mode, source);
                     break;
-            }
-        }
-        foreach ((PgSequence sequence, ObjectIdentifier table, SourceRef source) in ownedSequences)
-        {
-            if (definition.Tables[ObjectHandle.Create(table, _config.NameHandling)].Owner is { } tableOwner
-                && tableOwner != sequence.Owner)
-            {
-                throw new DefinitionException.ConflictingOwnedSequenceOwner(sequence.Name, table, source);
             }
         }
     }
@@ -146,7 +138,15 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
         bool isType = kind is TargetKind.Type or TargetKind.Domain;
         foreach (ObjectHandle candidate in config.GetCandidateHandles(target, schema))
         {
-            if (isType)
+            if (kind == TargetKind.Collation)
+            {
+                ObjectHandle collation = candidate with { NameScope = PgNameScopes.Collation };
+                if (definition.Collations.ContainsKey(collation))
+                {
+                    return collation;
+                }
+            }
+            else if (isType)
             {
                 ObjectHandle type = candidate with { NameScope = PgNameScopes.Type };
                 if (definition.CustomTypes.TryGetValue(type, out PgCustomType? declaration)
@@ -194,6 +194,7 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
             TargetKind.View => definition.Views[handle].Owner,
             TargetKind.MaterializedView => definition.MaterializedViews[handle].Owner,
             TargetKind.Sequence => definition.Sequences[handle].Owner,
+            TargetKind.Collation => definition.Collations[handle].Owner,
             _ => definition.CustomTypes[handle].Owner
         };
         RequireUnset(previous != null, "OWNER TO", handle, source);
@@ -211,6 +212,9 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
             case TargetKind.Sequence:
                 definition.Sequences[handle] = definition.Sequences[handle] with { Owner = owner };
                 break;
+            case TargetKind.Collation:
+                definition.Collations[handle] = definition.Collations[handle] with { Owner = owner };
+                break;
             default:
                 definition.CustomTypes[handle] = definition.CustomTypes[handle] with { Owner = owner };
                 break;
@@ -227,7 +231,16 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
         {
             Source = name.Source
         };
-        Identifier normalized = normalizer.NormalizeSingleIdentifier(identifier, IdentifierQuotationHandling.OnlyIfSpecial);
+        return NormalizeNamedRole(identifier, normalizer);
+    }
+
+    /// <summary>
+    /// Normalizes a role name so source declarations, configuration, and catalog role names compare equal.
+    /// Returns null for names that PostgreSQL treats as PUBLIC or rejects as reserved.
+    /// </summary>
+    internal static Identifier? NormalizeNamedRole(Identifier role, INormalizeComponents normalizer)
+    {
+        Identifier normalized = normalizer.NormalizeSingleIdentifier(role, IdentifierQuotationHandling.OnlyIfSpecial);
         return normalized.Name is "" or "public" or "none" ? null : normalized;
     }
 
@@ -318,7 +331,8 @@ internal sealed class PgDeclarativeAlterBuilder(PgConfig config, INormalizeCompo
         MaterializedView,
         Sequence,
         Type,
-        Domain
+        Domain,
+        Collation
     }
 
     private closed record Operation

@@ -4,6 +4,7 @@ using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DataStructures.ValueCollections;
@@ -20,6 +21,14 @@ public static class PgRoutineIdentityBuilder
         return ObjectHandle.Create(name, NameHandling.None, parameters: GetSignature(parameters
             .Where(parameter => parameter.Direction != RoutineParameterDirection.Out)
             .Select(parameter => parameter.DataType)));
+    }
+
+    /// <summary>Creates a reference whose argument list selects the routine by its input types.</summary>
+    public static PgRoutineReference CreateReference(ObjectIdentifier name, SqlValueList<RoutineParameter.Postgres> parameters,
+        bool includeSchema, RoutineParameterDirection? mode)
+    {
+        return new PgRoutineReference(name.ToObjectName(includeSchema ? 2 : 1),
+            GetInputTypes(parameters).Map<StatementRoutineParameter>(type => new StatementRoutineParameter.General(null, type, mode, null)));
     }
 
     public static ValueArray<string> GetSignature(IEnumerable<DataType> inputTypes)

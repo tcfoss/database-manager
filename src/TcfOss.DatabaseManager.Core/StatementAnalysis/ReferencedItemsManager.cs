@@ -75,7 +75,7 @@ public partial class ReferencedItemsManager
             PseudoTableType.View => ItemType.View,
             PseudoTableType.CommonTableExpression => ItemType.DerivedTable,
             PseudoTableType.DerivedTable => ItemType.DerivedTable,
-            _ => ItemType.Unknown,
+            _ => throw new DefensiveGuardException("pseudo-table type", type.ToString()),
         };
     }
 
@@ -87,7 +87,7 @@ public partial class ReferencedItemsManager
             PseudoTableType.View => ItemType.ViewColumn,
             PseudoTableType.CommonTableExpression => ItemType.DerivedColumn,
             PseudoTableType.DerivedTable => ItemType.DerivedColumn,
-            _ => ItemType.Unknown,
+            _ => throw new DefensiveGuardException("pseudo-table type", type.ToString()),
         };
     }
 
@@ -218,7 +218,7 @@ public partial class ReferencedItemsManager
                 {
                     ItemType colType = PseudoTableTypeToColumnItemRefType(items[0].SourceType);
 
-                    if (colType != ItemType.Unknown && items[0].SourceIdentifier != null)
+                    if (items[0].SourceIdentifier != null)
                     {
                         ObjectIdentifier tableIdentifier = items[0].SourceIdentifier!;
                         columnIdentifier = new ColumnIdentifier(GetReferenceName(identifiers.Last()), tableIdentifier);

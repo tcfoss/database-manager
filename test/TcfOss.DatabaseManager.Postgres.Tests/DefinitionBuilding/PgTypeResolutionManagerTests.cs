@@ -286,7 +286,7 @@ public class PgTypeResolutionManagerTests : ParserTestsBase<PgLexer, PgParser>
     public void Config_SearchPathIncludesImplicitCatalogUnlessListed()
     {
         PgConfig config = CreateConfig();
-        var folded = new Identifier("PG_CATALOG");
+        var folded = new Identifier("pg_catalog");
         var quoted = new Identifier("PG_CATALOG", QuoteStyle.Ansi);
 
         Assert.Equal(["pg_catalog"], (config with { SearchPath = [] }).SearchPath.Select(schema => schema.Name));

@@ -1,4 +1,5 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Lexing.Tokens;
 
@@ -38,7 +39,7 @@ public class PrecedenceManager
             Precedence.UnaryNot => 15,
             Precedence.LogicalAnd => 10,
             Precedence.LogicalOr => 5,
-            _ => 0
+            _ => throw new DefensiveGuardException("precedence", precedence.ToString())
         };
     }
 

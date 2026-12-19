@@ -189,7 +189,7 @@ public class DataTypeConversionTests
         {
             QuoteStyle = QuoteStyle.Backticks,
             Formatting = new DifferFormattingSettings { OmitModifiersIfDefault = omitDefaults },
-            AttributeDefaults = new AttributeDefaults
+            AttributeDefaults = new MyAttributeDefaults
             {
                 NumericAttribute = defaultNumericAttribute,
                 UnsignedBigIntWidth = 19,

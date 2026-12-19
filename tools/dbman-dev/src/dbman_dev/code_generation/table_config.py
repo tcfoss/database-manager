@@ -21,6 +21,8 @@ class ColumnConfig:
     nullable_override: bool | None = None
     ignored: bool = False
     query_template: str | None = None
+    # The PostgreSQL type the query_template projects, when it differs from the column's type.
+    projected_type: str | None = None
 
 
 @attrs.define
@@ -37,6 +39,9 @@ class TableConfig:
     additional_predicate: str | None = None
     order_by: list[str] | None = None
     data_query_template: str | None = None
+    # Catalogs without a unique key (such as pg_depend) can hold duplicate rows, which the
+    # entity key would otherwise reject. Reading them with DISTINCT keeps the key honest.
+    distinct: bool = False
 
     def get_col_dict(self, case_sensitive: bool = True) -> dict[str, ColumnConfig]:
         """Return a dictionary mapping column names to their configurations."""
@@ -116,10 +121,42 @@ class ModelConfig:
     additional_predicate: str | None = None
     order_by: list[str] | None = None
     data_query_template: str | None = None
+    # Catalogs without a unique key (such as pg_depend) can hold duplicate rows, which the
+    # entity key would otherwise reject. Reading them with DISTINCT keeps the key honest.
+    distinct: bool = False
+
+    @property
+    def projection_sql(self) -> str | None:
+        """Return the shared read projection, or None when the model reads table columns directly.
+
+        Fields with query templates normalize version-variant or driver-unfriendly columns, and
+        the additional predicate drops rows that are never definition-relevant. The live EF
+        mapping and the recorded test data must read the same rows and expressions, so a model
+        with either is mapped to this query rather than to its table.
+        """
+        if (
+            self.additional_predicate is None
+            and not self.distinct
+            and not any(field.query_template for field in self.fields)
+        ):
+            return None
+        selections = ", ".join(
+            f"{field.query_template or 't.' + field.column_name} AS {field.column_name}"
+            for field in self.fields
+        )
+        if self.distinct:
+            selections = f"DISTINCT {selections}"
+        query = f"SELECT {selections} FROM {self.schema_name}.{self.table_name} AS t"
+        if self.additional_predicate is not None:
+            query += f" WHERE {self.additional_predicate}"
+        return query
 
     @property
     def cs_config_to_table(self) -> str:
         """Return the C# configuration table binding."""
+        projection = self.projection_sql
+        if projection is not None:
+            return f"builder.ToSqlQuery({cs_string_literal(projection)});"
         return f"builder.ToTable({cs_string_literal(self.table_name)}, {cs_string_literal(self.schema_name)});"
 
     @property

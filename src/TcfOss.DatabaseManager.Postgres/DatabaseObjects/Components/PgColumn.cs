@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
@@ -45,8 +46,9 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
                 throw new NotSupportedException("PostgreSQL SERIAL reconstruction requires an inheritable NOT NULL column.");
             }
         }
+        bool omitDefaults = manager?.Formatting.OmitModifiersIfDefault == true;
         SqlValueList<StatementColumnOption> options = [];
-        if (Storage != null)
+        if (Storage != null && !(omitDefaults && Storage == PgColumnDefaults.GetStorage(DataType)))
         {
             options.Add(new StatementColumnOption.PgStorage(Storage));
         }
@@ -54,7 +56,7 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
         {
             options.Add(new StatementColumnOption.PgCompression(Compression));
         }
-        if (Collation != null)
+        if (Collation != null && !(omitDefaults && IsDefaultCollation(Collation)))
         {
             options.Add(new StatementColumnOption.PgCollation(Collation));
         }
@@ -95,5 +97,10 @@ public record PgColumn(ColumnIdentifier Name, DataType DataType)
 
         return new StatementColumn.Typed(Name.ToSimpleIdentifier(),
             manager != null ? dataType.ToDataTypeForTable(manager) : dataType, options);
+    }
+
+    private static bool IsDefaultCollation(ObjectName collation)
+    {
+        return collation.Values is [{ Name: "pg_catalog" }, { Name: "default" }];
     }
 }

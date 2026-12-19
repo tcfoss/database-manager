@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.MariaDb.Hosting\TcfOss.DatabaseManager.MariaDb.Hosting.csproj" />
     <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.MsSql.Hosting\TcfOss.DatabaseManager.MsSql.Hosting.csproj" />
     <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.MySql.Hosting\TcfOss.DatabaseManager.MySql.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.Postgres.Hosting\TcfOss.DatabaseManager.Postgres.Hosting.csproj" />
   </ItemGroup>
 
 </Project>

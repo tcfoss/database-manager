@@ -217,6 +217,12 @@ internal sealed class PgTableFinalizer(
             return null;
         }
 
+        if (expression is Cast { DataType: DataTypeReference.BuiltIn { DataType: var castTargetType } }
+            && castTargetType != type)
+        {
+            return null;
+        }
+
         Expression normalized = _normalizer.NormalizeExpression(expression);
 
         if (normalized is Cast { DataType: DataTypeReference.BuiltIn castType } cast && castType.DataType == type)

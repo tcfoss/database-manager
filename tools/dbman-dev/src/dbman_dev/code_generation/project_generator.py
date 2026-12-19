@@ -13,6 +13,7 @@ import dbman_dev.code_generation.data_queryer as dq
 import dbman_dev.code_generation.cs_writer as cw
 import dbman_dev.code_generation.table_config as tc
 import dbman_dev.code_generation.data_types as dt
+import dbman_dev.code_generation.recorded_queries as rq
 
 
 class ProjectGenerator:
@@ -64,13 +65,47 @@ class ProjectGenerator:
             for temporary_path, path in staged:
                 os.replace(temporary_path, path)
 
-    def _generate_outputs(self) -> list[tuple[Path, str]]:
+    def get_models(self) -> list[tc.ModelConfig]:
+        """Resolve the configured tables against the connected server."""
         models = [
             self.structure_queryer.get_model(self.container, table)
             for table in self.project_config.tables
         ]
-        if len({model.model_name for model in models}) != len(models):
+        recorded = [query.to_model() for query in self.project_config.recorded_queries]
+        if len({model.model_name for model in models + recorded}) != len(models + recorded):
             raise ValueError("Generated model names must be distinct")
+        return models
+
+    def describe_reads(
+        self, container: dbc.DbContainerBase, models: list[tc.ModelConfig]
+    ) -> dict[str, list[tuple[str, object]]]:
+        """Run every read against a server and return each result's column names and types."""
+        signatures: dict[str, list[tuple[str, object]]] = {}
+        for model in models:
+            query, params = self.data_queryer.build_data_query(container, model)
+            signatures[model.model_name] = container.query_in_transaction([], query, params).columns
+        for recorded in self.project_config.recorded_queries:
+            signatures[recorded.model_name] = self._run_recorded(container, recorded).columns
+        return signatures
+
+    def _run_recorded(
+        self, container: dbc.DbContainerBase, recorded: rq.RecordedQueryConfig
+    ) -> dbc.QueryResult:
+        result = container.query_in_transaction(
+            recorded.load_setup(),
+            recorded.load_sql(),
+            {"schemas": list(self.project_config.schemas)},
+        )
+        expected = [column.column_name for column in recorded.columns]
+        actual = [name for name, _ in result.columns]
+        if actual != expected:
+            raise ValueError(
+                f"{recorded.query_name}: expected columns {expected}, got {actual}"
+            )
+        return result
+
+    def _generate_outputs(self) -> list[tuple[Path, str]]:
+        models = self.get_models()
 
         outputs: list[tuple[Path, str]] = []
         data_stream = io.StringIO()
@@ -81,7 +116,10 @@ class ProjectGenerator:
                 data_writer,
                 self.project_config.data_namespace,
                 self.project_config.data_classname,
-                self.project_config.entity_namespace,
+                [
+                    self.project_config.entity_namespace,
+                    *(query.model_namespace for query in self.project_config.recorded_queries),
+                ],
             )
 
         for i, model in enumerate(models):
@@ -118,6 +156,13 @@ class ProjectGenerator:
                 write_model_data_function(data_writer, model, data)
 
         if self.project_config.data_file is not None:
+            for recorded in self.project_config.recorded_queries:
+                data_writer.write_blank()
+                write_model_data_function(
+                    data_writer,
+                    recorded.to_model(),
+                    self._run_recorded(self.container, recorded).rows,
+                )
             data_writer.close_block()
             outputs.append((self.project_config.data_file, data_stream.getvalue()))
 
@@ -165,11 +210,12 @@ def write_config(
 
 
 def write_model_data_header(
-    writer: cw.CsWriter, namespace: str, class_name: str, entity_namespace: str
+    writer: cw.CsWriter, namespace: str, class_name: str, using_namespaces: list[str]
 ) -> None:
     """Write the header for the model data class."""
     writer.write_header()
-    writer.write_line(f"using {entity_namespace};")
+    for using_namespace in sorted(set(using_namespaces)):
+        writer.write_line(f"using {using_namespace};")
     writer.write_blank()
     writer.write_line(f"namespace {namespace};")
     writer.write_blank()

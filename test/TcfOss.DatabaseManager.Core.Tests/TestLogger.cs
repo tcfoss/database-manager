@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 
 namespace TcfOss.DatabaseManager.Core.Tests;
 
-public sealed class TestLogger : ILogger
+public class TestLogger : ILogger
 {
     public ConcurrentQueue<LogEntry> Entries { get; } = new();
 
@@ -23,4 +23,8 @@ public sealed class TestLogger : ILogger
     }
 
     public sealed record LogEntry(LogLevel Level, string Message, EventId EventId, Exception? Exception);
+}
+
+public class TestLogger<T> : TestLogger, ILogger<T>
+{
 }

@@ -50,13 +50,17 @@ public class DdlParser
             state.ExpectKeyword(Keyword.ON);
             target = new PgStatementCommentTarget.Trigger(name, _parseObjectName(state));
         }
+        else if (state.ParseKeywordsAll(Keyword.MATERIALIZED, Keyword.VIEW))
+        {
+            target = new PgStatementCommentTarget.DatabaseObject(PgCommentObjectType.MaterializedView, _parseObjectName(state));
+        }
         else
         {
             Keyword kind = state.ParseKeywordsAny(Keyword.TABLE, Keyword.VIEW, Keyword.INDEX,
                 Keyword.TYPE, Keyword.DOMAIN, Keyword.SEQUENCE, Keyword.FUNCTION, Keyword.PROCEDURE);
             if (kind == Keyword.undefined)
             {
-                throw state.ExpectedException("TABLE", "COLUMN", "VIEW", "INDEX", "TYPE", "DOMAIN", "SEQUENCE", "FUNCTION", "PROCEDURE", "TRIGGER");
+                throw state.ExpectedException("TABLE", "COLUMN", "VIEW", "MATERIALIZED VIEW", "INDEX", "TYPE", "DOMAIN", "SEQUENCE", "FUNCTION", "PROCEDURE", "TRIGGER");
             }
             PgCommentObjectType objectType = PgCommentObjectType.Parse(kind.ToString());
             ObjectName name = _parseObjectName(state);
@@ -1162,7 +1166,7 @@ public class DdlParser
         {
             return new PgAlterRoutineOperation.SetOption(ParseStatementRoutineSetting(state, true));
         }
-        if (state.PeekKeyword(Keyword.LANGUAGE))
+        if (state.PeekKeyword(Keyword.LANGUAGE) || state.PeekKeyword(Keyword.LEAKPROOF))
         {
             return null;
         }
@@ -1254,6 +1258,11 @@ public class DdlParser
         if (!isFunction)
         {
             return null;
+        }
+
+        if (state.ParseKeyword(Keyword.LEAKPROOF))
+        {
+            return new PgStatementRoutineOption.Leakproof();
         }
 
         if (state.ParseKeyword(Keyword.PARALLEL))

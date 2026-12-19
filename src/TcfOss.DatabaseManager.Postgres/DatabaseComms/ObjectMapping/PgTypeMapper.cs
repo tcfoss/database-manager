@@ -1,0 +1,321 @@
+using TcfOss.DatabaseManager.Core;
+using TcfOss.DatabaseManager.Core.BuiltIn;
+using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DatabaseManager.Core.Expressions;
+using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Statements.Components;
+using TcfOss.DatabaseManager.Postgres.BuiltIn;
+using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntities;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
+
+namespace TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
+
+/// <summary>Maps collatable user-defined type rows and their type identities.</summary>
+public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjectScope scope)
+{
+    private readonly PgConfig _config = config;
+    private readonly PgDbSnapshot _snapshot = snapshot;
+    private readonly PgObjectScope _scope = scope;
+    private readonly ConstructionHelper _helper = new(config, snapshot.SchemasById);
+
+    public PgTypeMappingResult Map()
+    {
+        var resolver = new PgSnapshotTypeResolver(_config, _snapshot);
+
+        var types = new DatabaseObjectDict<PgCustomType>(_config.NameHandling);
+        var identities = new DatabaseObjectDict<PgTypeIdentity>(_config.NameHandling);
+        foreach (DataTypeEntity row in _scope.SelectManaged(
+            _snapshot.DataTypesById.Values,
+            PgSystemTableIds.DataType,
+            type => type.DataTypeId,
+            type => type.SchemaId,
+            type => type.Name))
+        {
+            ObjectIdentifier name = _helper.CreateObjectIdentifier(row.Name, row.SchemaId);
+            PgCustomType type = row.TypeKind switch
+            {
+                TypeKind.Enum => new PgCustomType.Enumerated(name, [.. GetEnumLabels(row.DataTypeId)]),
+                TypeKind.Composite => BuildComposite(row),
+                TypeKind.Range => BuildRange(row),
+                TypeKind.Domain => BuildDomain(row),
+                TypeKind.Base when row.TypeCategory != TypeCategory.Array => BuildBase(row),
+                _ => throw new InvalidOperationException(
+                    $"Unsupported PostgreSQL type kind '{row.TypeKind}' for {name}.")
+            };
+            type = type with { Owner = _helper.ResolveRole(row.OwnerId, _snapshot.RolesById) };
+
+            ObjectHandle handle = type.GetHandle(_config.NameHandling);
+            types.Add(handle, type);
+            identities.Add(handle, new PgTypeIdentity(name, new PgDataType.Custom(name)));
+
+            if (type is PgCustomType.Range rangeType
+                && _snapshot.RangeTypesByDataTypeId.TryGetValue(row.DataTypeId, out RangeTypeEntity? rangeRow)
+                && rangeRow.MultirangeTypeId != 0)
+            {
+                ObjectIdentifier multirangeName = resolver.GetName(rangeRow.MultirangeTypeId);
+                ObjectHandle multirangeHandle = ObjectHandle.Create(
+                    multirangeName,
+                    _config.NameHandling,
+                    PgNameScopes.Type);
+                identities.Add(
+                    multirangeHandle,
+                    new PgTypeIdentity(multirangeName, new PgDataType.Custom(multirangeName), rangeType.Name));
+            }
+        }
+
+        return new PgTypeMappingResult(types, identities);
+
+        IEnumerable<string> GetEnumLabels(uint typeId)
+        {
+            // PostgreSQL allows enums without labels, which have no pg_enum rows.
+            return _snapshot.EnumLabelsByDataTypeId.TryGetValue(typeId, out IReadOnlyList<EnumLabelEntity>? labels)
+                ? labels.Select(label => label.Label)
+                : [];
+        }
+
+        PgCustomType.Composite BuildComposite(DataTypeEntity type)
+        {
+            // PostgreSQL allows composite types without attributes, which have no pg_attribute rows.
+            IReadOnlyList<ColumnEntity> columns = _snapshot.ColumnsByRelationId.GetValueOrDefault(type.CompositeRelationId, []);
+            return new PgCustomType.Composite(
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
+                [.. columns.Select(column => new PgCompositeTypeField(
+                    new Identifier(column.Name, _config.QuoteStyle),
+                    resolver.Resolve(column.DataTypeId, column.TypeModifier, column.ArrayDimensions),
+                    GetExplicitCollationName(
+                        PgSystemTableIds.Relation,
+                        type.CompositeRelationId,
+                        column.ColumnNumber,
+                        column.CollationId)))]);
+        }
+
+        PgCustomType.Range BuildRange(DataTypeEntity type)
+        {
+            RangeTypeEntity range = _snapshot.RangeTypesByDataTypeId[type.DataTypeId];
+
+            ObjectName? opClassName = null;
+            if (range.OperatorClassId != 0)
+            {
+                if (!_snapshot.OperatorClassesById.TryGetValue(range.OperatorClassId, out OperatorClassEntity? opClass))
+                {
+                    throw new InvalidOperationException(
+                        $"Range type {type.Name} refers to missing operator class OID {range.OperatorClassId}.");
+                }
+                if (!opClass.IsDefault)
+                {
+                    opClassName = _helper.CreateObjectIdentifier(opClass.Name, opClass.SchemaId).ToObjectName(2);
+                }
+            }
+
+            ObjectIdentifier? multirangeName = range.MultirangeTypeId == 0
+                ? null
+                : resolver.GetName(range.MultirangeTypeId);
+            return new PgCustomType.Range(
+                 _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
+                resolver.Resolve(range.SubtypeId))
+            {
+                SubtypeOpClass = opClassName,
+                Collation = HasExplicitCollation(
+                    PgSystemTableIds.DataType,
+                    range.DataTypeId,
+                    0,
+                    range.CollationId)
+                    ? GetCollationName(range.CollationId)
+                    : null,
+                Canonical = GetSupportFunction(range.CanonicalFunctionId),
+                SubtypeDiff = GetSupportFunction(range.SubtypeDifferenceFunctionId),
+                MultirangeTypeName = multirangeName?.ToObjectName(2),
+            };
+        }
+
+        PgCustomType.Domain BuildDomain(DataTypeEntity type)
+        {
+            DeparsedDomainEntity deparsed = _snapshot.DeparsedDomainsByTypeId[type.DataTypeId];
+
+            Expression? defaultExpression = deparsed.DefaultDefinition is { } defaultSql
+                ? NormalizeDomainExpression(defaultSql, "DEFAULT")
+                : null;
+            List<PgDomainConstraint> domainConstraints = [];
+            if (_snapshot.ConstraintsByDataTypeId.TryGetValue(type.DataTypeId, out IReadOnlyList<ConstraintEntity>? constraints))
+            {
+                foreach (ConstraintEntity constraint in constraints)
+                {
+                    if (constraint.ConstraintKind is not (ConstraintKind.Check or ConstraintKind.NotNull))
+                    {
+                        continue;
+                    }
+                    DeparsedObjectEntity deparsedConstraint =
+                        _snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Constraint, constraint.ConstraintId)];
+                    domainConstraints.Add(MapDomainConstraint(constraint, deparsedConstraint.Definition));
+                }
+            }
+
+            if (type.IsNotNull && !domainConstraints.OfType<PgDomainConstraint.Nullability>().Any(item => item.NotNull))
+            {
+                domainConstraints.Add(new PgDomainConstraint.Nullability(true));
+            }
+
+            return new PgCustomType.Domain(
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
+                resolver.Resolve(type.BaseTypeId, type.TypeModifier))
+            {
+                Collation = HasExplicitCollation(
+                    PgSystemTableIds.DataType,
+                    type.DataTypeId,
+                    0,
+                    type.CollationId)
+                    ? GetCollationName(type.CollationId)
+                    : null,
+                Default = defaultExpression,
+                NormalizedDefault = defaultExpression is null
+                    ? null
+                    : _expressionNormalizer.NormalizeExpression(defaultExpression),
+                Constraints = [.. domainConstraints]
+            };
+        }
+
+        PgCustomType.Base BuildBase(DataTypeEntity type)
+        {
+            return new PgCustomType.Base(
+                _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
+                new PgBaseTypeOptions(
+                    MapSupportFunction(type.InputFunctionId),
+                    MapSupportFunction(type.OutputFunctionId))
+                {
+                    Receive = GetSupportFunction(type.ReceiveFunctionId),
+                    Send = GetSupportFunction(type.SendFunctionId),
+                    TypmodIn = GetSupportFunction(type.TypeModifierInputFunctionId),
+                    TypmodOut = GetSupportFunction(type.TypeModifierOutputFunctionId),
+                    Analyze = GetSupportFunction(type.AnalyzeFunctionId),
+                    Subscript = GetSupportFunction(type.SubscriptFunctionId),
+                    InternalLength = type.InternalLength < 0
+                        ? new PgInternalTypeLength.Variable()
+                        : new PgInternalTypeLength.Fixed((uint)type.InternalLength),
+                    PassedByValue = type.PassedByValue,
+                    Alignment = ParseAlignment(type.Alignment, type.Name),
+                    Storage = ParseStorage(type.StorageMode, type.Name),
+                    Category = type.TypeCategory.ToString(),
+                    Preferred = type.IsPreferred,
+                    Default = type.DefaultExpression,
+                    Element = type.ElementTypeId == 0 ? null : resolver.Resolve(type.ElementTypeId),
+                    Delimiter = type.ArrayDelimiter.ToString(),
+                    Collatable = type.CollationId != 0
+                });
+        }
+
+        PgDomainConstraint MapDomainConstraint(ConstraintEntity constraint, string definition)
+        {
+            string sql = $"CREATE DOMAIN pg_catalog.__dbman_domain AS text {definition}";
+            CreateDomain parsed = ParseDomain(sql);
+            var name = new Identifier(constraint.Name, _config.QuoteStyle);
+            return parsed.Constraints.Single() switch
+            {
+                StatementDomainConstraint.Check check => new PgDomainConstraint.Check(
+                    _expressionNormalizer.NormalizeExpressionNoFlatten(check.Expression),
+                    name)
+                {
+                    NormalizedExpression = _expressionNormalizer.NormalizeExpression(check.Expression)
+                },
+                StatementDomainConstraint.Nullability nullability => new PgDomainConstraint.Nullability(
+                    nullability.NotNull,
+                    name),
+                StatementDomainConstraint other => throw new DefensiveGuardException(
+                    true, "domain constraint type", other.GetType())
+            };
+        }
+
+        Expression NormalizeDomainExpression(string sql, string clause)
+        {
+            CreateDomain parsed = ParseDomain($"CREATE DOMAIN pg_catalog.__dbman_domain AS text {clause} {sql}");
+            return parsed.Default!;
+        }
+
+        PgTypeSupportFunction? GetSupportFunction(uint routineId)
+        {
+            return routineId == 0 ? null : MapSupportFunction(routineId);
+        }
+
+        PgTypeSupportFunction MapSupportFunction(uint routineId)
+        {
+            if (!_snapshot.RoutinesById.TryGetValue(routineId, out RoutineEntity? routine))
+            {
+                throw new InvalidOperationException(
+                    $"PostgreSQL type support routine OID {routineId} is absent from the snapshot.");
+            }
+
+            DataType[] parameters = [.. routine.InputParameterTypeIds.Select(typeId => resolver.Resolve(typeId))];
+            ObjectName routineName = _helper.CreateObjectIdentifier(routine.Name, routine.SchemaId).ToObjectName(2);
+            return new PgTypeSupportFunction(routineName, PgRoutineIdentityBuilder.GetSignature(parameters));
+        }
+
+        ObjectName? GetExplicitCollationName(
+            uint classId,
+            uint objectId,
+            int objectSubId,
+            uint collationId)
+        {
+            return HasExplicitCollation(classId, objectId, objectSubId, collationId)
+                ? GetCollationName(collationId)
+                : null;
+        }
+
+        bool HasExplicitCollation(uint classId, uint objectId, int objectSubId, uint collationId)
+        {
+            return collationId != 0
+                && _snapshot.DependenciesByObject.TryGetValue((classId, objectId, objectSubId), out IReadOnlyList<DependencyEntity>? dependencies)
+                && dependencies.Any(dependency =>
+                    dependency.ReferencedObjectClassId == PgSystemTableIds.Collation
+                    && dependency.ReferencedObjectId == collationId);
+        }
+
+        ObjectName GetCollationName(uint collationId)
+        {
+            if (!_snapshot.CollationsById.TryGetValue(collationId, out CollationEntity? collation))
+            {
+                throw new InvalidOperationException($"Collation OID {collationId} is absent from the snapshot.");
+            }
+            return _helper.CreateObjectIdentifier(collation.Name, collation.SchemaId).ToObjectName(2);
+        }
+
+        PgTypeAlignment ParseAlignment(char value, string typeName)
+        {
+            return value switch
+            {
+                'c' => PgTypeAlignment.Char,
+                's' => PgTypeAlignment.Int2,
+                'i' => PgTypeAlignment.Int4,
+                'd' => PgTypeAlignment.Double,
+                _ => throw new InvalidOperationException(
+                    $"Unsupported PostgreSQL alignment '{value}' for base type {typeName}.")
+            };
+        }
+
+        PgColumnStorageMode ParseStorage(char value, string typeName)
+        {
+            return value switch
+            {
+                'p' => PgColumnStorageMode.Plain,
+                'e' => PgColumnStorageMode.External,
+                'x' => PgColumnStorageMode.Extended,
+                'm' => PgColumnStorageMode.Main,
+                _ => throw new InvalidOperationException(
+                    $"Unsupported PostgreSQL storage mode '{value}' for base type {typeName}.")
+            };
+        }
+    }
+
+    private readonly PgExpressionNormalizer _expressionNormalizer = new(config, new PgComponentNormalizer(config));
+
+    private CreateDomain ParseDomain(string sql)
+    {
+        return (CreateDomain)_helper.ParseStatement(sql);
+    }
+
+}

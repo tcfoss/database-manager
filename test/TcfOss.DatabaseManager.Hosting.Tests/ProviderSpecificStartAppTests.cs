@@ -9,6 +9,8 @@ using TcfOss.DatabaseManager.MsSql.Lexing;
 using TcfOss.DatabaseManager.MsSql.Parsing;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
+using TcfOss.DatabaseManager.Postgres.Lexing;
+using TcfOss.DatabaseManager.Postgres.Parsing;
 
 namespace TcfOss.DatabaseManager.Hosting.Tests;
 
@@ -18,6 +20,7 @@ public class ProviderSpecificConstructionTests
     [InlineData("Generic")]
     [InlineData("MySql")]
     [InlineData("MsSql")]
+    [InlineData("Postgres")]
     public void TextParser_DocumentationDirectConstruction_ParsesWithoutServices(string dialect)
     {
         var parser = dialect switch
@@ -25,6 +28,7 @@ public class ProviderSpecificConstructionTests
             "Generic" => new TextParser(new GenericLexer(), new Parser()),
             "MySql" => new TextParser(new MyLexer(), new MyParser()),
             "MsSql" => new TextParser(new MsLexer(), new MsParser()),
+            "Postgres" => new TextParser(new PgLexer(), new PgParser()),
             _ => throw new ArgumentOutOfRangeException(nameof(dialect))
         };
 

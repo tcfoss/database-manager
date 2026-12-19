@@ -1,6 +1,7 @@
 Catalog: postgres
 QuoteStyle: Ansi
 Dialect: Postgres
+DefaultOwner: admin
 
 Schemas:
   - SchemaName: library_catalog

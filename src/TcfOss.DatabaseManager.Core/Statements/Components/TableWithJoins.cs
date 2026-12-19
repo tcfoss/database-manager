@@ -40,10 +40,7 @@ public record TableWithJoins(TableFactor Relation) : IWriteSql, IAddTablesToCont
     {
         Relation.AddTablesToContext(pseudoTableSet, sourceRef);
 
-        if (Joins?.Count > 0)
-        {
-            Joins?.ForEach(x => x.AddTablesToContext(pseudoTableSet, sourceRef));
-        }
+        Joins?.ForEach(x => x.AddTablesToContext(pseudoTableSet, sourceRef));
     }
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)

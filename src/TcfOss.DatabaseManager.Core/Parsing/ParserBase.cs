@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.IO;
@@ -347,9 +348,9 @@ public abstract class ParserBase : IParser
         {
             throw state.ExpectedException("VIEW", "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT");
         }
-        if (options.SecurityContext != null && kw is not (Keyword.VIEW or Keyword.PROCEDURE or Keyword.FUNCTION))
+        if (options.SecurityContext != null && kw != Keyword.VIEW)
         {
-            throw state.ExpectedException("VIEW", "PROCEDURE", "FUNCTION");
+            throw state.ExpectedException("VIEW");
         }
         if (options.Aggregate && kw is not Keyword.FUNCTION)
         {
@@ -411,8 +412,8 @@ public abstract class ParserBase : IParser
             Word { Keyword: Keyword.SEQUENCE } => DdlParser.ParseAlterSequence(state),
             Word { Keyword: Keyword.INDEX } => DdlParser.ParseAlterIndexAttachPartition(state),
             Word { Keyword: Keyword.FUNCTION or Keyword.PROCEDURE } => DdlParser.ParseAlterRoutine(state),
-            Word { Keyword: Keyword.VIEW or Keyword.TYPE or Keyword.DOMAIN } => DdlParser.ParseAlterObjectOwner(state),
-            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN")
+            Word { Keyword: Keyword.VIEW or Keyword.TYPE or Keyword.DOMAIN or Keyword.COLLATION } => DdlParser.ParseAlterObjectOwner(state),
+            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN", "COLLATION")
         };
     }
 
@@ -559,7 +560,7 @@ public abstract class ParserBase : IParser
                     PostNonSql = statementLabel.PgClosingNonSql?.Items
                 }
             },
-            _ => throw new ArgumentOutOfRangeException(nameof(state))
+            _ => throw new DefensiveGuardException("statement label dialect", statementLabel.Dialect.ToString())
         };
         statement = statement with
         {

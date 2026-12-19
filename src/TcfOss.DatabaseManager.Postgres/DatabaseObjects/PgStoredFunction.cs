@@ -29,6 +29,14 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
         return Identity;
     }
 
+    public AlterRoutine? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new AlterRoutine(PgRoutineKind.Function, PgRoutineIdentityBuilder.CreateReference(Name, Parameters, includeSchema, null),
+                [new PgAlterRoutineOperation.Relation(new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner)))])
+            : null;
+    }
+
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
         bool isTriggerFunction = ReturnType is FunctionReturn.PseudoType { Type.Kind: PgPseudoType.ValueKind.Trigger };
@@ -38,14 +46,15 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
 
     public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
     {
-        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd };
+        bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd }
+            or PgRoutineBody.StatementBody { UseAsBeforeBody: true };
         return new CreateFunction(Name.ToObjectName(includeSchema ? 2 : 1),
             Parameters.Map<StatementRoutineParameter>(parameter => parameter.ToStatementParameter()), ReturnType.ToStatementReturn(), Body)
         {
             PgOptionsBeforeBody = Options?.ToStatementOptions(),
             PgOptionsAfterBody = [],
             PgQuoteBody = quoteBody ? true : null,
-            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral,
+            UseAsBeforeBody = quoteBody || Body is RoutineBodyLiteral or PgRoutineBody.Literal { UseAsBeforeBody: true },
             Meta = new MetaData { RawText = RawBodyText }
         };
     }

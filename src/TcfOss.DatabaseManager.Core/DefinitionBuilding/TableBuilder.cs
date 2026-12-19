@@ -1,4 +1,3 @@
-using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Extensions;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -48,8 +47,6 @@ public abstract class TableBuilder<TTable>(ObjectIdentifier name, NameHandling n
     public abstract PseudoTable ToPseudoTable();
 
     public abstract TTable ToTable();
-
-    protected abstract DataType GetNormalizedDataType(DataType dataType);
     // ReSharper restore MemberCanBeProtected.Global
     // ReSharper restore UnusedMemberInSuper.Global
 }

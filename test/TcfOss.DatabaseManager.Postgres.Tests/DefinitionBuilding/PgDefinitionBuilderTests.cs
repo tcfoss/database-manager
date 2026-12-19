@@ -259,24 +259,122 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void DeclarativeAlters_OmittedOwnersDoNotEmitAlterStatements()
+    public void DeclarativeAlters_ObjectsWithoutOwnersEmitNoOwnerStatements()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(OwnerPolicyObjects), GetSchema(), 34);
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Null((definition.Tables.GetEntry("items") with { Owner = null }).ToAlterStateStatement(false));
+        Assert.Null((definition.Views.GetEntry("v") with { Owner = null }).ToAlterOwnerStatement(false));
+        PgMaterializedView mv = definition.MaterializedViews.GetEntry("mv");
+        Assert.False(mv.Equals(null));
+        Assert.Null((mv with { Owner = null }).ToAlterOwnerStatement(false));
+        Assert.Null((definition.Sequences.GetEntry("seq") with { Owner = null }).ToAlterOwnerStatement(false));
+        Assert.Null((Assert.Single(definition.Collations.Values) with { Owner = null }).ToAlterOwnerStatement(false));
+        Assert.All(definition.CustomTypes.Values, type => Assert.Null((type with { Owner = null }).ToAlterOwnerStatement(false)));
+    }
+
+    [Fact]
+    public void DeclarativeAlters_RoundTripUnqualifiedCollationOwnersAndEmitShellTypes()
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE items (id INT);
-            CREATE VIEW v AS SELECT 1 AS id;
-            CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
-            CREATE SEQUENCE seq;
-            CREATE TYPE mood AS ENUM ('ok');
-            CREATE DOMAIN amount AS INT
-            """), GetSchema(), 33);
+            CREATE COLLATION german (LOCALE = 'de_DE');
+            ALTER COLLATION german OWNER TO writer;
+            """), GetSchema(), 35);
+        PgDefinition definition = builder.ToDefinition();
+        PgCollation collation = Assert.Single(definition.Collations.Values);
+        var shell = new PgCustomType.Shell(new ObjectIdentifier("placeholder", collation.Name.Schema));
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        Statement[] emitted =
+        [
+            collation.ToCreateStatement(false, manager), collation.ToAlterOwnerStatement(false)!
+        ];
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 36);
+        Assert.Equal(definition.Collations, rebuilt.ToDefinition().Collations);
+        Assert.Equal("CREATE TYPE placeholder", shell.ToCreateStatement(false, manager).ToSql());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclarativeAlters_RoundTripOwnersOfOverloadedRoutines(bool includeSchema)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f(a INT, OUT b INT) LANGUAGE sql AS $$ SELECT a $$;
+            CREATE FUNCTION f(a TEXT) RETURNS TEXT LANGUAGE sql AS $$ SELECT a $$;
+            CREATE PROCEDURE p(a INT) LANGUAGE sql AS $$ SELECT a $$;
+            ALTER FUNCTION f(INT) OWNER TO writer;
+            ALTER FUNCTION f(TEXT) OWNER TO reader;
+            ALTER PROCEDURE p(INT) OWNER TO writer
+            """), GetSchema(), 37);
+        PgDefinition definition = builder.ToDefinition();
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        Statement[] emitted =
+        [
+            .. definition.Functions.Values.SelectMany<PgStoredFunction, Statement>(function =>
+                [function.ToCreateStatement(includeSchema, manager), function.ToAlterOwnerStatement(includeSchema)!]),
+            .. definition.Procedures.Values.SelectMany<PgStoredProcedure, Statement>(procedure =>
+                [procedure.ToCreateStatement(includeSchema, manager), procedure.ToAlterOwnerStatement(includeSchema)!])
+        ];
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 38);
+        PgDefinition roundTripped = rebuilt.ToDefinition();
+        Assert.Equal(["reader", "writer"], definition.Functions.Values.Select(function => function.Owner!.Name).Order());
+        Assert.Equal(definition.Functions, roundTripped.Functions);
+        Assert.Equal(definition.Procedures, roundTripped.Procedures);
+        Assert.Null((Assert.Single(definition.Procedures.Values) with { Owner = null }).ToAlterOwnerStatement(false));
+    }
+
+    [Fact]
+    public void OwnerPolicy_AppliesTheDefaultOwnerToObjectsWithoutDeclaredOwners()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements(OwnerPolicyObjects + "; ALTER VIEW v OWNER TO writer"), GetSchema(), 33);
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.Null(definition.Tables.GetEntry("items").ToAlterStateStatement(true));
-        Assert.Null(definition.Views.GetEntry("v").ToAlterOwnerStatement(true));
-        Assert.Null(definition.MaterializedViews.GetEntry("mv").ToAlterOwnerStatement(true));
-        Assert.Null(definition.Sequences.GetEntry("seq").ToAlterOwnerStatement(true));
-        Assert.All(definition.CustomTypes.Values, type => Assert.Null(type.ToAlterOwnerStatement(true)));
+        Identifier defaultOwner = PgTestConfig.DefaultOwner;
+        Assert.Equal(defaultOwner, definition.Tables.GetEntry("items").Owner);
+        Assert.Equal(new Identifier("writer"), definition.Views.GetEntry("v").Owner);
+        Assert.Equal(defaultOwner, definition.MaterializedViews.GetEntry("mv").Owner);
+        Assert.Equal(defaultOwner, definition.Sequences.GetEntry("seq").Owner);
+        Assert.Equal(defaultOwner, Assert.Single(definition.Collations.Values).Owner);
+        Assert.All(definition.CustomTypes.Values, type => Assert.Equal(defaultOwner, type.Owner));
+        Assert.Equal(defaultOwner, Assert.Single(definition.Functions.Values).Owner);
+        Assert.Equal(defaultOwner, Assert.Single(definition.Procedures.Values).Owner);
+        Assert.Equal("ALTER TABLE \"public\".\"items\" OWNER TO postgres",
+            definition.Tables.GetEntry("items").ToAlterStateStatement(true)?.ToSql());
+    }
+
+    [Fact]
+    public void OwnerPolicy_ReportsEveryObjectWithoutAnOwnerWhenNoDefaultIsConfigured()
+    {
+        var builder = CreateBuilder(config: PgTestConfig.GetTestConfig() with { DefaultOwner = null });
+        builder.ProcessStatements(ParseStatements(OwnerPolicyObjects + """
+            ;
+            CREATE TABLE owned (id INT);
+            CREATE SEQUENCE owned_ids OWNED BY owned.id;
+            ALTER TABLE owned OWNER TO writer
+            """), GetSchema(), 33);
+
+        var errors = Assert.Throws<ValidationExceptionSet>(builder.ToDefinition);
+
+        Assert.Equal(9, errors.Exceptions.Count);
+        Assert.All(errors.Exceptions, error =>
+        {
+            Assert.IsType<DefinitionException.MissingOwner>(error);
+            Assert.Equal(33, error.ObjectSourceRef?.SourceId);
+            Assert.DoesNotContain("owned", error.Message, StringComparison.Ordinal);
+        });
+        foreach (string kind in (string[])["TABLE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN", "COLLATION", "FUNCTION", "PROCEDURE"])
+        {
+            Assert.Contains(errors.Exceptions, error => error.Message.Contains($"definition of {kind} '", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
@@ -533,26 +631,74 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             "ALTER TABLE items REPLICA IDENTITY FULL, OWNER TO writer, ADD COLUMN label TEXT"), GetSchema(), 38));
         PgTable table = builder.ToDefinition().Tables.GetEntry("items");
         Assert.Null(table.ReplicaIdentity);
-        Assert.Null(table.Owner);
-        Assert.Null(table.ToAlterStateStatement(false));
+        Assert.Equal(PgTestConfig.DefaultOwner, table.Owner);
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("ALTER TABLE items OWNER TO writer;")]
-    public void DeclarativeAlters_AcceptOwnedSequenceWithMatchingOrUnmanagedTableOwner(string tableOwner)
+    [InlineData("", "postgres")]
+    [InlineData("ALTER TABLE items OWNER TO writer;", "writer")]
+    public void DeclarativeAlters_AcceptOwnedSequenceOwnerMatchingTheTableOwner(string tableOwner, string owner)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements($"""
             CREATE TABLE items (id INT);
             CREATE SEQUENCE ids OWNED BY items.id;
             {tableOwner}
-            ALTER SEQUENCE ids OWNER TO writer
+            ALTER SEQUENCE ids OWNER TO {owner}
             """), GetSchema(), 39);
 
         PgDefinition definition = builder.ToDefinition();
-        Assert.Equal("writer", definition.Sequences.GetEntry("ids").Owner?.Name);
-        Assert.Equal(tableOwner.Length == 0 ? null : "writer", definition.Tables.GetEntry("items").Owner?.Name);
+        Assert.Equal(owner, definition.Sequences.GetEntry("ids").Owner?.Name);
+        Assert.Equal(owner, definition.Tables.GetEntry("items").Owner?.Name);
+    }
+
+    [Theory]
+    [InlineData("", true, "postgres")]
+    [InlineData("ALTER TABLE items OWNER TO writer", true, "writer")]
+    [InlineData("ALTER TABLE items OWNER TO writer", false, "writer")]
+    public void OwnerPolicy_OwnedSequencesInheritTheTableOwner(string tableOwner, bool hasDefault, string expected)
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        var builder = CreateBuilder(config: hasDefault ? config : config with { DefaultOwner = null });
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id;
+            {tableOwner}
+            """), GetSchema(), 39);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Equal(new Identifier(expected), definition.Sequences.GetEntry("ids").Owner);
+    }
+
+    [Fact]
+    public void OwnerPolicy_OwnedSequenceOfAnUnownedTableIsNotReportedSeparately()
+    {
+        var builder = CreateBuilder(config: PgTestConfig.GetTestConfig() with { DefaultOwner = null });
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id
+            """), GetSchema(), 38);
+
+        var errors = Assert.Throws<ValidationExceptionSet>(builder.ToDefinition);
+
+        var error = Assert.IsType<DefinitionException.MissingOwner>(Assert.Single(errors.Exceptions));
+        Assert.Contains("definition of TABLE '", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OwnerPolicy_RejectsAnOwnedSequenceOwnerThatDiffersFromTheDefaultTableOwner()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id
+            """), GetSchema(), 36);
+        builder.ProcessStatements(ParseStatements("ALTER SEQUENCE ids OWNER TO writer"), GetSchema(), 37);
+
+        var error = Assert.Throws<DefinitionException.ConflictingOwnedSequenceOwner>(builder.ToDefinition);
+
+        Assert.Equal(37, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -1005,7 +1151,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
         var comments = definition.Comments;
 
-        PgStoredFunction owned = Assert.Single(definition.Functions.Values, function => function.Owner != null);
+        PgStoredFunction owned = Assert.Single(definition.Functions.Values, function => function.Owner?.Name == "writer");
         Assert.Equal("app", owned.Name.Schema.Name);
         Assert.Equal("writer", owned.Owner?.Name);
         Assert.Equal(new ValueArray<string>(["INT"]), owned.Identity.Parameters);
@@ -1085,7 +1231,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(forward.Functions, reverse.Functions);
         Assert.Equal(forward.Procedures, reverse.Procedures);
-        Assert.Null(Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 0).Owner);
+        Assert.Equal(PgTestConfig.DefaultOwner, Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 0).Owner);
         Assert.Equal(new Identifier("writer"), Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 1).Owner);
         Assert.Equal(new Identifier("CURRENT_USER", QuoteStyle.Ansi), Assert.Single(forward.Procedures.Values).Owner);
 
@@ -2132,8 +2278,43 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Theory]
-    [InlineData("LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER PARALLEL SAFE COST 2.5 ROWS 7 SET app.mode TO 'x'", "")]
-    [InlineData("IMMUTABLE RETURNS NULL ON NULL INPUT EXTERNAL SECURITY DEFINER", "LANGUAGE sql PARALLEL SAFE COST 2.500 ROWS 7.0 SET app.mode = 'x'")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ManuallyConstructedRoutine_PlacesWrappedBodiesBeforeOptionsOnlyWhenRequested(bool useAsBeforeBody)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f() RETURNS INT LANGUAGE plpgsql AS 'opaque';
+            CREATE PROCEDURE p() LANGUAGE plpgsql AS 'opaque'
+            """), GetSchema(), 0);
+        PgDefinition definition = builder.ToDefinition();
+        var body = new PgRoutineBody.StatementBody(Assert.IsType<Statement>(ParseStatement("BEGIN NULL; END"), exactMatch: false),
+            new Identifier("plpgsql"))
+        {
+            UseAsBeforeBody = useAsBeforeBody
+        };
+
+        CreateFunction function = (Assert.Single(definition.Functions).Value with { Body = body }).ToCreateStatement(true);
+        CreateProcedure procedure = (Assert.Single(definition.Procedures).Value with { Body = body }).ToCreateStatement(true);
+
+        Assert.Equal(useAsBeforeBody ? true : null, function.PgQuoteBody);
+        Assert.Equal(useAsBeforeBody, function.UseAsBeforeBody);
+        Assert.Equal(useAsBeforeBody ? true : null, procedure.PgQuoteBody);
+        Assert.Equal(useAsBeforeBody, procedure.UseAsBeforeBody);
+
+        var literal = new PgRoutineBody.Literal("'opaque'", new Identifier("plpgsql")) { UseAsBeforeBody = useAsBeforeBody };
+        CreateFunction literalFunction = (Assert.Single(definition.Functions).Value with { Body = literal }).ToCreateStatement(true);
+        CreateProcedure literalProcedure = (Assert.Single(definition.Procedures).Value with { Body = literal }).ToCreateStatement(true);
+
+        Assert.Null(literalFunction.PgQuoteBody);
+        Assert.Equal(useAsBeforeBody, literalFunction.UseAsBeforeBody);
+        Assert.Null(literalProcedure.PgQuoteBody);
+        Assert.Equal(useAsBeforeBody, literalProcedure.UseAsBeforeBody);
+    }
+
+    [Theory]
+    [InlineData("LANGUAGE sql IMMUTABLE STRICT LEAKPROOF SECURITY DEFINER PARALLEL SAFE COST 2.5 ROWS 7 SET app.mode TO 'x'", "")]
+    [InlineData("IMMUTABLE RETURNS NULL ON NULL INPUT EXTERNAL SECURITY DEFINER", "LANGUAGE sql LEAKPROOF PARALLEL SAFE COST 2.500 ROWS 7.0 SET app.mode = 'x'")]
     public void FunctionOptions_DiscardEquivalentSyntaxAndNormalizeEstimates(string before, string after)
     {
         var builder = CreateBuilder();
@@ -2142,6 +2323,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.NotNull(function.Options);
         Assert.Equal(PgRoutineVolatility.Immutable, function.Options.Volatility);
         Assert.True(function.Options.Strict);
+        Assert.True(function.Options.Leakproof);
         Assert.Equal(SecurityContext.Definer, function.Options.Security);
         Assert.Equal(PgRoutineParallel.Safe, function.Options.Parallel);
         Assert.Equal(2.5f, function.Options.Cost);
@@ -2149,7 +2331,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.IsType<PgRoutineSetting.ToValues>(Assert.Single(function.Options.Settings));
 
         var plainBuilder = CreateBuilder();
-        plainBuilder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS SETOF INT LANGUAGE sql IMMUTABLE STRICT SECURITY DEFINER PARALLEL SAFE COST 2.5 ROWS 7 SET app.mode TO 'x' AS $$body$$"), GetSchema(), 0);
+        plainBuilder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS SETOF INT LANGUAGE sql IMMUTABLE STRICT LEAKPROOF SECURITY DEFINER PARALLEL SAFE COST 2.5 ROWS 7 SET app.mode TO 'x' AS $$body$$"), GetSchema(), 0);
         Assert.Equal(Assert.Single(plainBuilder.ToDefinition().Functions).Value, function);
         string sql = function.ToCreateStatement(true).ToSql();
         Assert.DoesNotContain("EXTERNAL", sql);
@@ -4467,7 +4649,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         COMMENT ON INDEX ix IS 'index';
         COMMENT ON TYPE mood IS 'type';
         COMMENT ON DOMAIN label IS 'domain';
-        COMMENT ON TRIGGER audit ON items IS 'trigger'
+        COMMENT ON TRIGGER audit ON items IS 'trigger';
+        COMMENT ON MATERIALIZED VIEW totals IS 'materialized view'
         """;
         builder.ProcessStatements(ParseStatements(body1), GetSchema(), 31);
         string body2 = """
@@ -4478,13 +4661,18 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         CREATE FUNCTION f(IN arg INT, OUT result TEXT) LANGUAGE SQL AS 'opaque';
         CREATE PROCEDURE p() LANGUAGE SQL AS 'opaque';
         CREATE FUNCTION fire() RETURNS trigger LANGUAGE plpgsql AS 'opaque';
-        CREATE TRIGGER audit AFTER INSERT ON items EXECUTE FUNCTION fire()
+        CREATE TRIGGER audit AFTER INSERT ON items EXECUTE FUNCTION fire();
+        CREATE MATERIALIZED VIEW totals AS SELECT 1 AS id
         """;
         builder.ProcessStatements(ParseStatements(body2), GetSchema(), 32);
 
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.Equal(8, definition.Comments.Count);
+        Assert.Equal(9, definition.Comments.Count);
+        var materializedView = Assert.IsType<PgCommentTarget.DatabaseObject>(
+            Assert.Single(definition.Comments, comment => comment.Value == "materialized view").Key);
+        Assert.Equal(PgCommentObjectType.MaterializedView, materializedView.ObjectType);
+        Assert.Equal("totals", materializedView.Name.Name);
         KeyValuePair<PgCommentTarget, string> column = Assert.Single(definition.Comments, comment => comment.Key is PgCommentTarget.Column);
         Assert.Equal("column", column.Value);
         Assert.Equal("COMMENT ON COLUMN \"public\".\"items\".\"id\" IS 'column'", new CommentOn(column.Key.ToStatementTarget(), new Value.SingleQuotedString(column.Value)).ToSql());
@@ -4524,6 +4712,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("COMMENT ON COLUMN absent.id IS 'missing'")]
     [InlineData("COMMENT ON VIEW absent IS 'missing'")]
     [InlineData("COMMENT ON VIEW items IS 'wrong kind'")]
+    [InlineData("COMMENT ON MATERIALIZED VIEW absent IS 'missing'")]
+    [InlineData("COMMENT ON MATERIALIZED VIEW items IS 'wrong kind'")]
     [InlineData("COMMENT ON FUNCTION absent() IS 'missing'")]
     [InlineData("COMMENT ON FUNCTION f(TEXT) IS 'wrong signature'")]
     [InlineData("COMMENT ON PROCEDURE f(INT) IS 'wrong kind'")]
@@ -6748,6 +6938,82 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.NotEqual(Assert.Single(first.Checks.Values), Assert.Single(second.Checks.Values));
         Assert.NotEqual(Assert.Single(first.Exclusions.Values), Assert.Single(second.Exclusions.Values));
         Assert.NotEqual(Assert.Single(first.Indexes.Values), Assert.Single(second.Indexes.Values));
+    }
+
+    [Fact]
+    public void ComparisonExpressions_CanonicalizeCastsOfTypedConstants()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+        (string Sql, string Equivalent)[] cases =
+        [
+            ("CAST('1' AS INT)", "1"),
+            ("'-1'::integer", "-1"),
+            ("'t'::boolean", "true"),
+            ("'value'::text", "'value'"),
+            ("'Y'::bpchar", "'Y'"),
+            ("'Y'::character(1)", "'Y'"),
+            ("NULL::bpchar", "NULL"),
+            ("'2020-01-01'::date", "DATE '2020-01-01'"),
+            ("'14 days'::interval", "INTERVAL '14 days'"),
+            ("'english'::regconfig", "'english'")
+        ];
+
+        foreach ((string sql, string equivalent) in cases)
+        {
+            Expression parsed = ParseExpression(sql);
+
+            Assert.Equal(
+                normalizer.NormalizeExpression(ParseExpression(equivalent)),
+                normalizer.NormalizeExpression(parsed));
+            Assert.IsType<Cast>(normalizer.NormalizeExpressionNoFlatten(parsed));
+        }
+    }
+
+    [Theory]
+    [InlineData("'5'::smallint", "5")]
+    [InlineData("'-5'::smallint", "-5")]
+    [InlineData("'9000000000'::bigint", "9000000000")]
+    [InlineData("'-9000000000'::bigint", "-9000000000")]
+    [InlineData("'abc'::bpchar(3)", "'abc'")]
+    [InlineData("'english'::pg_catalog.regconfig", "'english'")]
+    [InlineData("' TRUE '::boolean", "true")]
+    [InlineData("'yes'::boolean", "true")]
+    [InlineData("'y'::boolean", "true")]
+    [InlineData("'on'::boolean", "true")]
+    [InlineData("'1'::boolean", "true")]
+    [InlineData("'false'::boolean", "false")]
+    [InlineData("'f'::boolean", "false")]
+    [InlineData("'no'::boolean", "false")]
+    [InlineData("'n'::boolean", "false")]
+    [InlineData("'off'::boolean", "false")]
+    [InlineData("'0'::boolean", "false")]
+    public void ComparisonExpressions_CanonicalizeTypedConstantSpellings(string sql, string equivalent)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+
+        Assert.Equal(
+            normalizer.NormalizeExpression(ParseExpression(equivalent)),
+            normalizer.NormalizeExpression(ParseExpression(sql)));
+    }
+
+    [Theory]
+    [InlineData("'not an integer'::integer")]
+    [InlineData("'2147483648'::integer")]
+    [InlineData("'70000'::smallint")]
+    [InlineData("'ab'::bpchar(3)")]
+    [InlineData("'english'::\"regconfig\"")]
+    [InlineData("'not a boolean'::boolean")]
+    [InlineData("'o'::boolean")]
+    [InlineData("'of'::boolean")]
+    [InlineData("'tru'::boolean")]
+    public void ComparisonExpressions_PreserveInvalidConstantCasts(string sql)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var normalizer = new PgExpressionNormalizer(config, new PgComponentNormalizer(config));
+
+        Assert.IsType<Cast>(normalizer.NormalizeExpression(ParseExpression(sql)));
     }
 
     [Fact]
@@ -9402,6 +9668,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     [InlineData("SMALLINT", "-32768", "-32768")]
     [InlineData("BIGINT", "'9223372036854775807'", "9223372036854775807")]
     [InlineData("BOOLEAN", "TRUE", "TRUE")]
+    [InlineData("INT", "5::INT", "5")]
     public void Partitions_NormalizeListBoundsForBoundKeyTypes(string type, string bound, string canonical)
     {
         var builder = CreateBuilder();
@@ -9509,7 +9776,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                     ],
                     Types = [
                         .. catalog.Types,
-                        new(new("pg_catalog", "int4multirange"), TypeKind.Multirange, "R", false)
+                        new(new("pg_catalog", "int4multirange"), TypeKind.Multirange, TypeCategory.Range, false)
                     ]
                 }
             }
@@ -9537,6 +9804,76 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         {
             var key = Assert.Single(tables.GetEntry(table).PartitionBy!.KeyBindings);
             Assert.Equal(["pg_catalog", expected], key!.OperatorClass!.Values.Select(part => part.Name));
+        }
+    }
+
+    [Theory]
+    [InlineData("INT", "any", true)]
+    [InlineData("INT", "anynonarray", true)]
+    [InlineData("INT", "anyarray", false)]
+    [InlineData("INT[]", "anycompatiblearray", true)]
+    [InlineData("INT[]", "anycompatiblenonarray", false)]
+    [InlineData("status", "anyenum", true)]
+    [InlineData("INT", "anyenum", false)]
+    [InlineData("INT", "anycompatiblerange", false)]
+    [InlineData("INT", "anycompatiblemultirange", false)]
+    [InlineData("INT", "record", false)]
+    [InlineData("pair[]", "_record", true)]
+    [InlineData("INT[]", "_record", false)]
+    [InlineData("INT", "unknown_pseudo_type", false)]
+    public void Partitions_ExplicitPolymorphicClassesMatchOnlyCompatibleKeyTypes(string columnType, string inputType, bool matches)
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var catalog = new PgOperatorClassCatalog(
+            [new("btree", new("public", "poly_ops"), new("pg_catalog", inputType), false)], [], [], []);
+        config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TYPE status AS ENUM ('ready', 'done');
+            CREATE TYPE pair AS (first INT, second INT);
+            CREATE TABLE root (id {columnType}) PARTITION BY LIST (id public.poly_ops)
+            """), GetSchema(), 220);
+
+        ObjectName? resolved = Assert.Single(builder.ToDefinition().Tables.GetEntry("root").PartitionBy!.KeyBindings)!.OperatorClass;
+
+        string[]? expected = matches ? ["public", "poly_ops"] : null;
+        Assert.Equal(expected, resolved?.Values.Select(part => part.Name).ToArray());
+    }
+
+    [Fact]
+    public void Partitions_ResolveImplicitMultirangesAndStaleCatalogEntries()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        PgOperatorClassCatalog catalog = config.ServerDefaults.OperatorClasses;
+        var multirange = new PgOperatorClassCatalog.SchemaQualifiedName("public", "amount_multirange");
+        var int4 = new PgOperatorClassCatalog.SchemaQualifiedName("pg_catalog", "int4");
+        config = config with
+        {
+            ServerDefaults = config.ServerDefaults with
+            {
+                OperatorClasses = catalog with
+                {
+                    Classes = [.. catalog.Classes, new("btree", new("public", "amount_ops"), multirange, false)],
+                    Types = [.. catalog.Types, new(new("public", "status"), TypeKind.Domain, 'N', false, BaseType: int4)]
+                }
+            }
+        };
+        var builder = new PgDefinitionBuilder(config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TYPE amount_range AS RANGE (SUBTYPE = INT);
+            CREATE TYPE status AS ENUM ('ready', 'done');
+            CREATE TABLE by_multirange (id amount_multirange) PARTITION BY RANGE (id amount_ops);
+            CREATE TABLE by_enum (id status) PARTITION BY LIST (id)
+            """), GetSchema(), 220);
+
+        var tables = builder.ToDefinition().Tables;
+        AssertClass("by_multirange", ["public", "amount_ops"]);
+        AssertClass("by_enum", ["pg_catalog", "enum_ops"]);
+
+        void AssertClass(string table, string[] expected)
+        {
+            var key = Assert.Single(tables.GetEntry(table).PartitionBy!.KeyBindings);
+            Assert.Equal(expected, key!.OperatorClass!.Values.Select(part => part.Name));
         }
     }
 
@@ -9580,7 +9917,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
                 new("btree", new("public", "integer_ops"), int4, false)
             ],
             [
-                new(pair, TypeKind.Composite, "C", false, ArrayType: pairArray),
+                new(pair, TypeKind.Composite, TypeCategory.Composite, false, ArrayType: pairArray),
                 new(pairArray, TypeKind.Base, TypeCategory.Array, false, ArrayElement: pair)
             ], [], []);
         config = config with { ServerDefaults = config.ServerDefaults with { OperatorClasses = catalog } };
@@ -10381,6 +10718,18 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(mode, child.Generated?.Mode);
         Assert.NotEqual(parent.Generated, child.Generated);
     }
+
+    private const string OwnerPolicyObjects = """
+        CREATE TABLE items (id INT);
+        CREATE VIEW v AS SELECT 1 AS id;
+        CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
+        CREATE SEQUENCE seq;
+        CREATE TYPE mood AS ENUM ('ok');
+        CREATE DOMAIN amount AS INT;
+        CREATE COLLATION german (LOCALE = 'de_DE');
+        CREATE FUNCTION f() RETURNS INT RETURN 0;
+        CREATE PROCEDURE p() LANGUAGE sql AS 'opaque'
+        """;
 
     private static PgTable BuildExpressionTable(string expression)
     {

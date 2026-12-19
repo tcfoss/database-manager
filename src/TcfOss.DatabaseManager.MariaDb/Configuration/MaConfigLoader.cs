@@ -13,9 +13,9 @@ public class MaConfigLoader(ILogger logger, IFileSystem? fileSystem = null) : My
 {
     public override Version DefaultVersion { get; } = new(11, 8, 2);
 
-    protected override AttributeDefaults GetAttributeDefaults()
+    protected override MyAttributeDefaults GetAttributeDefaults()
     {
-        return new AttributeDefaults
+        return new MyAttributeDefaults
         {
             NumericAttribute = MySqlNumericAttribute.Signed,
             SignedIntWidth = 11,

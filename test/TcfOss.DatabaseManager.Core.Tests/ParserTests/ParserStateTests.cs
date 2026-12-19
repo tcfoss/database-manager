@@ -1053,4 +1053,12 @@ public static class ParserStateTests
         }
         Assert.Null(state.StatementLabel);
     }
+
+    [Fact]
+    public static void ToInertOnly_EmptyNonSql_Throws()
+    {
+        var nonSql = new NonSqlList { Start = 0 };
+
+        Assert.Throws<InvalidOperationException>(() => nonSql.ToInertOnly());
+    }
 }

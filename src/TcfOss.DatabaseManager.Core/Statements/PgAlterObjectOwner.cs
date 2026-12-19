@@ -30,9 +30,12 @@ public record PgAlterObjectOwner(ObjectName Name, PgOwnerObjectKind Kind, Accoun
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        ItemRef? item = Kind == PgOwnerObjectKind.View
-            ? context.CreateDeclaredObjectRef(Name, ObjectType.View, ItemType.View)
-            : context.CreateDeclaredObjectRef(Name, ObjectType.Type, ItemType.Type);
+        ItemRef? item = Kind.Kind switch
+        {
+            PgOwnerObjectKind.ValueKind.View => context.CreateDeclaredObjectRef(Name, ObjectType.View, ItemType.View),
+            PgOwnerObjectKind.ValueKind.Collation => context.CreateDeclaredObjectRef(Name, ObjectType.Collation, ItemType.Collation),
+            _ => context.CreateDeclaredObjectRef(Name, ObjectType.Type, ItemType.Type)
+        };
         if (item != null)
         {
             yield return item;

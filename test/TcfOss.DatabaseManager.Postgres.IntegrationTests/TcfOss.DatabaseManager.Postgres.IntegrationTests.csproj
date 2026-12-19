@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>TcfOss.DatabaseManager.Postgres.IntegrationTests</RootNamespace>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- <PackageReference Include="Docker.DotNet.Enhanced" Version="3.130.0" /> -->
+    <PackageReference Include="Testcontainers" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.XunitV3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.Postgres.Hosting\TcfOss.DatabaseManager.Postgres.Hosting.csproj" />
+    <ProjectReference Include="..\..\src\TcfOss.DatabaseManager.Postgres\TcfOss.DatabaseManager.Postgres.csproj" />
+    <ProjectReference Include="..\TcfOss.DatabaseManager.Core.IntegrationTests\TcfOss.DatabaseManager.Core.IntegrationTests.csproj" />
+    <ProjectReference Include="..\TcfOss.DatabaseManager.Postgres.Tests\TcfOss.DatabaseManager.Postgres.Tests.csproj" />
+  </ItemGroup>
+
+</Project>

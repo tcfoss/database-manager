@@ -433,7 +433,7 @@ public class DependencyResolverTests
         {
             QuoteStyle = QuoteStyle.Ansi,
             Formatting = new DifferFormattingSettings { ObjectNamePrefixWithSchema = includeSchema },
-            AttributeDefaults = new AttributeDefaults(),
+            AttributeDefaults = new GenericAttributeDefaults(),
         };
         var provider = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType>
         {
@@ -487,7 +487,7 @@ public class DependencyResolverTests
         {
             QuoteStyle = QuoteStyle.Ansi,
             Formatting = new DifferFormattingSettings(),
-            AttributeDefaults = new AttributeDefaults(),
+            AttributeDefaults = new GenericAttributeDefaults(),
         };
         var provider = new SimpleObjectProvider(new Dictionary<ObjectHandle, ObjectType>
         {
