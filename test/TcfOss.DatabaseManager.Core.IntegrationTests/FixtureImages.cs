@@ -8,6 +8,9 @@ public static class FixtureImages
     public const string MariaDb_11_08 = "mariadb:11.8.9";
     public const string MariaDb_12_03 = "mariadb:12.3.3";
 
+    public const string Postgres_18 = "postgres:18.7";
+    public const string Postgres_17 = "postgres:17.12";
+
     public const string MsSql_2025 = "mcr.microsoft.com/mssql/server:2025-CU8-ubuntu-22.04";
     public const string MsSql_2022 = "mcr.microsoft.com/mssql/server:2022-latest";
 }

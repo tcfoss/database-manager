@@ -1,0 +1,24 @@
+﻿using TcfOss.DatabaseManager.Core.IntegrationTests;
+using TcfOss.DatabaseManager.Postgres.IntegrationTests.DatabaseFixtures;
+using Testcontainers.PostgreSql;
+using Xunit.Sdk;
+
+namespace TcfOss.DatabaseManager.Postgres.IntegrationTests.DownloadSchema;
+
+// ReSharper disable once UnusedMember.Global
+public class DownloadSchemaTests_Postgres_18_07 : PgDownloadSchemaTests<PostgreSqlBuilder, PostgreSqlContainer, DownloadSchemaTests_Postgres_18_07.ThisFixture>
+{
+    public DownloadSchemaTests_Postgres_18_07(ThisFixture fixture)
+    {
+        Fixture = fixture;
+    }
+
+    public class ThisFixture : PgDownloadSchemaFixture<PostgreSqlBuilder, PostgreSqlContainer>
+    {
+        public ThisFixture(IMessageSink messageSink)
+        {
+            DbFixture = new PgFixture_18_07(messageSink);
+            FsProjectFixture = new FsProjectFixture();
+        }
+    }
+}

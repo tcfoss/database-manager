@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Description>Convenience startup, configuration loading, logging, and dependency-injection setup for the DatabaseManager PostgreSQL provider.</Description>
+    <PackageTags>database;sql;postgresql;dependency-injection;hosting</PackageTags>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TcfOss.DatabaseManager.Core.Hosting\TcfOss.DatabaseManager.Core.Hosting.csproj" />
+    <ProjectReference Include="..\TcfOss.DatabaseManager.Postgres\TcfOss.DatabaseManager.Postgres.csproj" />
+  </ItemGroup>
+
+</Project>
