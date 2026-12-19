@@ -78,6 +78,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("relname", "Name"),
             ColumnConfig("relnamespace", "SchemaId"),
             ColumnConfig("reltype", "RowTypeId"),
+            ColumnConfig("relowner", "OwnerId"),
             ColumnConfig("relam", "AccessMethodId"),
             ColumnConfig("reltablespace", "TablespaceId"),
             ColumnConfig("relpersistence", "Persistence"),
@@ -134,6 +135,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("oid", "DataTypeId"),
             ColumnConfig("typname", "Name"),
             ColumnConfig("typnamespace", "SchemaId"),
+            ColumnConfig("typowner", "OwnerId"),
             ColumnConfig("typlen", "InternalLength"),
             ColumnConfig("typbyval", "PassedByValue"),
             ColumnConfig("typtype", "TypeKind"),
@@ -271,6 +273,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("oid", "RoutineId"),
             ColumnConfig("proname", "Name"),
             ColumnConfig("pronamespace", "SchemaId"),
+            ColumnConfig("proowner", "OwnerId"),
             ColumnConfig("prolang", "LanguageId"),
             ColumnConfig("procost", "EstimatedCost"),
             ColumnConfig("prorows", "EstimatedRows"),
@@ -371,6 +374,7 @@ _POSTGRES_CONFIGS = {
             ColumnConfig("refobjsubid", "ReferencedObjectSubId"),
             ColumnConfig("deptype", "DependencyKind"),
         ],
+        distinct=True,
         data_query_template=_SCOPED_OBJECTS + """SELECT {columns} FROM {table}
 WHERE (t.classid, t.objid) IN (SELECT class_id, object_id FROM scoped_objects)
 OR    (t.refclassid, t.refobjid) IN (SELECT class_id, object_id FROM scoped_objects)
@@ -400,6 +404,7 @@ WHERE (t.classoid, t.objoid) IN (SELECT class_id, object_id FROM scoped_objects)
             ColumnConfig("oid", "CollationId"),
             ColumnConfig("collname", "Name"),
             ColumnConfig("collnamespace", "SchemaId"),
+            ColumnConfig("collowner", "OwnerId"),
             ColumnConfig("collprovider", "Provider"),
             ColumnConfig("collisdeterministic", "IsDeterministic"),
             ColumnConfig("collencoding", "EncodingId"),
@@ -567,6 +572,32 @@ WHERE (t.classoid, t.objoid) IN (SELECT class_id, object_id FROM scoped_objects)
             ColumnConfig("spcname", "Name"),
         ],
         filter_by_schema=False,
+    ),
+    "PG_ROLES": TableConfig(
+        table_name="pg_roles",
+        schema_name="pg_catalog",
+        base_name_override="Role",
+        key_properties=["RoleId"],
+        column_configs=[
+            ColumnConfig("oid", "RoleId"),
+            ColumnConfig("rolname", "Name"),
+        ],
+        filter_by_schema=False,
+    ),
+    "PG_POLICY": TableConfig(
+        table_name="pg_policy",
+        schema_name="pg_catalog",
+        base_name_override="Policy",
+        key_properties=["PolicyId"],
+        column_configs=[
+            ColumnConfig("oid", "PolicyId"),
+            ColumnConfig("polname", "Name"),
+            ColumnConfig("polrelid", "RelationId"),
+            ColumnConfig("polcmd", "Command"),
+            ColumnConfig("polpermissive", "IsPermissive"),
+            ColumnConfig("polroles", "RoleIds"),
+        ],
+        schemas_join=_class_join("polrelid"),
     ),
     "PG_OPCLASS": TableConfig(
         table_name="pg_opclass",

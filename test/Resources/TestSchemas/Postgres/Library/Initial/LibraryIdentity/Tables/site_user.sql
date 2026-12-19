@@ -15,3 +15,18 @@ CREATE TABLE library_identity.site_user
 );
 CREATE INDEX idx_site_user_patron_id ON library_identity.site_user (patron_id);
 CREATE INDEX idx_site_user_employee_id ON library_identity.site_user (employee_id);
+ALTER TABLE library_identity.site_user ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_identity.site_user FORCE ROW LEVEL SECURITY;
+CREATE POLICY site_user_staff_read ON library_identity.site_user
+    FOR SELECT
+    TO librarian
+    USING (is_active);
+CREATE POLICY site_user_employee_only ON library_identity.site_user
+    AS RESTRICTIVE
+    FOR UPDATE
+    USING (employee_id IS NOT NULL)
+    WITH CHECK (email <> '' AND employee_id IS NOT NULL);
+CREATE POLICY site_user_registration ON library_identity.site_user
+    FOR INSERT
+    TO librarian, admin
+    WITH CHECK (registration_date <= CURRENT_TIMESTAMP);

@@ -102,6 +102,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 sequence.CacheSize,
                 sequence.IsCyclic)
             {
+                Owner = _helper.ResolveRole(relation.OwnerId, _snapshot.RolesById),
                 Unlogged = relation.Persistence == 'u',
                 OwnedBy = GetSequenceOwner(relation.RelationId)
             };
@@ -120,6 +121,10 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         SqlValueList<PgColumn> columns = [.. columnRows.Select(column => MapColumn(relation, column))];
         var table = new PgTable(_helper.CreateObjectIdentifier(relation.Name, relation.SchemaId), columns)
         {
+            Owner = _helper.ResolveRole(relation.OwnerId, _snapshot.RolesById),
+            RowSecurityEnabled = relation.RowSecurityEnabled ? true : null,
+            RowSecurityForced = relation.RowSecurityForced ? true : null,
+            Policies = MapPolicies(relation),
             Unlogged = relation.Persistence == 'u',
             AccessMethod = relation.AccessMethodId == 0
                 ? null
@@ -474,6 +479,71 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         {
             Options = GetConstraintOptions(constraint)
         };
+    }
+
+    private DatabaseComponentDict<PgPolicy> MapPolicies(RelationEntity relation)
+    {
+        DatabaseComponentDict<PgPolicy> policies = [];
+        if (!_snapshot.PoliciesByRelationId.TryGetValue(relation.RelationId, out IReadOnlyList<PolicyEntity>? rows))
+        {
+            return policies;
+        }
+
+        foreach (PolicyEntity row in rows)
+        {
+            PgPolicyCommand command = row.Command switch
+            {
+                'r' => PgPolicyCommand.Select,
+                'a' => PgPolicyCommand.Insert,
+                'w' => PgPolicyCommand.Update,
+                'd' => PgPolicyCommand.Delete,
+                '*' => PgPolicyCommand.All,
+                _ => throw new InvalidOperationException(
+                    $"Unsupported PostgreSQL policy command '{row.Command}' for {relation.Name}.{row.Name}.")
+            };
+            DeparsedPolicyEntity deparsed = ConstructionHelper.GetRequired(
+                _snapshot.DeparsedPoliciesByPolicyId, row.PolicyId, "deparsed policy");
+            CreatePolicy statement = ParsePolicy(relation, row, deparsed);
+            Expression? normalizedUsing = statement.Using == null
+                ? null
+                : _expressionNormalizer.NormalizeExpression(statement.Using);
+            Expression? normalizedCheck = statement.WithCheck != null
+                ? _expressionNormalizer.NormalizeExpression(statement.WithCheck)
+                : command == PgPolicyCommand.All || command == PgPolicyCommand.Update ? normalizedUsing : null;
+            Identifier name = _helper.CreateIdentifier(row.Name);
+            policies.Add(name, new PgPolicy(name, !row.IsPermissive, command, MapPolicyRoles(row))
+            {
+                Using = statement.Using == null ? null : _expressionNormalizer.NormalizeExpressionNoFlatten(statement.Using),
+                WithCheck = statement.WithCheck == null ? null : _expressionNormalizer.NormalizeExpressionNoFlatten(statement.WithCheck),
+                NormalizedUsing = normalizedUsing,
+                NormalizedWithCheck = normalizedCheck
+            });
+        }
+        return policies;
+    }
+
+    private SqlValueList<Account> MapPolicyRoles(PolicyEntity row)
+    {
+        if (row.RoleIds.Contains(0u))
+        {
+            return [];
+        }
+        var names = new SortedDictionary<string, Identifier>(StringComparer.Ordinal);
+        foreach (uint roleId in row.RoleIds)
+        {
+            Identifier name = _helper.ResolveRole(roleId, _snapshot.RolesById);
+            names.TryAdd(name.Name, name);
+        }
+        return [.. names.Values.Select(name => (Account)new Account.Identity(name))];
+    }
+
+    private CreatePolicy ParsePolicy(RelationEntity relation, PolicyEntity row, DeparsedPolicyEntity deparsed)
+    {
+        string usingClause = deparsed.UsingDefinition == null ? "" : $" USING ({deparsed.UsingDefinition})";
+        string checkClause = deparsed.CheckDefinition == null ? "" : $" WITH CHECK ({deparsed.CheckDefinition})";
+        string sql = $"CREATE POLICY {_helper.CreateIdentifier(row.Name).ToSql()} ON pg_catalog.__dbman_policy{usingClause}{checkClause}";
+        return _helper.ParseStatement(sql) as CreatePolicy
+            ?? throw new InvalidOperationException($"Failed to parse policy definition for {relation.Name}.{row.Name}.");
     }
 
     private StatementTableConstraint ParseConstraint(

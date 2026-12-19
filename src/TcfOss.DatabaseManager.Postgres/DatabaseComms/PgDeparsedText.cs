@@ -7,4 +7,5 @@ public record PgDeparsedText(
     IReadOnlyList<DeparsedColumnEntity> Columns,
     IReadOnlyList<DeparsedRelationEntity> Relations,
     IReadOnlyList<DeparsedDomainEntity> Domains,
-    IReadOnlyList<DeparsedObjectEntity> Objects);
+    IReadOnlyList<DeparsedObjectEntity> Objects,
+    IReadOnlyList<DeparsedPolicyEntity> Policies);

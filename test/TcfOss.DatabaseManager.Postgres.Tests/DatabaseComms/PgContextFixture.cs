@@ -42,6 +42,8 @@ public sealed class PgContextFixture : IDisposable
         Context.AddRange(PostgresContextTestData.GetRoutineLanguageEntities());
         Context.AddRange(PostgresContextTestData.GetTablespaceEntities());
         Context.AddRange(PostgresContextTestData.GetOperatorClassEntities());
+        Context.AddRange(PostgresContextTestData.GetRoleEntities());
+        Context.AddRange(PostgresContextTestData.GetPolicyEntities());
         Context.SaveChanges();
         Context.ChangeTracker.Clear();
     }

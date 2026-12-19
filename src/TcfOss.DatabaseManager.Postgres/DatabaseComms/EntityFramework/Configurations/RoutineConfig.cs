@@ -11,7 +11,7 @@ public class RoutineConfig : IEntityTypeConfiguration<RoutineEntity>
 {
     public void Configure(EntityTypeBuilder<RoutineEntity> builder)
     {
-        builder.ToSqlQuery("SELECT t.oid AS oid, t.proname AS proname, t.pronamespace AS pronamespace, t.prolang AS prolang, t.procost AS procost, t.prorows AS prorows, t.provariadic AS provariadic, t.prosupport::oid AS prosupport, t.prokind AS prokind, t.prosecdef AS prosecdef, t.proleakproof AS proleakproof, t.proisstrict AS proisstrict, t.proretset AS proretset, t.provolatile AS provolatile, t.proparallel AS proparallel, t.pronargdefaults AS pronargdefaults, t.prorettype AS prorettype, t.proargtypes AS proargtypes, t.proallargtypes AS proallargtypes, t.proargmodes AS proargmodes, t.proargnames AS proargnames, t.protrftypes AS protrftypes, t.prosrc AS prosrc, t.probin AS probin, t.proconfig AS proconfig FROM pg_catalog.pg_proc AS t");
+        builder.ToSqlQuery("SELECT t.oid AS oid, t.proname AS proname, t.pronamespace AS pronamespace, t.proowner AS proowner, t.prolang AS prolang, t.procost AS procost, t.prorows AS prorows, t.provariadic AS provariadic, t.prosupport::oid AS prosupport, t.prokind AS prokind, t.prosecdef AS prosecdef, t.proleakproof AS proleakproof, t.proisstrict AS proisstrict, t.proretset AS proretset, t.provolatile AS provolatile, t.proparallel AS proparallel, t.pronargdefaults AS pronargdefaults, t.prorettype AS prorettype, t.proargtypes AS proargtypes, t.proallargtypes AS proallargtypes, t.proargmodes AS proargmodes, t.proargnames AS proargnames, t.protrftypes AS protrftypes, t.prosrc AS prosrc, t.probin AS probin, t.proconfig AS proconfig FROM pg_catalog.pg_proc AS t");
 
         builder.HasKey(e => e.RoutineId);
 
@@ -23,6 +23,9 @@ public class RoutineConfig : IEntityTypeConfiguration<RoutineEntity>
             .HasColumnType("name");
         builder.Property(e => e.SchemaId)
             .HasColumnName("pronamespace")
+            .HasColumnType("oid");
+        builder.Property(e => e.OwnerId)
+            .HasColumnName("proowner")
             .HasColumnType("oid");
         builder.Property(e => e.LanguageId)
             .HasColumnName("prolang")

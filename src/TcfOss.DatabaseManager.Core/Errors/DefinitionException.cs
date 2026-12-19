@@ -251,6 +251,12 @@ public class DefinitionException(string message, SourceRef? sourceRef = null) : 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_InvalidReplicaIdentity);
     }
 
+    public class MissingOwner(string objectType, string objectName, SourceRef? sourceRef = null)
+        : DefinitionException(s_compositeFormat.Apply(objectType, objectName), sourceRef)
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Def_ObjectNoOwner);
+    }
+
     public class ConflictingOwnedSequenceOwner(ObjectIdentifier sequence, ObjectIdentifier table, SourceRef? sourceRef = null)
         : DefinitionException(s_compositeFormat.Apply(sequence, table), sourceRef)
     {

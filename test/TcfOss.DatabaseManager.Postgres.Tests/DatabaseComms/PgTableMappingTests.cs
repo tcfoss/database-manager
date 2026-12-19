@@ -1,6 +1,11 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
@@ -8,6 +13,9 @@ using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
+using TcfOss.DatabaseManager.Postgres.Lexing;
+using TcfOss.DatabaseManager.Postgres.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
 
@@ -137,6 +145,82 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
         Assert.Equal("idx_active_edition_accession", Assert.Single(table.Indexes.Values).Name.Name);
     }
 
+    [Fact]
+    public async Task MapsOwnersAndRowSecurity()
+    {
+        PgTableMappingResult result = await MapAsync();
+        var admin = new Identifier("admin", QuoteStyle.None);
+        var librarian = new Identifier("librarian", QuoteStyle.None);
+
+        Assert.Equal(librarian, result.Tables[TableHandle("library_identity", "employee")].Owner);
+        Assert.Equal(admin, result.Tables[TableHandle("library_catalog", "book")].Owner);
+        Assert.Equal(librarian, result.Sequences[SequenceHandle("library_catalog", "accession_number")].Owner);
+
+        PgTable book = result.Tables[TableHandle("library_catalog", "book")];
+        Assert.Null(book.RowSecurityEnabled);
+        Assert.Null(book.RowSecurityForced);
+        Assert.Empty(book.Policies);
+        PgTable patron = result.Tables[TableHandle("library_identity", "patron")];
+        Assert.True(patron.RowSecurityEnabled);
+        Assert.Null(patron.RowSecurityForced);
+        PgTable siteUser = result.Tables[TableHandle("library_identity", "site_user")];
+        Assert.True(siteUser.RowSecurityEnabled);
+        Assert.True(siteUser.RowSecurityForced);
+    }
+
+    [Fact]
+    public async Task MapsPoliciesEquivalentToTheirSourceDeclarations()
+    {
+        PgTableMappingResult result = await MapAsync();
+        DatabaseComponentDict<PgPolicy> source = BuildSourcePolicies("""
+            CREATE TABLE library_identity.site_user
+            (
+                employee_id integer,
+                email varchar(100) NOT NULL,
+                is_active boolean NOT NULL,
+                registration_date timestamp NOT NULL
+            );
+            CREATE POLICY site_user_staff_read ON library_identity.site_user
+                FOR SELECT
+                TO librarian
+                USING (is_active);
+            CREATE POLICY site_user_employee_only ON library_identity.site_user
+                AS RESTRICTIVE
+                FOR UPDATE
+                USING (employee_id IS NOT NULL)
+                WITH CHECK (email <> '' AND employee_id IS NOT NULL);
+            CREATE POLICY site_user_registration ON library_identity.site_user
+                FOR INSERT
+                TO librarian, admin
+                WITH CHECK (registration_date <= CURRENT_TIMESTAMP);
+            """);
+
+        DatabaseComponentDict<PgPolicy> loaded = result.Tables[TableHandle("library_identity", "site_user")].Policies;
+
+        Assert.Equal(3, source.Count);
+        Assert.Equal(source.Count, loaded.Count);
+        Identifier[] exactlyComparable =
+        [
+            new("site_user_staff_read", QuoteStyle.None),
+            new("site_user_registration", QuoteStyle.None)
+        ];
+        foreach (Identifier name in exactlyComparable)
+        {
+            Assert.Equal(source[name], loaded[name]);
+        }
+        // PostgreSQL stores WITH CHECK as ((email)::text <> ''::text); dropping the implicit column cast needs
+        // column-type-aware reconciliation, which is deferred to Milestone 4.
+        var employeeOnly = new Identifier("site_user_employee_only", QuoteStyle.None);
+        Assert.Equal(source[employeeOnly].NormalizedUsing, loaded[employeeOnly].NormalizedUsing);
+        Assert.NotNull(loaded[employeeOnly].WithCheck);
+        PgPolicy registration = loaded[new Identifier("site_user_registration", QuoteStyle.None)];
+        Assert.Equal(PgPolicyCommand.Insert, registration.Command);
+        Assert.False(registration.Restrictive);
+        Assert.Equal(["admin", "librarian"], registration.Roles.Select(role => Assert.IsType<Account.Identity>(role).Name.Name));
+        Assert.Null(registration.Using);
+        Assert.True(loaded[new Identifier("site_user_employee_only", QuoteStyle.None)].Restrictive);
+    }
+
     private async Task<PgTableMappingResult> MapAsync()
     {
         (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
@@ -151,6 +235,15 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
     private ObjectHandle SequenceHandle(string schema, string name)
     {
         return ObjectHandle.Create(Name(schema, name), _config.NameHandling);
+    }
+
+    private DatabaseComponentDict<PgPolicy> BuildSourcePolicies(string sql)
+    {
+        var parser = new PgParser();
+        var state = new ParserState(parser.Grammar, [.. new PgLexer().Tokenize(sql)]);
+        var builder = new PgDefinitionBuilder(_config, new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        builder.ProcessStatements(parser.Parse(state, null), new SchemaIdentifier("public", new CatalogIdentifier(_config.CatalogName)), 0);
+        return builder.ToDefinition().Tables[TableHandle("library_identity", "site_user")].Policies;
     }
 
     private ObjectIdentifier Name(string schema, string name)

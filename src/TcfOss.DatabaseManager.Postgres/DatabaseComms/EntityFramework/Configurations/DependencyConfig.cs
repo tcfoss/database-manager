@@ -11,7 +11,7 @@ public class DependencyConfig : IEntityTypeConfiguration<DependencyEntity>
 {
     public void Configure(EntityTypeBuilder<DependencyEntity> builder)
     {
-        builder.ToTable("pg_depend", "pg_catalog");
+        builder.ToSqlQuery("SELECT DISTINCT t.classid AS classid, t.objid AS objid, t.objsubid AS objsubid, t.refclassid AS refclassid, t.refobjid AS refobjid, t.refobjsubid AS refobjsubid, t.deptype AS deptype FROM pg_catalog.pg_depend AS t");
 
         builder.HasKey(e => new { e.ObjectClassId, e.ObjectId, e.ObjectSubId, e.ReferencedObjectClassId, e.ReferencedObjectId, e.ReferencedObjectSubId, e.DependencyKind });
 

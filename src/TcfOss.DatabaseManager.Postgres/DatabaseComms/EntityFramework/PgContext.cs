@@ -28,6 +28,8 @@ public sealed class PgContext(DbContextOptions<PgContext> options) : DbContext(o
     public DbSet<RoutineLanguageEntity> RoutineLanguages { get; set; }
     public DbSet<TablespaceEntity> Tablespaces { get; set; }
     public DbSet<OperatorClassEntity> OperatorClasses { get; set; }
+    public DbSet<RoleEntity> Roles { get; set; }
+    public DbSet<PolicyEntity> Policies { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -459,8 +459,10 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         ApplyPolicies(definition);
         _declarativeAlters.Apply(definition);
         ApplyRoutineOwners(definition, routineReferenceResolver);
+        List<SourcedException> errors =
+            new PgOwnerPolicy(Config, SourceManager, _declarativeAlters.SequenceOwnerSources).Apply(definition);
         ApplyComments(definition, routineReferenceResolver);
-        List<SourcedException> errors = ValidateDefinition(definition);
+        errors.AddRange(ValidateDefinition(definition));
         if (errors.Count != 0)
         {
             throw new ValidationExceptionSet(errors);

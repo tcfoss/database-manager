@@ -80,6 +80,7 @@ public class PgCreateDispatchTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("ALTER VIEW IF EXISTS app.target OWNER TO \"Writer\"", ItemType.View)]
     [InlineData("ALTER TYPE app.target OWNER TO \"Writer\"", ItemType.Type)]
     [InlineData("ALTER DOMAIN app.target OWNER TO \"Writer\"", ItemType.Type)]
+    [InlineData("ALTER COLLATION app.target OWNER TO \"Writer\"", ItemType.Collation)]
     public void AlterObjectOwner_RoundTripsAndReportsOnlyTarget(string sql, ItemType targetType)
     {
         var statement = Assert.IsType<PgAlterObjectOwner>(ParseStatement(sql));

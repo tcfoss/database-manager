@@ -54,7 +54,10 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                     PgOptions = ParseViewOptions(relation.StorageOptions)
                 };
                 PgView view = _viewBuilder.Prepare(statement, name, source, out _);
-                views.Add(ObjectHandle.Create(name, _config.NameHandling), view);
+                views.Add(ObjectHandle.Create(name, _config.NameHandling), view with
+                {
+                    Owner = _helper.ResolveRole(relation.OwnerId, _snapshot.RolesById)
+                });
                 continue;
             }
 
@@ -69,6 +72,7 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             PgMaterializedView materializedView = _viewBuilder.Prepare(materializedStatement, name, source, out _);
             materializedViews.Add(ObjectHandle.Create(name, _config.NameHandling), materializedView with
             {
+                Owner = _helper.ResolveRole(relation.OwnerId, _snapshot.RolesById),
                 Indexes = indexMapper.MapMaterializedViewIndexes(relation.RelationId, name)
             });
         }

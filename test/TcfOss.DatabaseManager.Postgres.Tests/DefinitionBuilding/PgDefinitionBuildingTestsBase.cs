@@ -18,9 +18,10 @@ public abstract class PgDefinitionBuildingTestsBase : ParserTestsBase<PgLexer, P
         return new SchemaIdentifier("public", new CatalogIdentifier("catalog"));
     }
 
-    protected static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null)
+    protected static PgDefinitionBuilder CreateBuilder(SourceManager? sourceManager = null, PgConfig? config = null)
     {
-        return new PgDefinitionBuilder(PgTestConfig.GetTestConfig(), sourceManager ?? new SourceManager(), NullLogger<PgDefinitionBuilder>.Instance);
+        return new PgDefinitionBuilder(config ?? PgTestConfig.GetTestConfig(), sourceManager ?? new SourceManager(),
+            NullLogger<PgDefinitionBuilder>.Instance);
     }
 
     protected static PgDefinition BuildDefinition(IEnumerable<Statement> statements, int sourceId = 0)

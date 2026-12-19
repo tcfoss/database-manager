@@ -30,7 +30,8 @@ public class DeparsedTextRetriever : IRetrieveDeparsedText
                 await QueryAsync<DeparsedColumnEntity>(context, PgDefinitionSql.DeparsedColumns, schemaArray, cancellationToken),
                 await QueryAsync<DeparsedRelationEntity>(context, PgDefinitionSql.DeparsedRelations, schemaArray, cancellationToken),
                 await QueryAsync<DeparsedDomainEntity>(context, PgDefinitionSql.DeparsedDomains, schemaArray, cancellationToken),
-                await QueryAsync<DeparsedObjectEntity>(context, PgDefinitionSql.DeparsedObjects, schemaArray, cancellationToken));
+                await QueryAsync<DeparsedObjectEntity>(context, PgDefinitionSql.DeparsedObjects, schemaArray, cancellationToken),
+                await QueryAsync<DeparsedPolicyEntity>(context, PgDefinitionSql.DeparsedPolicies, schemaArray, cancellationToken));
         }
         finally
         {

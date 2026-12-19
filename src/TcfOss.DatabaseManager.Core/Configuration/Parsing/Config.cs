@@ -22,6 +22,7 @@ public class Config
 
     public string? DefaultDefinerAccount { get; set; }
     public string? DefaultDefinerHost { get; set; }
+    public string? DefaultOwner { get; set; }
 
     public LogSettings Logging { get; set; } = new();
 

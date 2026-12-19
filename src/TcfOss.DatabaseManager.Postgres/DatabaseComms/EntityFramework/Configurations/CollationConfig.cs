@@ -11,7 +11,7 @@ public class CollationConfig : IEntityTypeConfiguration<CollationEntity>
 {
     public void Configure(EntityTypeBuilder<CollationEntity> builder)
     {
-        builder.ToSqlQuery("SELECT t.oid AS oid, t.collname AS collname, t.collnamespace AS collnamespace, t.collprovider AS collprovider, t.collisdeterministic AS collisdeterministic, t.collencoding AS collencoding, t.collcollate AS collcollate, t.collctype AS collctype, COALESCE(pg_catalog.to_jsonb(t) ->> 'colllocale', pg_catalog.to_jsonb(t) ->> 'colliculocale') AS colllocale, pg_catalog.to_jsonb(t) ->> 'collicurules' AS collicurules, t.collversion AS collversion FROM pg_catalog.pg_collation AS t");
+        builder.ToSqlQuery("SELECT t.oid AS oid, t.collname AS collname, t.collnamespace AS collnamespace, t.collowner AS collowner, t.collprovider AS collprovider, t.collisdeterministic AS collisdeterministic, t.collencoding AS collencoding, t.collcollate AS collcollate, t.collctype AS collctype, COALESCE(pg_catalog.to_jsonb(t) ->> 'colllocale', pg_catalog.to_jsonb(t) ->> 'colliculocale') AS colllocale, pg_catalog.to_jsonb(t) ->> 'collicurules' AS collicurules, t.collversion AS collversion FROM pg_catalog.pg_collation AS t");
 
         builder.HasKey(e => e.CollationId);
 
@@ -23,6 +23,9 @@ public class CollationConfig : IEntityTypeConfiguration<CollationEntity>
             .HasColumnType("name");
         builder.Property(e => e.SchemaId)
             .HasColumnName("collnamespace")
+            .HasColumnType("oid");
+        builder.Property(e => e.OwnerId)
+            .HasColumnName("collowner")
             .HasColumnType("oid");
         builder.Property(e => e.Provider)
             .HasColumnName("collprovider")

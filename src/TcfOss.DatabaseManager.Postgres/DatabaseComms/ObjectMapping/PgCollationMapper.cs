@@ -13,6 +13,7 @@ public sealed class PgCollationMapper(PgConfig config, PgDbSnapshot snapshot, Pg
     private readonly PgConfig _config = config;
     private readonly PgDbSnapshot _snapshot = snapshot;
     private readonly PgObjectScope _scope = scope;
+    private readonly ConstructionHelper _helper = new(config, snapshot.SchemasById);
 
     public DatabaseObjectDict<PgCollation> Map()
     {
@@ -45,6 +46,7 @@ public sealed class PgCollationMapper(PgConfig config, PgDbSnapshot snapshot, Pg
                 provider == PgCollationProvider.Libc ? row.CollateLocale : null,
                 provider == PgCollationProvider.Libc ? row.CharacterClassificationLocale : null)
             {
+                Owner = _helper.ResolveRole(row.OwnerId, _snapshot.RolesById),
                 Deterministic = row.IsDeterministic,
                 Rules = row.IcuRules,
                 Version = row.Version,

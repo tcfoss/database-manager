@@ -351,6 +351,7 @@ public class ParserTests : ParserTestsBase<GenericLexer, Parser>
     [InlineData("CREATE POLICY p ON app.items FOR SELECT USING (id > 0)", typeof(CreatePolicy))]
     [InlineData("ALTER INDEX app.parent_idx ATTACH PARTITION app.child_idx", typeof(AlterIndexAttachPartition))]
     [InlineData("ALTER DOMAIN app.amount OWNER TO writer", typeof(PgAlterObjectOwner))]
+    [InlineData("ALTER COLLATION app.german OWNER TO writer", typeof(PgAlterObjectOwner))]
     public void Statement_PostgresDeclarativeDdl_RoundTripsInGenericParser(string sql, Type statementType)
     {
         IWriteSql statement = ParseStatement(sql);

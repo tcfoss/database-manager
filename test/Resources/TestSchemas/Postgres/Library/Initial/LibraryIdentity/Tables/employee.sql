@@ -16,3 +16,4 @@ CREATE TABLE library_identity.employee
     is_volunteer boolean NOT NULL DEFAULT FALSE,
     date_of_birth date NOT NULL
 );
+ALTER TABLE library_identity.employee OWNER TO librarian;

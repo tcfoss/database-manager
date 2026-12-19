@@ -147,6 +147,7 @@ public class PgRoutineMappingTests(PgContextFixture fixture) : IClassFixture<PgC
             RoutineId = routine.RoutineId,
             Name = routine.Name,
             SchemaId = routine.SchemaId,
+            OwnerId = routine.OwnerId,
             LanguageId = routine.LanguageId,
             EstimatedCost = routine.EstimatedCost,
             EstimatedRows = routine.EstimatedRows,

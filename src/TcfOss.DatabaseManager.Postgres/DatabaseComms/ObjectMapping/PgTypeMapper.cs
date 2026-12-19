@@ -48,6 +48,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                 _ => throw new InvalidOperationException(
                     $"Unsupported PostgreSQL type kind '{row.TypeKind}' for {name}.")
             };
+            type = type with { Owner = _helper.ResolveRole(row.OwnerId, _snapshot.RolesById) };
 
             ObjectHandle handle = type.GetHandle(_config.NameHandling);
             types.Add(handle, type);

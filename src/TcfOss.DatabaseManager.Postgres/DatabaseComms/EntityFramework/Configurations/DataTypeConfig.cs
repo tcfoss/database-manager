@@ -11,7 +11,7 @@ public class DataTypeConfig : IEntityTypeConfiguration<DataTypeEntity>
 {
     public void Configure(EntityTypeBuilder<DataTypeEntity> builder)
     {
-        builder.ToSqlQuery("SELECT t.oid AS oid, t.typname AS typname, t.typnamespace AS typnamespace, t.typlen AS typlen, t.typbyval AS typbyval, t.typtype AS typtype, t.typcategory AS typcategory, t.typispreferred AS typispreferred, t.typisdefined AS typisdefined, t.typdelim AS typdelim, t.typrelid AS typrelid, t.typsubscript::oid AS typsubscript, t.typelem AS typelem, t.typarray AS typarray, t.typinput::oid AS typinput, t.typoutput::oid AS typoutput, t.typreceive::oid AS typreceive, t.typsend::oid AS typsend, t.typmodin::oid AS typmodin, t.typmodout::oid AS typmodout, t.typanalyze::oid AS typanalyze, t.typalign AS typalign, t.typstorage AS typstorage, t.typnotnull AS typnotnull, t.typbasetype AS typbasetype, t.typtypmod AS typtypmod, t.typndims AS typndims, t.typcollation AS typcollation, t.typdefault AS typdefault FROM pg_catalog.pg_type AS t");
+        builder.ToSqlQuery("SELECT t.oid AS oid, t.typname AS typname, t.typnamespace AS typnamespace, t.typowner AS typowner, t.typlen AS typlen, t.typbyval AS typbyval, t.typtype AS typtype, t.typcategory AS typcategory, t.typispreferred AS typispreferred, t.typisdefined AS typisdefined, t.typdelim AS typdelim, t.typrelid AS typrelid, t.typsubscript::oid AS typsubscript, t.typelem AS typelem, t.typarray AS typarray, t.typinput::oid AS typinput, t.typoutput::oid AS typoutput, t.typreceive::oid AS typreceive, t.typsend::oid AS typsend, t.typmodin::oid AS typmodin, t.typmodout::oid AS typmodout, t.typanalyze::oid AS typanalyze, t.typalign AS typalign, t.typstorage AS typstorage, t.typnotnull AS typnotnull, t.typbasetype AS typbasetype, t.typtypmod AS typtypmod, t.typndims AS typndims, t.typcollation AS typcollation, t.typdefault AS typdefault FROM pg_catalog.pg_type AS t");
 
         builder.HasKey(e => e.DataTypeId);
 
@@ -23,6 +23,9 @@ public class DataTypeConfig : IEntityTypeConfiguration<DataTypeEntity>
             .HasColumnType("name");
         builder.Property(e => e.SchemaId)
             .HasColumnName("typnamespace")
+            .HasColumnType("oid");
+        builder.Property(e => e.OwnerId)
+            .HasColumnName("typowner")
             .HasColumnType("oid");
         builder.Property(e => e.InternalLength)
             .HasColumnName("typlen")

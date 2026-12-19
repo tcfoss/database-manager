@@ -184,6 +184,39 @@ public class PgConfigurationBuilderTests
             builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
     }
 
+    [Theory]
+    [InlineData(null, null, QuoteStyle.None)]
+    [InlineData(" Admin ", "admin", QuoteStyle.None)]
+    [InlineData("\"admin\"", "admin", QuoteStyle.None)]
+    [InlineData("\"Admin\"", "Admin", QuoteStyle.Ansi)]
+    [InlineData("\"CURRENT_USER\"", "CURRENT_USER", QuoteStyle.Ansi)]
+    [InlineData("\"a\"\"b\"", "a\"b", QuoteStyle.Ansi)]
+    [InlineData("\"select\"", "select", QuoteStyle.Ansi)]
+    [InlineData("Owner$1", "owner$1", QuoteStyle.Ansi)]
+    public void BuildConfiguration_NormalizesDefaultOwner(string? rawOwner, string? expectedName, QuoteStyle expectedQuoteStyle)
+    {
+        PgConfig config = BuildWithDefaultOwner(rawOwner);
+
+        Assert.Equal(expectedName == null ? null : new Identifier(expectedName, expectedQuoteStyle), config.DefaultOwner);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"\"")]
+    [InlineData("CURRENT_USER")]
+    [InlineData("current_role")]
+    [InlineData("Session_User")]
+    [InlineData("public")]
+    [InlineData("\"public\"")]
+    [InlineData("NONE")]
+    [InlineData("two words")]
+    public void BuildConfiguration_RejectsDefaultOwnersThatAreNotNamedRoles(string rawOwner)
+    {
+        var error = Assert.Throws<ConfigurationException.InvalidDefaultOwner>(() => BuildWithDefaultOwner(rawOwner));
+
+        Assert.Contains($"'{rawOwner}'", error.Message);
+    }
+
     [Fact]
     public void BuildConfiguration_LoadsPostgresLibraryYaml()
     {
@@ -204,6 +237,7 @@ public class PgConfigurationBuilderTests
         Assert.Equal("postgres", config.CatalogName);
         Assert.Equal(3, config.Schemas.Count);
         Assert.Contains(config.Schemas.Values, schema => schema.SchemaName.Name == "library_catalog");
+        Assert.Equal(new Identifier("admin"), config.DefaultOwner);
         Assert.False(config.DatabaseAvailable);
     }
 
@@ -230,6 +264,16 @@ public class PgConfigurationBuilderTests
         Assert.Equal(["public", "\"MixedCase\""], config.Postgres!.SearchPath!);
         Assert.Equal("heap", config.Postgres.ServerDefaults!.TableAccessMethod);
         Assert.Equal("", config.Postgres.ServerDefaults.Tablespace);
+    }
+
+    private static PgConfig BuildWithDefaultOwner(string? rawOwner)
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.Port = "1";
+        rawConfig.Credentials.ConnectionTimeout = 1;
+        rawConfig.DefaultOwner = rawOwner;
+        return builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
     }
 
     private static string FindRepositoryResource(string relativePath)

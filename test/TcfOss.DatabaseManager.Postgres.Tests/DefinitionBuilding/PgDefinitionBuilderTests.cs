@@ -259,24 +259,49 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     }
 
     [Fact]
-    public void DeclarativeAlters_OmittedOwnersDoNotEmitAlterStatements()
+    public void OwnerPolicy_AppliesTheDefaultOwnerToObjectsWithoutDeclaredOwners()
     {
         var builder = CreateBuilder();
-        builder.ProcessStatements(ParseStatements("""
-            CREATE TABLE items (id INT);
-            CREATE VIEW v AS SELECT 1 AS id;
-            CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
-            CREATE SEQUENCE seq;
-            CREATE TYPE mood AS ENUM ('ok');
-            CREATE DOMAIN amount AS INT
-            """), GetSchema(), 33);
+        builder.ProcessStatements(ParseStatements(OwnerPolicyObjects + "; ALTER VIEW v OWNER TO writer"), GetSchema(), 33);
         PgDefinition definition = builder.ToDefinition();
 
-        Assert.Null(definition.Tables.GetEntry("items").ToAlterStateStatement(true));
-        Assert.Null(definition.Views.GetEntry("v").ToAlterOwnerStatement(true));
-        Assert.Null(definition.MaterializedViews.GetEntry("mv").ToAlterOwnerStatement(true));
-        Assert.Null(definition.Sequences.GetEntry("seq").ToAlterOwnerStatement(true));
-        Assert.All(definition.CustomTypes.Values, type => Assert.Null(type.ToAlterOwnerStatement(true)));
+        Identifier defaultOwner = PgTestConfig.DefaultOwner;
+        Assert.Equal(defaultOwner, definition.Tables.GetEntry("items").Owner);
+        Assert.Equal(new Identifier("writer"), definition.Views.GetEntry("v").Owner);
+        Assert.Equal(defaultOwner, definition.MaterializedViews.GetEntry("mv").Owner);
+        Assert.Equal(defaultOwner, definition.Sequences.GetEntry("seq").Owner);
+        Assert.Equal(defaultOwner, Assert.Single(definition.Collations.Values).Owner);
+        Assert.All(definition.CustomTypes.Values, type => Assert.Equal(defaultOwner, type.Owner));
+        Assert.Equal(defaultOwner, Assert.Single(definition.Functions.Values).Owner);
+        Assert.Equal(defaultOwner, Assert.Single(definition.Procedures.Values).Owner);
+        Assert.Equal("ALTER TABLE \"public\".\"items\" OWNER TO postgres",
+            definition.Tables.GetEntry("items").ToAlterStateStatement(true)?.ToSql());
+    }
+
+    [Fact]
+    public void OwnerPolicy_ReportsEveryObjectWithoutAnOwnerWhenNoDefaultIsConfigured()
+    {
+        var builder = CreateBuilder(config: PgTestConfig.GetTestConfig() with { DefaultOwner = null });
+        builder.ProcessStatements(ParseStatements(OwnerPolicyObjects + """
+            ;
+            CREATE TABLE owned (id INT);
+            CREATE SEQUENCE owned_ids OWNED BY owned.id;
+            ALTER TABLE owned OWNER TO writer
+            """), GetSchema(), 33);
+
+        var errors = Assert.Throws<ValidationExceptionSet>(builder.ToDefinition);
+
+        Assert.Equal(9, errors.Exceptions.Count);
+        Assert.All(errors.Exceptions, error =>
+        {
+            Assert.IsType<DefinitionException.MissingOwner>(error);
+            Assert.Equal(33, error.ObjectSourceRef?.SourceId);
+            Assert.DoesNotContain("owned", error.Message, StringComparison.Ordinal);
+        });
+        foreach (string kind in (string[])["TABLE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN", "COLLATION", "FUNCTION", "PROCEDURE"])
+        {
+            Assert.Contains(errors.Exceptions, error => error.Message.Contains($"definition of {kind} '", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
@@ -533,26 +558,59 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             "ALTER TABLE items REPLICA IDENTITY FULL, OWNER TO writer, ADD COLUMN label TEXT"), GetSchema(), 38));
         PgTable table = builder.ToDefinition().Tables.GetEntry("items");
         Assert.Null(table.ReplicaIdentity);
-        Assert.Null(table.Owner);
-        Assert.Null(table.ToAlterStateStatement(false));
+        Assert.Equal(PgTestConfig.DefaultOwner, table.Owner);
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("ALTER TABLE items OWNER TO writer;")]
-    public void DeclarativeAlters_AcceptOwnedSequenceWithMatchingOrUnmanagedTableOwner(string tableOwner)
+    [InlineData("", "postgres")]
+    [InlineData("ALTER TABLE items OWNER TO writer;", "writer")]
+    public void DeclarativeAlters_AcceptOwnedSequenceOwnerMatchingTheTableOwner(string tableOwner, string owner)
     {
         var builder = CreateBuilder();
         builder.ProcessStatements(ParseStatements($"""
             CREATE TABLE items (id INT);
             CREATE SEQUENCE ids OWNED BY items.id;
             {tableOwner}
-            ALTER SEQUENCE ids OWNER TO writer
+            ALTER SEQUENCE ids OWNER TO {owner}
             """), GetSchema(), 39);
 
         PgDefinition definition = builder.ToDefinition();
-        Assert.Equal("writer", definition.Sequences.GetEntry("ids").Owner?.Name);
-        Assert.Equal(tableOwner.Length == 0 ? null : "writer", definition.Tables.GetEntry("items").Owner?.Name);
+        Assert.Equal(owner, definition.Sequences.GetEntry("ids").Owner?.Name);
+        Assert.Equal(owner, definition.Tables.GetEntry("items").Owner?.Name);
+    }
+
+    [Theory]
+    [InlineData("", true, "postgres")]
+    [InlineData("ALTER TABLE items OWNER TO writer", true, "writer")]
+    [InlineData("ALTER TABLE items OWNER TO writer", false, "writer")]
+    public void OwnerPolicy_OwnedSequencesInheritTheTableOwner(string tableOwner, bool hasDefault, string expected)
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        var builder = CreateBuilder(config: hasDefault ? config : config with { DefaultOwner = null });
+        builder.ProcessStatements(ParseStatements($"""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id;
+            {tableOwner}
+            """), GetSchema(), 39);
+
+        PgDefinition definition = builder.ToDefinition();
+
+        Assert.Equal(new Identifier(expected), definition.Sequences.GetEntry("ids").Owner);
+    }
+
+    [Fact]
+    public void OwnerPolicy_RejectsAnOwnedSequenceOwnerThatDiffersFromTheDefaultTableOwner()
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE TABLE items (id INT);
+            CREATE SEQUENCE ids OWNED BY items.id
+            """), GetSchema(), 36);
+        builder.ProcessStatements(ParseStatements("ALTER SEQUENCE ids OWNER TO writer"), GetSchema(), 37);
+
+        var error = Assert.Throws<DefinitionException.ConflictingOwnedSequenceOwner>(builder.ToDefinition);
+
+        Assert.Equal(37, error.ObjectSourceRef?.SourceId);
     }
 
     [Theory]
@@ -1005,7 +1063,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgDefinition definition = builder.ToDefinition();
         var comments = definition.Comments;
 
-        PgStoredFunction owned = Assert.Single(definition.Functions.Values, function => function.Owner != null);
+        PgStoredFunction owned = Assert.Single(definition.Functions.Values, function => function.Owner?.Name == "writer");
         Assert.Equal("app", owned.Name.Schema.Name);
         Assert.Equal("writer", owned.Owner?.Name);
         Assert.Equal(new ValueArray<string>(["INT"]), owned.Identity.Parameters);
@@ -1085,7 +1143,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(forward.Functions, reverse.Functions);
         Assert.Equal(forward.Procedures, reverse.Procedures);
-        Assert.Null(Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 0).Owner);
+        Assert.Equal(PgTestConfig.DefaultOwner, Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 0).Owner);
         Assert.Equal(new Identifier("writer"), Assert.Single(forward.Functions.Values, function => function.Parameters.Count == 1).Owner);
         Assert.Equal(new Identifier("CURRENT_USER", QuoteStyle.Ansi), Assert.Single(forward.Procedures.Values).Owner);
 
@@ -10423,6 +10481,18 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(mode, child.Generated?.Mode);
         Assert.NotEqual(parent.Generated, child.Generated);
     }
+
+    private const string OwnerPolicyObjects = """
+        CREATE TABLE items (id INT);
+        CREATE VIEW v AS SELECT 1 AS id;
+        CREATE MATERIALIZED VIEW mv AS SELECT 1 AS id;
+        CREATE SEQUENCE seq;
+        CREATE TYPE mood AS ENUM ('ok');
+        CREATE DOMAIN amount AS INT;
+        CREATE COLLATION german (LOCALE = 'de_DE');
+        CREATE FUNCTION f() RETURNS INT RETURN 0;
+        CREATE PROCEDURE p() LANGUAGE sql AS 'opaque'
+        """;
 
     private static PgTable BuildExpressionTable(string expression)
     {

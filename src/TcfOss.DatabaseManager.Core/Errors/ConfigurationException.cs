@@ -83,6 +83,12 @@ public class ConfigurationException(string message, Exception? innerException = 
     public class ImplicitDefiner()
         : ConfigurationException(ErrorMessages.Err_Conf_ImplicitDefiner);
 
+    public class InvalidDefaultOwner(string owner)
+        : ConfigurationException(s_compositeFormat.Apply(owner))
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Conf_InvalidDefaultOwner);
+    }
+
     private static string GetMessage(string message)
     {
         return s_errorWithType.Apply(ErrorMessages.Err_Conf, message);

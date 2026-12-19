@@ -199,4 +199,25 @@ public static class PgDefinitionSql
             )
         ORDER BY class_id, object_id
         """;
+
+    /// <summary>The <c>USING</c> and <c>WITH CHECK</c> expressions of each row-level security policy.</summary>
+    public const string DeparsedPolicies = """
+        SELECT
+            p.oid AS policy_id,
+            pg_catalog.pg_get_expr(p.polqual, p.polrelid) AS using_definition,
+            pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) AS check_definition
+        FROM pg_catalog.pg_policy AS p
+        INNER JOIN pg_catalog.pg_class AS c
+            ON c.oid = p.polrelid
+        INNER JOIN pg_catalog.pg_namespace AS n
+            ON n.oid = c.relnamespace
+        WHERE n.nspname = ANY (@schemas)
+            AND NOT EXISTS (
+                SELECT FROM pg_catalog.pg_depend AS e
+                WHERE e.deptype = 'e'
+                    AND e.classid = 'pg_catalog.pg_class'::regclass
+                    AND e.objid = c.oid
+            )
+        ORDER BY policy_id
+        """;
 }

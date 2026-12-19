@@ -8,6 +8,7 @@ public class RoutineEntity
     public uint RoutineId { get; set; }
     public required string Name { get; set; }
     public uint SchemaId { get; set; }
+    public uint OwnerId { get; set; }
     public uint LanguageId { get; set; }
     public float EstimatedCost { get; set; }
     public float EstimatedRows { get; set; }

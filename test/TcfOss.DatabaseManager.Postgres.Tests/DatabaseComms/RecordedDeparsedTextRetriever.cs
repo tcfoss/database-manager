@@ -20,6 +20,7 @@ public sealed class RecordedDeparsedTextRetriever : IRetrieveDeparsedText
             PostgresContextTestData.GetDeparsedColumnEntities(),
             PostgresContextTestData.GetDeparsedRelationEntities(),
             PostgresContextTestData.GetDeparsedDomainEntities(),
-            PostgresContextTestData.GetDeparsedObjectEntities()));
+            PostgresContextTestData.GetDeparsedObjectEntities(),
+            PostgresContextTestData.GetDeparsedPolicyEntities()));
     }
 }

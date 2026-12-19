@@ -27,6 +27,9 @@ public record PgConfig : ConfigWithSchemaMapsBase<PgSchemaMapping>
 
     public required string CatalogName { get; init; }
 
+    /// <summary>The normalized role that owns objects whose definitions do not declare an owner.</summary>
+    public Identifier? DefaultOwner { get; init; }
+
     private static SqlValueList<Identifier> WithImplicitCatalog(SqlValueList<Identifier> searchPath)
     {
         if (searchPath.Any(schema =>

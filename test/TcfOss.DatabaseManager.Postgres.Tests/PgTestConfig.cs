@@ -11,6 +11,8 @@ namespace TcfOss.DatabaseManager.Postgres.Tests;
 
 public static class PgTestConfig
 {
+    public static Identifier DefaultOwner => new("postgres", QuoteStyle.None);
+
     public static DifferFormatManager GetDifferFormatManager()
     {
         var config = GetTestConfig();
@@ -48,6 +50,7 @@ public static class PgTestConfig
             AttributeDefaults = DefaultSettings.GetAttributeDefaults(),
             NormalizationSettings = DefaultSettings.GetNormalizationDefaults(),
             SearchPath = searchPath ?? [new Identifier("public", QuoteStyle.None)],
+            DefaultOwner = DefaultOwner,
             Formatting = formatSettings ?? new FormattingSettings()
         };
         return config;

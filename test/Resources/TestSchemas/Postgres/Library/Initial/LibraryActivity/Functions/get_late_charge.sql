@@ -13,3 +13,4 @@ AS $$
     FROM library_activity.active_rental AS r
     WHERE r.rental_id = p_rental_id
 $$;
+ALTER FUNCTION library_activity.get_late_charge(integer, numeric) OWNER TO librarian;

@@ -8,6 +8,7 @@ public class CollationEntity
     public uint CollationId { get; set; }
     public required string Name { get; set; }
     public uint SchemaId { get; set; }
+    public uint OwnerId { get; set; }
     public char Provider { get; set; }
     public bool IsDeterministic { get; set; }
     public int EncodingId { get; set; }

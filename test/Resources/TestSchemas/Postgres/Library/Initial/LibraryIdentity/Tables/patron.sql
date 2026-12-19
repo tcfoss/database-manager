@@ -13,3 +13,4 @@ CREATE TABLE library_identity.patron
     is_active boolean NOT NULL DEFAULT TRUE,
     registration_date date NOT NULL
 );
+ALTER TABLE library_identity.patron ENABLE ROW LEVEL SECURITY;

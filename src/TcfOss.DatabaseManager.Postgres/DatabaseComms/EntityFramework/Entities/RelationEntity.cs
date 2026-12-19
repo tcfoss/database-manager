@@ -9,6 +9,7 @@ public class RelationEntity
     public required string Name { get; set; }
     public uint SchemaId { get; set; }
     public uint RowTypeId { get; set; }
+    public uint OwnerId { get; set; }
     public uint AccessMethodId { get; set; }
     public uint TablespaceId { get; set; }
     public char Persistence { get; set; }

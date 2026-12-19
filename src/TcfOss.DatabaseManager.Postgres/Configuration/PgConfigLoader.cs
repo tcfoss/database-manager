@@ -1,15 +1,17 @@
 using System.IO.Abstractions;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.Configuration;
 
-public sealed class PgConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
+public sealed partial class PgConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
     : ConfigLoaderBase<PgConfig, PgSchemaMapping>(logger, fileSystem)
 {
     public override PgConfig LoadConfig(
@@ -55,7 +57,8 @@ public sealed class PgConfigLoader(ILogger logger, IFileSystem? fileSystem = nul
             Logging = rawConfig.Logging,
             MinPoolSize = rawConfig.MinPoolSize,
             MaxPoolSize = rawConfig.MaxPoolSize,
-            Schemas = schemas
+            Schemas = schemas,
+            DefaultOwner = GetDefaultOwner(rawConfig.DefaultOwner, quoteStyle)
         };
     }
 
@@ -90,6 +93,49 @@ public sealed class PgConfigLoader(ILogger logger, IFileSystem? fileSystem = nul
         };
         return (schema, mapping);
     }
+
+    /// <summary>
+    /// Parses and normalizes <c>DefaultOwner</c> so that it compares equal to role names normalized by
+    /// <c>PgDeclarativeAlterBuilder.NormalizeNamedRole</c>.
+    /// </summary>
+    private static Identifier? GetDefaultOwner(string? rawOwner, QuoteStyle quoteStyle)
+    {
+        if (rawOwner == null)
+        {
+            return null;
+        }
+
+        string trimmed = rawOwner.Trim();
+        bool quoted = trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"';
+        if (!quoted && !UnquotedRoleRegex().IsMatch(trimmed))
+        {
+            throw new ConfigurationException.InvalidDefaultOwner(rawOwner);
+        }
+        string name = quoted
+            ? trimmed[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal)
+            : trimmed.ToLowerInvariant();
+        if (!quoted && name is "current_user" or "current_role" or "session_user"
+            || name is "" or "public" or "none")
+        {
+            throw new ConfigurationException.InvalidDefaultOwner(rawOwner);
+        }
+
+        bool hasUppercase = name.AsSpan().ContainsAnyInRange('A', 'Z');
+        bool needsQuotes = hasUppercase
+            || !StandardIdentifierRegex().IsMatch(name)
+            || new PgFunctionNameProvider().IsReservedKeyword(name);
+        QuoteStyle ownerQuoteStyle = !needsQuotes ? QuoteStyle.None
+            : quoteStyle != QuoteStyle.None ? quoteStyle
+            : hasUppercase ? QuoteStyle.Ansi
+            : QuoteStyle.None;
+        return new Identifier(name, ownerQuoteStyle);
+    }
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_$]*$")]
+    private static partial Regex UnquotedRoleRegex();
+
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
+    private static partial Regex StandardIdentifierRegex();
 
     private static PgAttributeDefaults GetAttributeDefaults(ConfigParsing.AttributeDefaults? overrides)
     {

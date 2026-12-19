@@ -28,6 +28,8 @@ class DataQueryer:
             field.query_template or f"t.{con.quote_identifier(field.column_name)}"
             for field in table.fields
         )
+        if table.distinct:
+            selections = f"DISTINCT {selections}"
 
         source = (
             f"{con.quote_identifier(table.schema_name)}."

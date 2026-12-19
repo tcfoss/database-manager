@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, call, mock_open, patch
 
 from dbman_dev.code_generation import (
     containers,
+    data_queryer,
     data_types,
     generate_models_and_data,
     main,
@@ -347,8 +348,25 @@ class CatalogProjectionTests(unittest.TestCase):
         self.assertEqual(model.projection_sql, projection)
         self.assertEqual(model.cs_config_to_table, f'builder.ToSqlQuery("{projection}");')
 
+    def test_distinct_model_reads_distinct_shared_projection(self):
+        model = self._get_model(table_config.ColumnConfig("amhandler", "HandlerId"), distinct=True)
+        projection = (
+            "SELECT DISTINCT t.oid AS oid, t.amhandler AS amhandler FROM pg_catalog.pg_am AS t"
+        )
+        self.assertEqual(model.projection_sql, projection)
+        self.assertEqual(model.cs_config_to_table, f'builder.ToSqlQuery("{projection}");')
+
+        connection = MagicMock()
+        connection.quote_identifier.side_effect = lambda name: f'"{name}"'
+        queryer = data_queryer.DataQueryer(["library_catalog"], "n.nspname")
+        query, _ = queryer.build_data_query(connection, model)
+        self.assertTrue(query.startswith('SELECT DISTINCT t."oid", t."amhandler" FROM'), query)
+
     def _get_model(
-        self, handler: table_config.ColumnConfig, additional_predicate: str | None = None
+        self,
+        handler: table_config.ColumnConfig,
+        additional_predicate: str | None = None,
+        distinct: bool = False,
     ) -> table_config.ModelConfig:
         container = MagicMock()
         container.query_dict.return_value = [
@@ -364,6 +382,7 @@ class CatalogProjectionTests(unittest.TestCase):
             base_name_override="AccessMethod",
             column_configs=[table_config.ColumnConfig("oid", "AccessMethodId"), handler],
             additional_predicate=additional_predicate,
+            distinct=distinct,
         )
         return queryer.get_model(container, table)
 

@@ -60,6 +60,44 @@ public class PgDbDefinitionLoaderTests(PgContextFixture fixture) : IClassFixture
             Assert.IsType<Select>(materializedView.NormalizedBody).ToSql());
     }
 
+    [Fact]
+    public async Task LoadsOwnersForEveryOwnedObjectKind()
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        config = config with
+        {
+            Schemas = new[] { "library_catalog", "library_identity", "library_activity" }.ToDictionary(
+                name => new SchemaIdentifier(name, new CatalogIdentifier(config.CatalogName)),
+                name => new PgSchemaMapping
+                {
+                    SchemaName = new SchemaIdentifier(name, new CatalogIdentifier(config.CatalogName)),
+                    RootPath = "."
+                })
+        };
+        var repo = new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever());
+        var loader = new PgDbDefinitionLoader(config, repo, NullLogger<PgDbDefinitionLoader>.Instance);
+
+        PgDefinition definition = await loader.LoadDefinitionAsync(TestContext.Current.CancellationToken);
+
+        (string Name, Identifier? Owner)[] owners =
+        [
+            .. definition.Tables.Values.Select(table => (table.Name.Name, table.Owner)),
+            .. definition.Views.Values.Select(view => (view.Name.Name, view.Owner)),
+            .. definition.MaterializedViews.Values.Select(view => (view.Name.Name, view.Owner)),
+            .. definition.Sequences.Values.Select(sequence => (sequence.Name.Name, sequence.Owner)),
+            .. definition.CustomTypes.Values.Select(type => (type.Name.Name, type.Owner)),
+            .. definition.Collations.Values.Select(collation => (collation.Name.Name, collation.Owner)),
+            .. definition.Functions.Values.Select(function => (function.Name.Name, function.Owner)),
+            .. definition.Procedures.Values.Select(procedure => (procedure.Name.Name, procedure.Owner))
+        ];
+        Assert.Equal(
+            ["accession_code", "accession_number", "employee", "get_late_charge"],
+            owners.Where(owner => owner.Owner?.Name == "librarian").Select(owner => owner.Name).Order(StringComparer.Ordinal));
+        Assert.All(
+            owners.Where(owner => owner.Owner?.Name != "librarian"),
+            owner => Assert.Equal(new Identifier("admin", QuoteStyle.None), owner.Owner));
+    }
+
     private static ObjectHandle Handle(PgConfig config, string schema, string name)
     {
         return ObjectHandle.Create(

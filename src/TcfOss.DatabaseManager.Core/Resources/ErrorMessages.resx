@@ -75,6 +75,9 @@
     <data name="Err_Conf_DefinerHostWithoutAccount" xml:space="preserve">
         <value>DefaultDefinerHost cannot be specified without DefaultDefinerAccount.</value>
     </data>
+    <data name="Err_Conf_InvalidDefaultOwner" xml:space="preserve">
+        <value>DefaultOwner must name a role. '{0}' is not a named owner role.</value>
+    </data>
     <data name="Err_Conf_ImplicitDefiner" xml:space="preserve">
         <value>If specified, DEFINER must be an explicit user or role. Using CURRENT_USER or CURRENT_ROLE is not supported.</value>
     </data>
@@ -290,6 +293,9 @@
     </data>
     <data name="Err_Def_InvalidReplicaIdentity" xml:space="preserve">
         <value>Cannot use index '{1}' as replica identity for table '{0}': {2}.</value>
+    </data>
+    <data name="Err_Def_ObjectNoOwner" xml:space="preserve">
+        <value>The definition of {0} '{1}' must have an owner. Declare one with ALTER ... OWNER TO or configure DefaultOwner.</value>
     </data>
     <data name="Err_Def_ConflictingOwnedSequenceOwner" xml:space="preserve">
         <value>Sequence '{0}' is owned by a column of table '{1}' and must have the same owner as the table.</value>

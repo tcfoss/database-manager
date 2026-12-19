@@ -411,8 +411,8 @@ public abstract class ParserBase : IParser
             Word { Keyword: Keyword.SEQUENCE } => DdlParser.ParseAlterSequence(state),
             Word { Keyword: Keyword.INDEX } => DdlParser.ParseAlterIndexAttachPartition(state),
             Word { Keyword: Keyword.FUNCTION or Keyword.PROCEDURE } => DdlParser.ParseAlterRoutine(state),
-            Word { Keyword: Keyword.VIEW or Keyword.TYPE or Keyword.DOMAIN } => DdlParser.ParseAlterObjectOwner(state),
-            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN")
+            Word { Keyword: Keyword.VIEW or Keyword.TYPE or Keyword.DOMAIN or Keyword.COLLATION } => DdlParser.ParseAlterObjectOwner(state),
+            _ => throw state.ExpectedException("TABLE", "INDEX", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED VIEW", "SEQUENCE", "TYPE", "DOMAIN", "COLLATION")
         };
     }
 

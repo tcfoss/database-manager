@@ -8,6 +8,7 @@ public class DataTypeEntity
     public uint DataTypeId { get; set; }
     public required string Name { get; set; }
     public uint SchemaId { get; set; }
+    public uint OwnerId { get; set; }
     public short InternalLength { get; set; }
     public bool PassedByValue { get; set; }
     public char TypeKind { get; set; }

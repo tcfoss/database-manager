@@ -193,6 +193,13 @@ _POSTGRES_RECORDED_QUERIES = [
         _postgres_column("object_id", "ObjectId", "oid"),
         _postgres_column("definition", "Definition", "text"),
     ),
+    _postgres_deparse_query(
+        "DeparsedPolicies",
+        "DeparsedPolicyEntity",
+        _postgres_column("policy_id", "PolicyId", "oid"),
+        _postgres_column("using_definition", "UsingDefinition", "text", nullable=True),
+        _postgres_column("check_definition", "CheckDefinition", "text", nullable=True),
+    ),
 ]
 
 

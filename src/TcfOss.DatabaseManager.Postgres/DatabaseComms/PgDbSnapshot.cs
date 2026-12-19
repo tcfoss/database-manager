@@ -29,6 +29,8 @@ public sealed record PgDbRows
     public required IReadOnlyList<RoutineLanguageEntity> RoutineLanguages { get; init; }
     public required IReadOnlyList<TablespaceEntity> Tablespaces { get; init; }
     public required IReadOnlyList<OperatorClassEntity> OperatorClasses { get; init; }
+    public required IReadOnlyList<RoleEntity> Roles { get; init; }
+    public required IReadOnlyList<PolicyEntity> Policies { get; init; }
     public required PgDeparsedText Deparsed { get; init; }
 }
 
@@ -39,7 +41,7 @@ public sealed record PgDbRows
 /// <see cref="SchemasById"/>, <see cref="DataTypesById"/>, and <see cref="OperatorClassesById"/>
 /// also contain <c>pg_catalog</c> rows, so references to built-ins can be resolved.
 /// <see cref="AccessMethodsById"/>, <see cref="ExtensionsById"/>, <see cref="RoutineLanguagesById"/>,
-/// and <see cref="TablespacesById"/> contain every row. <see cref="CollationsById"/> also contains
+/// <see cref="TablespacesById"/>, and <see cref="RolesById"/> contain every row. <see cref="CollationsById"/> also contains
 /// catalog-provided collations referenced by requested columns or types. Dependencies and comments
 /// contain the rows involving an object in a requested schema. The remaining rows belong to the
 /// requested schemas.
@@ -97,12 +99,20 @@ public sealed class PgDbSnapshot(PgDbRows rows)
     public IReadOnlyDictionary<uint, RoutineLanguageEntity> RoutineLanguagesById { get; } = ById(rows.RoutineLanguages, language => language.LanguageId);
     public IReadOnlyDictionary<uint, TablespaceEntity> TablespacesById { get; } = ById(rows.Tablespaces, tablespace => tablespace.TablespaceId);
     public IReadOnlyDictionary<uint, OperatorClassEntity> OperatorClassesById { get; } = ById(rows.OperatorClasses, operatorClass => operatorClass.OperatorClassId);
+    public IReadOnlyDictionary<uint, RoleEntity> RolesById { get; } = ById(rows.Roles, role => role.RoleId);
+    public IReadOnlyDictionary<uint, IReadOnlyList<PolicyEntity>> PoliciesByRelationId { get; } = GroupById(
+            rows.Policies,
+            policy => policy.RelationId,
+            policies => policies.OrderBy(policy => policy.Name, StringComparer.Ordinal));
     public IReadOnlyDictionary<uint, DeparsedDomainEntity> DeparsedDomainsByTypeId { get; } = ById(rows.Deparsed.Domains, domain => domain.TypeId);
     public IReadOnlyDictionary<(uint RelationId, short ColumnNumber), DeparsedColumnEntity> DeparsedColumnsByRelationIdAndColumnNumber { get; } = rows.Deparsed.Columns.ToDictionary(
             row => (row.RelationId, row.ColumnNumber));
     public IReadOnlyDictionary<uint, DeparsedRelationEntity> DeparsedRelationsByRelationId { get; } = ById(
         rows.Deparsed.Relations,
         relation => relation.RelationId);
+    public IReadOnlyDictionary<uint, DeparsedPolicyEntity> DeparsedPoliciesByPolicyId { get; } = ById(
+        rows.Deparsed.Policies,
+        policy => policy.PolicyId);
     public IReadOnlyDictionary<(uint ClassId, uint ObjectId), DeparsedObjectEntity> DeparsedObjectsByObject { get; } = rows.Deparsed.Objects.ToDictionary(
             row => (row.ClassId, row.ObjectId));
     public PgDeparsedText Deparsed { get; } = rows.Deparsed;
@@ -134,6 +144,8 @@ public sealed class PgDbSnapshot(PgDbRows rows)
             RoutineLanguages = [.. RoutineLanguagesById.Values],
             Tablespaces = [.. TablespacesById.Values],
             OperatorClasses = [.. OperatorClassesById.Values],
+            Roles = [.. RolesById.Values],
+            Policies = [.. Flatten(PoliciesByRelationId)],
             Deparsed = Deparsed
         };
     }

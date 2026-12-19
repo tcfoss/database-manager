@@ -188,6 +188,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
                     DataTypeId = 900_001,
                     Name = "custom_base",
                     SchemaId = schemaId,
+                    OwnerId = rows.Roles.Single(role => role.Name == "admin").RoleId,
                     InternalLength = -1,
                     TypeKind = TypeKind.Base,
                     TypeCategory = TypeCategory.UserDefined,

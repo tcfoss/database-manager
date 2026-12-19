@@ -77,6 +77,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
                 FunctionReturn returnType = MapReturnType(row);
                 var function = new PgStoredFunction(name, parameters, returnType, body)
                 {
+                    Owner = _helper.ResolveRole(row.OwnerId, _snapshot.RolesById),
                     Options = MapFunctionOptions(row, language),
                 };
                 functions.Add(function.Identity, function);
@@ -85,6 +86,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
             {
                 var procedure = new PgStoredProcedure(name, parameters, body)
                 {
+                    Owner = _helper.ResolveRole(row.OwnerId, _snapshot.RolesById),
                     Options = MapProcedureOptions(row, language),
                 };
                 procedures.Add(procedure.Identity, procedure);

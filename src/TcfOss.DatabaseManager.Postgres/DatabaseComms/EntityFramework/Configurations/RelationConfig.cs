@@ -27,6 +27,9 @@ public class RelationConfig : IEntityTypeConfiguration<RelationEntity>
         builder.Property(e => e.RowTypeId)
             .HasColumnName("reltype")
             .HasColumnType("oid");
+        builder.Property(e => e.OwnerId)
+            .HasColumnName("relowner")
+            .HasColumnType("oid");
         builder.Property(e => e.AccessMethodId)
             .HasColumnName("relam")
             .HasColumnType("oid");

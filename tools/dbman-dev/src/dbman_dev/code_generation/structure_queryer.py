@@ -78,6 +78,7 @@ class StructureQueryer:
             additional_predicate=table.additional_predicate,
             order_by=table.order_by,
             data_query_template=table.data_query_template,
+            distinct=table.distinct,
         )
 
     def _build_table_query(self, table: tc.TableConfig) -> tuple[str, tuple[object, ...]]:

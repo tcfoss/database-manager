@@ -193,6 +193,10 @@ public sealed class PgObjectRepo(
             OperatorClasses = await context.OperatorClasses
                 .Where(operatorClass => lookupSchemaIds.Contains(operatorClass.SchemaId))
                 .ToListAsync(cancellationToken),
+            Roles = await context.Roles.ToListAsync(cancellationToken),
+            Policies = await context.Policies
+                .Where(policy => relationIds.Contains(policy.RelationId))
+                .ToListAsync(cancellationToken),
             // The deparse setup changes search_path for the rest of the transaction, so it runs last.
             Deparsed = await _deparsedTextRetriever.GetDeparsedTextAsync(context, schemaNames, cancellationToken),
         };
