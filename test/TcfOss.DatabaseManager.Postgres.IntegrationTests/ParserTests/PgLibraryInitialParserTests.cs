@@ -1,3 +1,4 @@
+using DotNet.Testcontainers.Builders;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements;
@@ -6,9 +7,9 @@ using TcfOss.DatabaseManager.Core.Tests.ParserTests;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
 
-namespace TcfOss.DatabaseManager.Postgres.Tests.ParserTests;
+namespace TcfOss.DatabaseManager.Postgres.IntegrationTests.ParserTests;
 
-public class PgLibraryInitialTemporaryParserTests : ParserTestsBase<PgLexer, PgParser>
+public class PgLibraryInitialParserTests : ParserTestsBase<PgLexer, PgParser>
 {
     [Theory]
     [MemberData(nameof(SqlFiles))]
@@ -49,12 +50,6 @@ public class PgLibraryInitialTemporaryParserTests : ParserTestsBase<PgLexer, PgP
 
     private static string GetFixtureDirectory()
     {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "DatabaseManager.slnx")))
-        {
-            directory = directory.Parent;
-        }
-        Assert.NotNull(directory);
-        return Path.Combine(directory.FullName, "test", "Resources", "TestSchemas", "Postgres", "Library", "Initial");
+        return Path.Combine(CommonDirectoryPath.GetProjectDirectory().DirectoryPath, "..", "Resources", "TestSchemas", "Postgres", "Library", "Initial");
     }
 }
