@@ -6,6 +6,8 @@ public interface IWriteFiles
 {
     public void RenameExistingFile(string filePath);
 
+    public void CreateDirectory(string path);
+
     public void WriteTextToFile(string filePath, string text, FileExistsAction fileExistsAction);
 
     public StreamWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction);

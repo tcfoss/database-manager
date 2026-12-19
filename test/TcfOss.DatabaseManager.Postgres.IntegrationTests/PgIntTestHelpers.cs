@@ -2,6 +2,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
@@ -10,7 +11,7 @@ using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.Hosting;
 using Testcontainers.PostgreSql;
 
-using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;using TcfOss.DatabaseManager.Core.App;
+using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.IntegrationTests;
 
@@ -29,12 +30,7 @@ public static class PgIntTestHelpers
             .WithResourceMapping(LibraryInitialDirectory, "/InitialSchemas");
     }
 
-    public static async Task<ExecResult> ExecScriptAsync(this IDatabaseContainer container, string script, CancellationToken ct)
-    {
-        return await container.ExecScriptAsync(script, ct);
-    }
-
-    public static (PgConfig Config, IHost Host) GetLibrarySchemaConfig(this IDatabaseContainer container, string rootPath, bool includeScripts, bool includeRefactors, ushort port, SqlDialect dialect = SqlDialect.MariaDb, EnvironmentVariableReaderBase? environmentVariableReader = null, bool objectNamePrefixWithSchema = true, bool enableSensitiveLogging = false)
+    public static (PgConfig Config, IHost Host) GetLibrarySchemaConfig(this IDatabaseContainer container, string rootPath, bool includeScripts, bool includeRefactors, ushort port, SqlDialect dialect = SqlDialect.Postgres, EnvironmentVariableReaderBase? environmentVariableReader = null, bool objectNamePrefixWithSchema = true, bool enableSensitiveLogging = false)
     {
         ConfigParsing.DeployScript[] catalogScripts = [];
         ConfigParsing.DeployScript[] activityScripts = [];

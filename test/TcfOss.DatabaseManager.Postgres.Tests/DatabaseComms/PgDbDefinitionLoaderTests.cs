@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Tests;
@@ -63,6 +64,18 @@ public class PgDbDefinitionLoaderTests(PgContextFixture fixture) : IClassFixture
         Assert.Contains(
             "\"library_activity\".\"rental_log\"",
             Assert.IsType<Select>(materializedView.NormalizedBody).ToSql());
+    }
+
+    [Fact]
+    public async Task ExcludesStoredMetadataTables()
+    {
+        Assert.NotEmpty(_fixture.ObjectIds(PgSystemTableIds.Relation, "library_catalog", StoredMetadataConstants.TableName));
+        var repo = new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever());
+        var loader = new PgDbDefinitionLoader(GetLibraryConfig(), repo, NullLogger<PgDbDefinitionLoader>.Instance);
+
+        PgDefinition definition = await loader.LoadDefinitionAsync(TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(definition.Tables.Values, table => table.Name.Name == StoredMetadataConstants.TableName);
     }
 
     [Fact]

@@ -32,7 +32,8 @@ public partial class PgDbDefinitionLoader(
         Dictionary<string, IReadOnlyCollection<string>> excludedNamesBySchema = schemaMappings
             .ToDictionary(
                 mapping => mapping.SchemaName.Name,
-                mapping => (IReadOnlyCollection<string>)mapping.ExcludeDatabaseObjectNames,
+                mapping => (IReadOnlyCollection<string>)[
+                    .. mapping.ExcludeDatabaseObjectNames, StoredMetadataConstants.TableName],
                 StringComparer.Ordinal);
         PgDbSnapshot snapshot = await _repo.GetSnapshotAsync(schemaNames, cancellationToken);
         var scope = new PgObjectScope(snapshot, excludedNamesBySchema);
