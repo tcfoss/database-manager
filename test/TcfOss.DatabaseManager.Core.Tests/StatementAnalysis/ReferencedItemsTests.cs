@@ -259,6 +259,8 @@ public class ReferencedItemsTests
     [InlineData("a REGEXP 'pattern'")]
     [InlineData("a RLIKE 'pattern'")]
     [InlineData("a IN (1, 2, 3)")]
+    [InlineData("TRIM(a)")]
+    [InlineData("TRIM(LEADING 'x' FROM a)")]
     public void VariousSimpleOneComponentExpressions(string sql)
     {
         var expr = ParseExpression(sql);
@@ -283,6 +285,8 @@ public class ReferencedItemsTests
     [InlineData("a RLIKE b")]
     [InlineData("a IN (b, 'c', 'd')")]
     [InlineData("EXISTS (SELECT b FROM a)")]
+    [InlineData("TRIM(b FROM a)")]
+    [InlineData("TRIM(a, b)")]
     public void VariousSimpleTwoComponentExpressions(string sql)
     {
         var expr = ParseExpression(sql);

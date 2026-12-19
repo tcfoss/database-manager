@@ -117,6 +117,71 @@ public class PgConfigurationBuilderTests
     }
 
     [Fact]
+    public void BuildConfiguration_OmittedCredentialFieldsUseDefaults()
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials = new ConfigParsing.Credentials { Hostname = "127.0.0.1", ConnectionTimeout = 1 };
+
+        PgDatabaseCredentials credentials = builder.BuildConfiguration(
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance).DatabaseCredentials;
+
+        Assert.Equal(5432, credentials.Port);
+        Assert.Equal(Environment.UserName, credentials.Username);
+        Assert.Null(credentials.Password);
+        Assert.Equal(SslMode.Prefer, credentials.SslMode);
+    }
+
+    [Fact]
+    public void BuildConfiguration_ServerDefaultsOverridesReplaceFallbackValues()
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.Port = "1";
+        rawConfig.Credentials.ConnectionTimeout = 1;
+        rawConfig.Postgres = new ConfigParsing.PgSettings
+        {
+            ServerDefaults = new ConfigParsing.PgServerDefaultsOverrides
+            {
+                Float8PassByValue = false,
+                CatalogTablespace = "pg_global_custom",
+                Tablespace = "fast_space",
+                DatabaseCollation = "C",
+                DatabaseCharacterType = "C"
+            }
+        };
+
+        PgServerDefaults defaults = builder.BuildConfiguration(
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance).ServerDefaults;
+
+        Assert.False(defaults.Float8PassByValue);
+        Assert.Equal(new Identifier("pg_global_custom"), defaults.CatalogTablespace);
+        Assert.Equal(new Identifier("fast_space"), defaults.Tablespace);
+        Assert.Equal("C", defaults.DatabaseCollation);
+        Assert.Equal("C", defaults.DatabaseCharacterType);
+    }
+
+    [Fact]
+    public void BuildConfiguration_EmptyServerDefaultsOverridesKeepFallbackValues()
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.Port = "1";
+        rawConfig.Credentials.ConnectionTimeout = 1;
+        PgConfig baseline = builder.BuildConfiguration(
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+        rawConfig.Postgres = new ConfigParsing.PgSettings
+        {
+            ServerDefaults = new ConfigParsing.PgServerDefaultsOverrides()
+        };
+
+        PgConfig config = builder.BuildConfiguration(
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+
+        Assert.Equal(baseline.ServerDefaults, config.ServerDefaults);
+    }
+
+    [Fact]
     public void BuildConfiguration_ExpandsCredentialEnvironmentVariables()
     {
         var builder = new PgConfigurationBuilder();
@@ -182,6 +247,93 @@ public class PgConfigurationBuilderTests
 
         Assert.Throws<ConfigurationException.InvalidFieldOneOfException>(() =>
             builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+    }
+
+    [Theory]
+    [InlineData(null, "Catalog")]
+    [InlineData(" ", "Catalog")]
+    public void BuildConfiguration_RejectsMissingCatalog(string? catalog, string fieldName)
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Catalog = catalog;
+
+        var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+
+        Assert.Contains(fieldName, error.Message);
+    }
+
+    [Fact]
+    public void BuildConfiguration_RejectsMissingCredentials()
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials = null;
+
+        var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+
+        Assert.Contains("Credentials", error.Message);
+    }
+
+    [Theory]
+    [InlineData(null, null, "Credentials.Hostname")]
+    [InlineData("${ENV:PG_BLANK}", null, "Credentials.Hostname")]
+    [InlineData("localhost", "${ENV:PG_BLANK}", "Credentials.Username")]
+    public void BuildConfiguration_RejectsBlankCredentialFields(string? hostname, string? username, string fieldName)
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.Hostname = hostname!;
+        rawConfig.Credentials.Username = username;
+        var environment = new TestEnvironmentReader(new Dictionary<string, string> { ["PG_BLANK"] = " " });
+
+        var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, environment, false, NullLogger.Instance));
+
+        Assert.Contains(fieldName, error.Message);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void BuildConfiguration_RejectsNonPositiveConnectionTimeout(int timeout)
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.ConnectionTimeout = timeout;
+
+        var error = Assert.Throws<ConfigurationException.InvalidFieldOneOfException>(() =>
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+
+        Assert.Contains("Credentials.ConnectionTimeout", error.Message);
+    }
+
+    [Theory]
+    [InlineData("TableAccessMethod")]
+    [InlineData("CatalogTablespace")]
+    [InlineData("Tablespace")]
+    [InlineData("DatabaseEncoding")]
+    public void BuildConfiguration_RejectsWhitespaceServerDefaultsOverride(string fieldName)
+    {
+        var builder = new PgConfigurationBuilder();
+        ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
+        rawConfig.Credentials!.Port = "1";
+        rawConfig.Credentials.ConnectionTimeout = 1;
+        ConfigParsing.PgServerDefaultsOverrides overrides = fieldName switch
+        {
+            "TableAccessMethod" => new() { TableAccessMethod = " " },
+            "CatalogTablespace" => new() { CatalogTablespace = " " },
+            "Tablespace" => new() { Tablespace = " " },
+            _ => new() { DatabaseEncoding = " " }
+        };
+        rawConfig.Postgres = new ConfigParsing.PgSettings { ServerDefaults = overrides };
+
+        var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+
+        Assert.Contains($"Postgres.ServerDefaults.{fieldName}", error.Message);
     }
 
     [Theory]

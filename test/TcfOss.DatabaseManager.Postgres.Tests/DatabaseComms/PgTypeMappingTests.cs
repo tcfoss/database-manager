@@ -37,6 +37,30 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
         Assert.Null(collation.Rules);
     }
 
+    [Theory]
+    [InlineData('b', "BuiltIn", "und-u-kn", null, null)]
+    [InlineData('c', "Libc", null, "C.UTF-8", "en_US.UTF-8")]
+    public async Task MapsCollationProviderAndProviderSpecificLocales(
+        char providerCode,
+        string expectedProvider,
+        string? expectedLocale,
+        string? expectedLcCollate,
+        string? expectedLcCtype)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        CollationEntity row = snapshot.CollationsById.Values.Single(collation => collation.Name == "catalog_title");
+        row.Provider = providerCode;
+        row.CollateLocale = "C.UTF-8";
+        row.CharacterClassificationLocale = "en_US.UTF-8";
+
+        PgCollation collation = Assert.Single(new PgCollationMapper(_config, snapshot, scope).Map().Values);
+
+        Assert.Equal(expectedProvider, collation.Provider.Kind.ToString());
+        Assert.Equal(expectedLocale, collation.Locale);
+        Assert.Equal(expectedLcCollate, collation.LcCollate);
+        Assert.Equal(expectedLcCtype, collation.LcCtype);
+    }
+
     [Fact]
     public async Task MapsEnumsCompositesRangesDomainsAndMultirangeIdentity()
     {
@@ -175,52 +199,7 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
     [Fact]
     public async Task MapsSupportedBaseTypeMetadataAndSupportFunctionSignatures()
     {
-        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
-        uint schemaId = _fixture.SchemaId("library_catalog");
-        PgDbRows rows = snapshot.ToRows();
-        snapshot = new PgDbSnapshot(rows with
-        {
-            DataTypes =
-            [
-                .. rows.DataTypes,
-                new DataTypeEntity
-                {
-                    DataTypeId = 900_001,
-                    Name = "custom_base",
-                    SchemaId = schemaId,
-                    OwnerId = rows.Roles.Single(role => role.Name == "admin").RoleId,
-                    InternalLength = -1,
-                    TypeKind = TypeKind.Base,
-                    TypeCategory = TypeCategory.UserDefined,
-                    IsDefined = true,
-                    ArrayDelimiter = ',',
-                    InputFunctionId = 900_002,
-                    OutputFunctionId = 900_003,
-                    Alignment = 'i',
-                    StorageMode = 'p'
-                }
-            ],
-            Routines =
-            [
-                .. rows.Routines,
-                new RoutineEntity
-                {
-                    RoutineId = 900_002,
-                    Name = "custom_base_in",
-                    SchemaId = schemaId,
-                    InputParameterTypeIds = [2275],
-                    BodySource = ""
-                },
-                new RoutineEntity
-                {
-                    RoutineId = 900_003,
-                    Name = "custom_base_out",
-                    SchemaId = schemaId,
-                    InputParameterTypeIds = [25],
-                    BodySource = ""
-                }
-            ]
-        });
+        PgDbSnapshot snapshot = await CreateSnapshotWithBaseTypeAsync('i', 'p');
         PgObjectScope scope = PgContextFixture.CreateLibraryScope(snapshot);
 
         PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
@@ -255,6 +234,203 @@ public class PgTypeMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
             result.Types[TypeHandle("library_catalog", "accession_code")]);
         Assert.Equal("'prefix'::TEXT", domain.Default?.ToSql());
         Assert.NotNull(domain.NormalizedDefault);
+    }
+
+    [Theory]
+    [InlineData('c', 'p', "Char", "Plain")]
+    [InlineData('s', 'e', "Int2", "External")]
+    [InlineData('d', 'x', "Double", "Extended")]
+    [InlineData('i', 'm', "Int4", "Main")]
+    public async Task MapsBaseTypeAlignmentAndStorageCodes(
+        char alignment,
+        char storage,
+        string expectedAlignment,
+        string expectedStorage)
+    {
+        PgDbSnapshot snapshot = await CreateSnapshotWithBaseTypeAsync(alignment, storage);
+
+        PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map();
+
+        PgCustomType.Base baseType = Assert.IsType<PgCustomType.Base>(
+            result.Types[TypeHandle("library_catalog", "custom_base")]);
+        Assert.Equal(expectedAlignment, baseType.Options.Alignment?.Kind.ToString());
+        Assert.Equal(expectedStorage, baseType.Options.Storage?.Kind.ToString());
+    }
+
+    [Theory]
+    [InlineData(1043, 14, 0, "VARCHAR(10)")]
+    [InlineData(1042, 7, 0, "BPCHAR(3)")]
+    [InlineData(1560, 12, 0, "BIT(8)")]
+    [InlineData(1562, 12, 0, "BIT VARYING(8)")]
+    [InlineData(1700, 327686, 0, "NUMERIC(5,2)")]
+    [InlineData(1700, 329730, 0, "NUMERIC(5,-2)")]
+    [InlineData(1083, 3, 0, "TIME(3)")]
+    [InlineData(1266, 3, 0, "TIME(3) WITH TIME ZONE")]
+    [InlineData(1114, 3, 0, "TIMESTAMP(3)")]
+    [InlineData(1184, 3, 0, "TIMESTAMP(3) WITH TIME ZONE")]
+    [InlineData(25, 10, 0, "TEXT")]
+    [InlineData(1015, 14, 1, "VARCHAR(10)[]")]
+    [InlineData(1009, -1, 2, "TEXT[][]")]
+    public async Task ResolvesCompositeFieldTypeModifiersAndArrayDimensions(
+        uint dataTypeId,
+        int typeModifier,
+        short arrayDimensions,
+        string expectedSql)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        ColumnEntity location = GetImprintLocationColumn(snapshot);
+        location.DataTypeId = dataTypeId;
+        location.TypeModifier = typeModifier;
+        location.ArrayDimensions = arrayDimensions;
+
+        PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, scope).Map();
+
+        PgCustomType.Composite composite = Assert.IsType<PgCustomType.Composite>(
+            result.Types[TypeHandle("library_catalog", "imprint")]);
+        Assert.Equal(expectedSql, composite.Attributes[1].DataType.ToSql());
+    }
+
+    [Fact]
+    public async Task MapsEnumWithoutLabelsAndCompositeWithoutAttributes()
+    {
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint enumId = _fixture.ObjectId(PgSystemTableIds.DataType, "library_catalog", "book_format");
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "imprint");
+        PgDbRows rows = snapshot.ToRows();
+        snapshot = new PgDbSnapshot(rows with
+        {
+            EnumLabels = [.. rows.EnumLabels.Where(label => label.DataTypeId != enumId)],
+            Columns = [.. rows.Columns.Where(column => column.RelationId != relationId)]
+        });
+
+        PgTypeMappingResult result = new PgTypeMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map();
+
+        Assert.Empty(Assert.IsType<PgCustomType.Enumerated>(result.Types[TypeHandle("library_catalog", "book_format")]).Labels);
+        Assert.Empty(Assert.IsType<PgCustomType.Composite>(result.Types[TypeHandle("library_catalog", "imprint")]).Attributes);
+    }
+
+    [Theory]
+    [InlineData(TypeKind.Base, TypeCategory.Array)]
+    [InlineData(TypeKind.Multirange, TypeCategory.Range)]
+    public async Task RejectsUnsupportedManagedTypeKind(char typeKind, char typeCategory)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        DataTypeEntity row = snapshot.DataTypesById[
+            _fixture.ObjectId(PgSystemTableIds.DataType, "library_catalog", "book_format")];
+        row.TypeKind = typeKind;
+        row.TypeCategory = typeCategory;
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTypeMapper(_config, snapshot, scope).Map());
+
+        Assert.Contains("Unsupported PostgreSQL type kind", exception.Message);
+    }
+
+    [Theory]
+    [InlineData('z', 'p', "alignment")]
+    [InlineData('i', 'z', "storage mode")]
+    public async Task RejectsUnsupportedBaseTypeAlignmentOrStorageCode(char alignment, char storage, string expectedOption)
+    {
+        PgDbSnapshot snapshot = await CreateSnapshotWithBaseTypeAsync(alignment, storage);
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTypeMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map());
+
+        Assert.Contains($"Unsupported PostgreSQL {expectedOption} 'z'", exception.Message);
+    }
+
+    [Fact]
+    public async Task RejectsCompositeFieldTypeMissingFromSnapshot()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        GetImprintLocationColumn(snapshot).DataTypeId = 999_999;
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTypeMapper(_config, snapshot, scope).Map());
+
+        Assert.Contains("Data type OID 999999 is absent", exception.Message);
+    }
+
+    [Fact]
+    public async Task RejectsCyclicArrayElementTypeReference()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        snapshot.DataTypesById[1009].ElementTypeId = 1009;
+        GetImprintLocationColumn(snapshot).DataTypeId = 1009;
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTypeMapper(_config, snapshot, scope).Map());
+
+        Assert.Contains("Cyclic PostgreSQL data type reference at _text", exception.Message);
+    }
+
+    [Fact]
+    public async Task RejectsRangeWhoseMultirangeTypeIsMissingFromSnapshot()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint rangeTypeId = _fixture.ObjectId(PgSystemTableIds.DataType, "library_activity", "closure_period");
+        snapshot.RangeTypesByDataTypeId[rangeTypeId].MultirangeTypeId = 999_999;
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new PgTypeMapper(_config, snapshot, scope).Map());
+
+        Assert.Contains("Data type OID 999999 is absent", exception.Message);
+    }
+
+    private async Task<PgDbSnapshot> CreateSnapshotWithBaseTypeAsync(char alignment, char storage)
+    {
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint schemaId = _fixture.SchemaId("library_catalog");
+        PgDbRows rows = snapshot.ToRows();
+        return new PgDbSnapshot(rows with
+        {
+            DataTypes =
+            [
+                .. rows.DataTypes,
+                new DataTypeEntity
+                {
+                    DataTypeId = 900_001,
+                    Name = "custom_base",
+                    SchemaId = schemaId,
+                    OwnerId = rows.Roles.Single(role => role.Name == "admin").RoleId,
+                    InternalLength = -1,
+                    TypeKind = TypeKind.Base,
+                    TypeCategory = TypeCategory.UserDefined,
+                    IsDefined = true,
+                    ArrayDelimiter = ',',
+                    InputFunctionId = 900_002,
+                    OutputFunctionId = 900_003,
+                    Alignment = alignment,
+                    StorageMode = storage
+                }
+            ],
+            Routines =
+            [
+                .. rows.Routines,
+                new RoutineEntity
+                {
+                    RoutineId = 900_002,
+                    Name = "custom_base_in",
+                    SchemaId = schemaId,
+                    InputParameterTypeIds = [2275],
+                    BodySource = ""
+                },
+                new RoutineEntity
+                {
+                    RoutineId = 900_003,
+                    Name = "custom_base_out",
+                    SchemaId = schemaId,
+                    InputParameterTypeIds = [25],
+                    BodySource = ""
+                }
+            ]
+        });
+    }
+
+    private ColumnEntity GetImprintLocationColumn(PgDbSnapshot snapshot)
+    {
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "imprint");
+        return snapshot.ColumnsByRelationId[relationId].Single(column => column.Name == "location");
     }
 
     private ObjectIdentifier TypeName(string schema, string name)

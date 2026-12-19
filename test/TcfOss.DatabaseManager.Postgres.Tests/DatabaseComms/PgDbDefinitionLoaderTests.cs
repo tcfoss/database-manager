@@ -1,9 +1,14 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements;
+using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
+using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
@@ -98,10 +103,100 @@ public class PgDbDefinitionLoaderTests(PgContextFixture fixture) : IClassFixture
             owner => Assert.Equal(new Identifier("admin", QuoteStyle.None), owner.Owner));
     }
 
+    [Fact]
+    public async Task SkipsAndReportsUnsupportedRoutineKinds()
+    {
+        using var fixture = new PgContextFixture();
+        RoutineEntity routine = fixture.Context.Routines.Single(row => row.RoutineId
+            == fixture.ObjectId(PgSystemTableIds.Routine, "library_activity", "get_late_charge"));
+        routine.RoutineKind = 'a';
+        await fixture.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var logger = new TestLogger();
+        var loader = new PgDbDefinitionLoader(GetLibraryConfig(),
+            new PgObjectRepo(fixture.CreateFactory(), new RecordedDeparsedTextRetriever()), new TypedLogger(logger));
+
+        PgDefinition definition = await loader.LoadDefinitionAsync(TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(definition.Functions.Values, function => function.Name.Name == "get_late_charge");
+        TestLogger.LogEntry warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("aggregate", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("get_late_charge", warning.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("available_books", "view")]
+    [InlineData("book_rental_totals", "materialized view")]
+    public async Task ReportsViewsThatCannotBeNormalized(string viewName, string kind)
+    {
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", viewName);
+        var repo = new PgObjectRepo(_fixture.CreateFactory(), new BrokenViewDeparsedTextRetriever(relationId));
+        var loader = new PgDbDefinitionLoader(GetLibraryConfig(), repo, NullLogger<PgDbDefinitionLoader>.Instance);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => loader.LoadDefinitionAsync(TestContext.Current.CancellationToken));
+
+        Assert.StartsWith($"Failed to normalize PostgreSQL {kind} ", error.Message, StringComparison.Ordinal);
+        Assert.Contains(viewName, error.Message, StringComparison.Ordinal);
+        Assert.NotNull(error.InnerException);
+    }
+
+    private static PgConfig GetLibraryConfig()
+    {
+        PgConfig config = PgTestConfig.GetTestConfig();
+        return config with
+        {
+            Schemas = new[] { "library_catalog", "library_identity", "library_activity" }.ToDictionary(
+                name => new SchemaIdentifier(name, new CatalogIdentifier(config.CatalogName)),
+                name => new PgSchemaMapping
+                {
+                    SchemaName = new SchemaIdentifier(name, new CatalogIdentifier(config.CatalogName)),
+                    RootPath = "."
+                })
+        };
+    }
+
     private static ObjectHandle Handle(PgConfig config, string schema, string name)
     {
         return ObjectHandle.Create(
             ObjectIdentifier.FromStrings(config.CatalogName, schema, name, config.QuoteStyle),
             config.NameHandling);
+    }
+
+    private sealed class TypedLogger(TestLogger inner) : ILogger<PgDbDefinitionLoader>
+    {
+        private readonly TestLogger _inner = inner;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+        {
+            return _inner.BeginScope(state);
+        }
+
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            return logLevel != LogLevel.Trace && _inner.IsEnabled(logLevel);
+        }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            _inner.Log(logLevel, eventId, state, exception, formatter);
+        }
+    }
+
+    private sealed class BrokenViewDeparsedTextRetriever(uint relationId) : IRetrieveDeparsedText
+    {
+        private readonly uint _relationId = relationId;
+
+        public async Task<PgDeparsedText> GetDeparsedTextAsync(
+            PgContext context, IReadOnlyCollection<string> schemas, CancellationToken cancellationToken = default)
+        {
+            PgDeparsedText text = await new RecordedDeparsedTextRetriever().GetDeparsedTextAsync(context, schemas, cancellationToken);
+            return text with
+            {
+                Relations = [.. text.Relations.Select(relation => relation.RelationId == _relationId
+                    ? relation with { ViewQuery = " SELECT missing_a, missing_b FROM library_catalog.book" }
+                    : relation)]
+            };
+        }
     }
 }

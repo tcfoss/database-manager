@@ -2,6 +2,7 @@ using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -73,22 +74,16 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
         IEnumerable<string> GetEnumLabels(uint typeId)
         {
-            if (!_snapshot.EnumLabelsByDataTypeId.TryGetValue(typeId, out IReadOnlyList<EnumLabelEntity>? labels))
-            {
-                throw new InvalidOperationException($"Enum type OID {typeId} has no recorded labels.");
-            }
-            return labels.Select(label => label.Label);
+            // PostgreSQL allows enums without labels, which have no pg_enum rows.
+            return _snapshot.EnumLabelsByDataTypeId.TryGetValue(typeId, out IReadOnlyList<EnumLabelEntity>? labels)
+                ? labels.Select(label => label.Label)
+                : [];
         }
 
         PgCustomType.Composite BuildComposite(DataTypeEntity type)
         {
-            if (!_snapshot.RelationsById.TryGetValue(type.CompositeRelationId, out RelationEntity? relation)
-                || !_snapshot.ColumnsByRelationId.TryGetValue(type.CompositeRelationId, out IReadOnlyList<ColumnEntity>? columns))
-            {
-                throw new InvalidOperationException(
-                    $"Composite type {type.Name} has no relation or attribute rows.");
-            }
-
+            // PostgreSQL allows composite types without attributes, which have no pg_attribute rows.
+            IReadOnlyList<ColumnEntity> columns = _snapshot.ColumnsByRelationId.GetValueOrDefault(type.CompositeRelationId, []);
             return new PgCustomType.Composite(
                 _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 [.. columns.Select(column => new PgCompositeTypeField(
@@ -96,17 +91,14 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                     resolver.Resolve(column.DataTypeId, column.TypeModifier, column.ArrayDimensions),
                     GetExplicitCollationName(
                         PgSystemTableIds.Relation,
-                        relation.RelationId,
+                        type.CompositeRelationId,
                         column.ColumnNumber,
                         column.CollationId)))]);
         }
 
         PgCustomType.Range BuildRange(DataTypeEntity type)
         {
-            if (!_snapshot.RangeTypesByDataTypeId.TryGetValue(type.DataTypeId, out RangeTypeEntity? range))
-            {
-                throw new InvalidOperationException($"Range type {type.Name} has no pg_range row.");
-            }
+            RangeTypeEntity range = _snapshot.RangeTypesByDataTypeId[type.DataTypeId];
 
             ObjectName? opClassName = null;
             if (range.OperatorClassId != 0)
@@ -145,10 +137,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
         PgCustomType.Domain BuildDomain(DataTypeEntity type)
         {
-            if (!_snapshot.DeparsedDomainsByTypeId.TryGetValue(type.DataTypeId, out DeparsedDomainEntity? deparsed))
-            {
-                throw new InvalidOperationException($"Domain {type.Name} has no deparsed type row.");
-            }
+            DeparsedDomainEntity deparsed = _snapshot.DeparsedDomainsByTypeId[type.DataTypeId];
 
             Expression? defaultExpression = deparsed.DefaultDefinition is { } defaultSql
                 ? NormalizeDomainExpression(defaultSql, "DEFAULT")
@@ -162,13 +151,8 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
                     {
                         continue;
                     }
-                    if (!_snapshot.DeparsedObjectsByObject.TryGetValue(
-                        (PgSystemTableIds.Constraint, constraint.ConstraintId),
-                        out DeparsedObjectEntity? deparsedConstraint))
-                    {
-                        throw new InvalidOperationException(
-                            $"Domain constraint {constraint.Name} has no deparsed definition.");
-                    }
+                    DeparsedObjectEntity deparsedConstraint =
+                        _snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Constraint, constraint.ConstraintId)];
                     domainConstraints.Add(MapDomainConstraint(constraint, deparsedConstraint.Definition));
                 }
             }
@@ -199,18 +183,11 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
         PgCustomType.Base BuildBase(DataTypeEntity type)
         {
-            PgTypeSupportFunction RequiredFunction(uint routineId, string option)
-            {
-                return GetSupportFunction(routineId)
-                    ?? throw new InvalidOperationException(
-                        $"Base type {type.Name} has no {option} support function.");
-            }
-
             return new PgCustomType.Base(
                 _helper.CreateObjectIdentifier(type.Name, type.SchemaId),
                 new PgBaseTypeOptions(
-                    RequiredFunction(type.InputFunctionId, "input"),
-                    RequiredFunction(type.OutputFunctionId, "output"))
+                    MapSupportFunction(type.InputFunctionId),
+                    MapSupportFunction(type.OutputFunctionId))
                 {
                     Receive = GetSupportFunction(type.ReceiveFunctionId),
                     Send = GetSupportFunction(type.SendFunctionId),
@@ -237,40 +214,36 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
         {
             string sql = $"CREATE DOMAIN pg_catalog.__dbman_domain AS text {definition}";
             CreateDomain parsed = ParseDomain(sql);
-            StatementDomainConstraint statementConstraint = parsed.Constraints.Single();
-            if (statementConstraint is StatementDomainConstraint.Check check)
+            var name = new Identifier(constraint.Name, _config.QuoteStyle);
+            return parsed.Constraints.Single() switch
             {
-                Expression expression = _expressionNormalizer.NormalizeExpressionNoFlatten(check.Expression);
-                return new PgDomainConstraint.Check(
-                    expression,
-                    new Identifier(constraint.Name, _config.QuoteStyle))
+                StatementDomainConstraint.Check check => new PgDomainConstraint.Check(
+                    _expressionNormalizer.NormalizeExpressionNoFlatten(check.Expression),
+                    name)
                 {
                     NormalizedExpression = _expressionNormalizer.NormalizeExpression(check.Expression)
-                };
-            }
-            if (statementConstraint is StatementDomainConstraint.Nullability nullability)
-            {
-                return new PgDomainConstraint.Nullability(
+                },
+                StatementDomainConstraint.Nullability nullability => new PgDomainConstraint.Nullability(
                     nullability.NotNull,
-                    new Identifier(constraint.Name, _config.QuoteStyle));
-            }
-            throw new InvalidOperationException(
-                $"Unsupported domain constraint kind '{constraint.ConstraintKind}' for {constraint.Name}.");
+                    name),
+                StatementDomainConstraint other => throw new DefensiveGuardException(
+                    true, "domain constraint type", other.GetType())
+            };
         }
 
         Expression NormalizeDomainExpression(string sql, string clause)
         {
             CreateDomain parsed = ParseDomain($"CREATE DOMAIN pg_catalog.__dbman_domain AS text {clause} {sql}");
-            return parsed.Default
-                ?? throw new InvalidOperationException($"PostgreSQL did not parse domain {clause} expression.");
+            return parsed.Default!;
         }
 
         PgTypeSupportFunction? GetSupportFunction(uint routineId)
         {
-            if (routineId == 0)
-            {
-                return null;
-            }
+            return routineId == 0 ? null : MapSupportFunction(routineId);
+        }
+
+        PgTypeSupportFunction MapSupportFunction(uint routineId)
+        {
             if (!_snapshot.RoutinesById.TryGetValue(routineId, out RoutineEntity? routine))
             {
                 throw new InvalidOperationException(
@@ -342,8 +315,7 @@ public sealed class PgTypeMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
     private CreateDomain ParseDomain(string sql)
     {
-        return _helper.ParseStatement(sql) as CreateDomain
-            ?? throw new InvalidOperationException("Expected a PostgreSQL CREATE DOMAIN statement.");
+        return (CreateDomain)_helper.ParseStatement(sql);
     }
 
 }

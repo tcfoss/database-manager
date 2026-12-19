@@ -123,7 +123,7 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
     {
         bool databaseAvailable = false;
         Version version = GetFallbackVersion(rawConfig.Version);
-        PgServerDefaults? serverDefaults = null;
+        PgServerDefaults serverDefaults;
         SqlValueList<Identifier> searchPath = GetConfiguredSearchPath(rawConfig.Postgres, credentials.Username);
 
         using var connection = new NpgsqlConnection(credentials.ConnectionString);
@@ -134,7 +134,6 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
         }
         catch (NpgsqlException exception)
         {
-            serverDefaults = new FallbackDatabaseDefaultLoader(logger).GetServerDefaults();
             s_logCouldNotConnect(
                 logger, credentials.Hostname, credentials.Port, credentials.DatabaseName, credentials.Username, exception);
         }
@@ -154,14 +153,17 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
             }
             serverDefaults = defaultLoader.GetServerDefaults();
         }
+        else
+        {
+            serverDefaults = new FallbackDatabaseDefaultLoader(logger).GetServerDefaults();
+        }
 
         return new Dictionary<string, object>
         {
             ["DatabaseCredentials"] = credentials,
             ["DatabaseAvailable"] = databaseAvailable,
             ["Version"] = version,
-            ["ServerDefaults"] = ApplyOverrides(serverDefaults
-                ?? throw new InvalidOperationException("PostgreSQL server defaults were not loaded."), rawConfig.Postgres?.ServerDefaults),
+            ["ServerDefaults"] = ApplyOverrides(serverDefaults, rawConfig.Postgres?.ServerDefaults),
             ["SearchPath"] = FoldSearchPath(searchPath)
         };
     }

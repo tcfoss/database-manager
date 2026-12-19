@@ -353,6 +353,30 @@ public class PgCreateIndexParserTests : ParserTestsBase<PgLexer, PgParser>
     }
 
     [Theory]
+    [InlineData("BTREE", "fillfactor = '70'", "fillfactor = 70")]
+    [InlineData("GIST", "buffering = 'on'", "buffering = on")]
+    [InlineData("GIST", "buffering = 'auto'", "buffering = auto")]
+    [InlineData("GIN", "gin_pending_list_limit = '4096'", "gin_pending_list_limit = 4096")]
+    [InlineData("BRIN", "pages_per_range = '128'", "pages_per_range = 128")]
+    public void IndexStorageOptions_AcceptQuotedValuesEmittedByPgGetIndexDef(string method, string quoted, string unquoted)
+    {
+        IWriteSql statement = ParseStatement($"CREATE INDEX ix ON items USING {method} (id) WITH ({quoted})");
+
+        Assert.Equal(ParseStatement($"CREATE INDEX ix ON items USING {method} (id) WITH ({unquoted})"), statement);
+    }
+
+    [Theory]
+    [InlineData("BTREE", "fillfactor = '7x'")]
+    [InlineData("BTREE", "fillfactor = '-1'")]
+    [InlineData("GIST", "buffering = 'maybe'")]
+    [InlineData("GIN", "gin_pending_list_limit = ''")]
+    [InlineData("BRIN", "pages_per_range = '1.5'")]
+    public void IndexStorageOptions_RejectInvalidQuotedValues(string method, string option)
+    {
+        Assert.ThrowsAny<ParseException>(() => ParseStatements($"CREATE INDEX ix ON items USING {method} (id) WITH ({option})"));
+    }
+
+    [Theory]
     [InlineData("BTREE", "buffering = AUTO")]
     [InlineData("GIN", "FILLFACTOR = 70")]
     [InlineData("GIN", "\"fillfactor\" = 70")]

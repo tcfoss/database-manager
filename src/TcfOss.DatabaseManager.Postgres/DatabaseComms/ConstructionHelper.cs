@@ -49,15 +49,15 @@ public class ConstructionHelper(PgConfig config, IReadOnlyDictionary<uint, Schem
     {
         return tablespaceId == 0
             ? _config.ServerDefaults.CatalogTablespace
-            : CreateIdentifier(GetRequired(tablespaces, tablespaceId, "tablespace").Name);
+            : CreateIdentifier(tablespaces[tablespaceId].Name);
     }
 
     internal Identifier ResolveRole(uint roleId, IReadOnlyDictionary<uint, RoleEntity> roles)
     {
-        RoleEntity role = GetRequired(roles, roleId, "role");
-        string name = role.Name ?? throw new InvalidOperationException($"Role OID {roleId} has no name.");
-        return PgDeclarativeAlterBuilder.NormalizeNamedRole(new Identifier(name, QuoteStyle.Ansi), _componentNormalizer)
-            ?? throw new InvalidOperationException($"Role OID {roleId} has the reserved name '{name}'.");
+        // Snapshots contain every role, and PostgreSQL rejects role names that normalize to PUBLIC or NONE.
+        return PgDeclarativeAlterBuilder.NormalizeNamedRole(
+            new Identifier(roles[roleId].Name!, QuoteStyle.Ansi),
+            _componentNormalizer)!;
     }
 
     internal static TValue GetRequired<TValue>(

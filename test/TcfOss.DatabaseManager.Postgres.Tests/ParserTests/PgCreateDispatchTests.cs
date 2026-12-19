@@ -334,6 +334,7 @@ public class PgCreateDispatchTests : ParserTestsBase<PgLexer, PgParser>
     [InlineData("COMMENT ON TYPE app.kind IS 'type'", "type")]
     [InlineData("COMMENT ON DOMAIN app.label IS 'domain'", "domain")]
     [InlineData("COMMENT ON VIEW app.v IS 'view'", "view")]
+    [InlineData("COMMENT ON MATERIALIZED VIEW app.mv IS 'materialized view'", "materialized view")]
     [InlineData("COMMENT ON SEQUENCE app.seq IS 'sequence'", "sequence")]
     [InlineData("COMMENT ON TABLE app.items IS 'it''''s'", "it''''s")]
     [InlineData("COMMENT ON TABLE app.items IS 'x''; DROP TABLE items; --'", "x''; DROP TABLE items; --")]

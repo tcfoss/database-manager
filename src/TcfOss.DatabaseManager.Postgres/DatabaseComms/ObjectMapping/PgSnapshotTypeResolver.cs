@@ -74,11 +74,6 @@ internal sealed class PgSnapshotTypeResolver(PgConfig config, PgDbSnapshot snaps
         {
             return type;
         }
-        if (type is PgDataType.Array array)
-        {
-            return new PgDataType.Array(ApplyTypeModifier(array.ElementType, catalogName, typeModifier));
-        }
-
         return catalogName switch
         {
             "bpchar" => new PgDataType.PgBpchar(checked((uint)(typeModifier - 4))),

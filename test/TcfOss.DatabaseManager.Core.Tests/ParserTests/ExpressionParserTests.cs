@@ -187,6 +187,16 @@ public class ExpressionParserTests : ParserTestsBase<GenericLexer, Parser>
         Assert.Throws<ParseException.ExpectedButFound>(() => ParseExpression(sql));
     }
 
+    [Theory]
+    [InlineData(Grammar.My, "TRIM(LEADING value)")]
+    [InlineData(Grammar.Ms, "TRIM(LEADING value)")]
+    [InlineData(Grammar.My, "TRIM(value, 'x')")]
+    public void ParseExpr_PostgresOnlyTrimFormsOutsidePostgres_Throw(Grammar grammar, string sql)
+    {
+        Assert.Throws<ParseException.ExpectedButFound>(() =>
+            ParseExpression(new ParserState(grammar, GetTokens(sql))));
+    }
+
     /* Arithmetic, comparison, and logical operators */
     [Theory]
     [InlineData("+3 > 0", Label = "unary plus comparison")]

@@ -9,6 +9,7 @@ using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntities;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.ObjectMapping;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.DatabaseComms;
 
@@ -149,4 +150,195 @@ public class PgTriggerMappingTests(PgContextFixture fixture) : IClassFixture<PgC
         Assert.NotNull(mapped.When);
         Assert.NotNull(mapped.NormalizedWhen);
     }
+
+    [Fact]
+    public async Task MapsStatementLevelBeforeTriggerWithDeleteAndTruncateEvents()
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_before_delete");
+        input.Trigger.TriggerTypeFlags = 2 | 8 | 32;
+
+        PgTrigger trigger = MapTrigger(input);
+
+        Assert.Equal(TriggerTime.Before, trigger.TriggerTime);
+        Assert.Equal(TriggerForEachType.Statement, trigger.ForEachType);
+        Assert.Collection(trigger.Events,
+            item => Assert.IsType<TriggerEvent.Delete>(item),
+            item => Assert.IsType<TriggerEvent.Truncate>(item));
+        Assert.Null(trigger.ConstraintOptions);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MapsConstraintTriggerOptions(bool hasReferencedRelation)
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_after_insert");
+        input.Trigger.ConstraintId = 900_001;
+        input.Trigger.ReferencedRelationId = hasReferencedRelation
+            ? _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "genre")
+            : 0;
+        input.Trigger.IsDeferrable = true;
+        input.Trigger.IsInitiallyDeferred = true;
+
+        PgTrigger trigger = MapTrigger(input);
+
+        PgTriggerConstraintOptions options = Assert.IsType<PgTriggerConstraintOptions>(trigger.ConstraintOptions);
+        Assert.Equal(hasReferencedRelation ? "genre" : null, options.FromTable?.Name);
+        Assert.True(options.Deferrable);
+        Assert.True(options.InitiallyDeferred);
+    }
+
+    [Fact]
+    public async Task MapsTransitionTableNames()
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_after_update");
+        input.Trigger.TriggerTypeFlags = 16;
+        input.Trigger.OldTransitionTableName = "old_books";
+        input.Trigger.NewTransitionTableName = "new_books";
+
+        PgTrigger trigger = MapTrigger(input);
+
+        Assert.Equal("old_books", trigger.OldTransitionTable?.Name);
+        Assert.Equal("new_books", trigger.NewTransitionTable?.Name);
+        Assert.Equal(TriggerForEachType.Statement, trigger.ForEachType);
+    }
+
+    [Fact]
+    public async Task MapsInsteadOfTriggerOnView()
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_after_insert");
+        input.Trigger.RelationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "available_books");
+        input.Trigger.TriggerTypeFlags = 1 | 4 | 64;
+
+        PgTriggerMappingResult result = Map(input);
+
+        ObjectHandle viewHandle = ObjectHandle.Create(
+            ObjectIdentifier.FromStrings(_config.CatalogName, "library_activity", "available_books", _config.QuoteStyle),
+            _config.NameHandling);
+        PgTrigger trigger = Assert.Single(result.Triggers[viewHandle].Values);
+        Assert.Equal(TriggerTime.InsteadOf, trigger.TriggerTime);
+        Assert.Equal("available_books", trigger.OnTable.Name);
+    }
+
+    [Theory]
+    [InlineData("book")]
+    [InlineData("tr_book_before_delete")]
+    public async Task SkipsTriggersOnExcludedRelationsOrWithExcludedNames(string excludedName)
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_before_delete");
+        var scope = new PgObjectScope(new PgDbSnapshot(input.Rows), new Dictionary<string, IReadOnlyCollection<string>>
+        {
+            ["library_catalog"] = [excludedName],
+            ["library_identity"] = [],
+            ["library_activity"] = []
+        });
+
+        PgTriggerMappingResult result = new PgTriggerMapper(_config, new PgDbSnapshot(input.Rows), scope,
+            input.Tables, input.Views).Map();
+
+        Assert.DoesNotContain(result.Triggers.Values.SelectMany(triggers => triggers.Values),
+            trigger => trigger.Name.Name == "tr_book_before_delete");
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidTriggerRows), DisableDiscoveryEnumeration = true)]
+    public async Task RejectsInconsistentTriggerCatalogRows(Action<TriggerEntity> mutate, string expectedMessage)
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_before_delete");
+        mutate(input.Trigger);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => Map(input));
+
+        Assert.Contains(expectedMessage, exception.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<Action<TriggerEntity>, string> InvalidTriggerRows => new()
+    {
+        { trigger => trigger.TriggerTypeFlags = 2 | 64 | 4, "has conflicting timing flags" },
+        { trigger => trigger.TriggerTypeFlags = 1, "has no event flags" },
+        { trigger => trigger.ArgumentCount = -1, "has a negative argument count" },
+        {
+            trigger =>
+            {
+                trigger.ArgumentCount = 1;
+                trigger.ArgumentBytes = Encoding.UTF8.GetBytes("unterminated");
+            },
+            "has malformed argument bytes"
+        },
+        {
+            trigger =>
+            {
+                trigger.ArgumentCount = 1;
+                trigger.ArgumentBytes = Encoding.UTF8.GetBytes("first\0second\0");
+            },
+            "argument count inconsistent with its argument bytes"
+        },
+        { trigger => trigger.HasWhenClause = true, "has no WHEN expression" },
+    };
+
+    [Fact]
+    public async Task RejectsTriggerOnRelationThatWasNotMapped()
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_before_delete");
+
+        var exception = Assert.Throws<InvalidOperationException>(() => Map(input with
+        {
+            Tables = [with(_config.NameHandling)]
+        }));
+
+        Assert.Contains("refers to an unmapped relation", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RejectsWhenClauseWhoseDeparsedDefinitionIsNotCreateTrigger()
+    {
+        TriggerMappingInput input = await GetInputAsync("tr_book_before_delete");
+        input.Trigger.HasWhenClause = true;
+        PgDbRows rows = input.Rows with
+        {
+            Deparsed = input.Rows.Deparsed with
+            {
+                Objects =
+                [
+                    .. input.Rows.Deparsed.Objects.Select(item =>
+                        item.ClassId == PgSystemTableIds.Trigger && item.ObjectId == input.Trigger.TriggerId
+                            ? item with { Definition = "SELECT 1" }
+                            : item)
+                ]
+            }
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(() => Map(input with { Rows = rows }));
+
+        Assert.Contains("has no WHEN expression", exception.Message, StringComparison.Ordinal);
+    }
+
+    private async Task<TriggerMappingInput> GetInputAsync(string triggerName)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        PgTableMappingResult tables = new PgTableMapper(_config, snapshot, scope).Map();
+        PgViewMappingResult views = new PgViewMapper(_config, snapshot, scope).Map();
+        PgDbRows rows = snapshot.ToRows();
+        return new TriggerMappingInput(rows, rows.Triggers.Single(trigger => trigger.Name == triggerName),
+            tables.Tables, views.Views);
+    }
+
+    private PgTriggerMappingResult Map(TriggerMappingInput input)
+    {
+        var snapshot = new PgDbSnapshot(input.Rows);
+        return new PgTriggerMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot),
+            input.Tables, input.Views).Map();
+    }
+
+    private PgTrigger MapTrigger(TriggerMappingInput input)
+    {
+        return Map(input).Triggers.Values.SelectMany(triggers => triggers.Values)
+            .Single(trigger => trigger.Name.Name == input.Trigger.Name);
+    }
+
+    private sealed record TriggerMappingInput(
+        PgDbRows Rows,
+        TriggerEntity Trigger,
+        DatabaseObjectDict<PgTable> Tables,
+        DatabaseObjectDict<PgView> Views);
 }

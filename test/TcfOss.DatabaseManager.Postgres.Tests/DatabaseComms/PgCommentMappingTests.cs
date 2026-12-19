@@ -1,5 +1,7 @@
+using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
@@ -150,5 +152,150 @@ public class PgCommentMappingTests(PgContextFixture fixture) : IClassFixture<PgC
             Assert.Equal(type, target.ObjectType);
             Assert.Equal(name, target.Name.Name);
         }
+    }
+    [Fact]
+    public async Task MapsCommentOnMaterializedView()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "book_rental_totals");
+
+        ValueDict<PgCommentTarget, string> comments = MapWithComment(snapshot, PgSystemTableIds.Relation, relationId, 0);
+
+        PgCommentTarget.DatabaseObject target = Assert.IsType<PgCommentTarget.DatabaseObject>(
+            Assert.Single(comments, comment => comment.Value == AddedComment).Key);
+        Assert.Equal(PgCommentObjectType.MaterializedView, target.ObjectType);
+        Assert.Equal("book_rental_totals", target.Name.Name);
+        Assert.Equal("COMMENT ON MATERIALIZED VIEW \"library_activity\".\"book_rental_totals\" IS NULL",
+            new CommentOn(target.ToStatementTarget(), new Value.Null()).ToSql());
+    }
+
+    [Theory]
+    [InlineData("library_catalog", "imprint", "publisher")]
+    [InlineData("library_activity", "book_rental_totals", "book_id")]
+    [InlineData("library_activity", "branch_closure", "branch_name")]
+    [InlineData("library_activity", "available_books", "book_id")]
+    public async Task MapsColumnCommentsOnCompositeTypesViewsAndPartitionedTables(string schema, string relation, string column)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, schema, relation);
+
+        ValueDict<PgCommentTarget, string> comments = MapWithComment(snapshot, PgSystemTableIds.Relation, relationId, 1);
+
+        PgCommentTarget.Column target = Assert.IsType<PgCommentTarget.Column>(
+            Assert.Single(comments, comment => comment.Value == AddedComment).Key);
+        Assert.Equal(relation, target.Table.Name);
+        Assert.Equal(column, target.Name.Name);
+    }
+
+    [Fact]
+    public async Task MapsCommentOnTableRowTypeAsTypeComment()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        RelationEntity book = snapshot.RelationsById[
+            _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "book")];
+
+        ValueDict<PgCommentTarget, string> comments = MapWithComment(snapshot, PgSystemTableIds.DataType, book.RowTypeId, 0);
+
+        PgCommentTarget.DatabaseObject target = Assert.IsType<PgCommentTarget.DatabaseObject>(
+            Assert.Single(comments, comment => comment.Value == AddedComment).Key);
+        Assert.Equal(PgCommentObjectType.Type, target.ObjectType);
+        Assert.Equal("book", target.Name.Name);
+    }
+
+    [Theory]
+    [InlineData("constraint index")]
+    [InlineData("constraint index column")]
+    [InlineData("materialized view row type")]
+    [InlineData("array type")]
+    [InlineData("type attribute")]
+    [InlineData("aggregate")]
+    [InlineData("partition trigger clone")]
+    [InlineData("constraint")]
+    public async Task IgnoresCommentsWithoutManagedCommentTarget(string target)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint indexId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "book_edition_pkey");
+        uint materializedViewId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "book_rental_totals");
+        RoutineEntity routine = snapshot.RoutinesById[
+            _fixture.ObjectId(PgSystemTableIds.Routine, "library_catalog", "title_similarity")];
+        TriggerEntity trigger = snapshot.TriggersById.Values.Single(item => item.Name == "tr_active_rental_after_insert");
+        (uint classId, uint objectId, int subId) = target switch
+        {
+            "constraint index" => (PgSystemTableIds.Relation, indexId, 0),
+            "constraint index column" => (PgSystemTableIds.Relation, indexId, 1),
+            "materialized view row type" => (PgSystemTableIds.DataType, snapshot.RelationsById[materializedViewId].RowTypeId, 0),
+            "array type" => (PgSystemTableIds.DataType, _fixture.ObjectId(PgSystemTableIds.DataType, "library_catalog", "_book_format"), 0),
+            "type attribute" => (PgSystemTableIds.DataType, _fixture.ObjectId(PgSystemTableIds.DataType, "library_catalog", "imprint"), 1),
+            "aggregate" => (PgSystemTableIds.Routine, routine.RoutineId, 0),
+            "partition trigger clone" => (PgSystemTableIds.Trigger, trigger.TriggerId, 0),
+            "constraint" => (PgSystemTableIds.Constraint, snapshot.ConstraintsByRelationId.Values
+                .SelectMany(rows => rows).Single(row => row.Name == "book_edition_pkey").ConstraintId, 0),
+            _ => throw new ArgumentOutOfRangeException(nameof(target), target, null)
+        };
+        routine.RoutineKind = 'a';
+        trigger.ParentTriggerId = trigger.TriggerId + 1;
+
+        ValueDict<PgCommentTarget, string> comments = MapWithComment(snapshot, classId, objectId, subId);
+
+        Assert.DoesNotContain(comments, comment => comment.Value == AddedComment);
+    }
+
+    [Fact]
+    public async Task IgnoresCommentsOnExcludedObjects()
+    {
+        (PgDbSnapshot snapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        var scope = new PgObjectScope(snapshot, new Dictionary<string, IReadOnlyCollection<string>>
+        {
+            ["library_catalog"] = ["book_format", "book_edition", "imprint", "title_similarity"],
+            ["library_identity"] = [],
+            ["library_activity"] = []
+        });
+        uint imprintId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_catalog", "imprint");
+        PgDbRows rows = snapshot.ToRows();
+        PgDbSnapshot commented = new(rows with
+        {
+            ObjectComments =
+            [
+                .. rows.ObjectComments,
+                new ObjectCommentEntity
+                {
+                    ObjectId = imprintId,
+                    ObjectClassId = PgSystemTableIds.Relation,
+                    ObjectSubId = 1,
+                    Comment = AddedComment
+                }
+            ]
+        });
+
+        ValueDict<PgCommentTarget, string> comments = new PgCommentMapper(_config, commented, scope).Map();
+
+        Assert.Equal(
+            [
+                "Fake foreign key to allow active_rental to be deleted",
+                "If null, the book is available to loan but cannot be deleted until fees are paid."
+            ],
+            comments.Values.Order(StringComparer.Ordinal));
+    }
+
+    private const string AddedComment = "added comment";
+
+    private ValueDict<PgCommentTarget, string> MapWithComment(PgDbSnapshot original, uint classId, uint objectId, int subId)
+    {
+        PgDbRows rows = original.ToRows();
+        PgDbSnapshot snapshot = new(rows with
+        {
+            ObjectComments =
+            [
+                .. rows.ObjectComments,
+                new ObjectCommentEntity
+                {
+                    ObjectId = objectId,
+                    ObjectClassId = classId,
+                    ObjectSubId = subId,
+                    Comment = AddedComment
+                }
+            ]
+        });
+        return new PgCommentMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map();
     }
 }

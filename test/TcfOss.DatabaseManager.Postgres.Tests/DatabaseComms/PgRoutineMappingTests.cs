@@ -140,6 +140,213 @@ public class PgRoutineMappingTests(PgContextFixture fixture) : IClassFixture<PgC
             diagnostic => Assert.Equal(("user_window", "window function"), (diagnostic.Name.Name, diagnostic.Kind)));
     }
 
+    [Theory]
+    [InlineData('o', RoutineParameterDirection.ValueKind.Out)]
+    [InlineData('b', RoutineParameterDirection.ValueKind.InOut)]
+    public async Task MapsCatalogArgumentModesToParameterDirections(char mode, RoutineParameterDirection.ValueKind expected)
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.AllParameterTypeIds = routine.InputParameterTypeIds;
+        routine.ParameterModes = ['i', mode];
+
+        PgStoredFunction function = MapFunction(rows, "get_late_charge");
+
+        Assert.Equal(RoutineParameterDirection.In, function.Parameters[0].Direction);
+        Assert.Equal(expected, function.Parameters[1].Direction.Kind);
+        Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType);
+    }
+
+    [Theory]
+    [InlineData(1231U, 1700U)]
+    [InlineData(2276U, 2276U)]
+    [InlineData(2277U, 2283U)]
+    [InlineData(5078U, 5077U)]
+    public async Task MapsVariadicParameterElementTypes(uint variadicTypeId, uint expectedElementTypeId)
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.AllParameterTypeIds = [expectedElementTypeId, variadicTypeId];
+        routine.ParameterModes = ['i', 'v'];
+
+        PgStoredFunction function = MapFunction(rows, "get_late_charge");
+
+        RoutineParameter.Postgres variadic = function.Parameters[1];
+        Assert.Equal(RoutineParameterDirection.Variadic, variadic.Direction);
+        Assert.Equal(function.Parameters[0].DataType, variadic.VariadicElementType);
+    }
+
+    [Fact]
+    public async Task MapsMissingOrEmptyCatalogParameterNamesToUnnamedParameters()
+    {
+        (PgDbRows rows, RoutineEntity lateCharge) = await GetRowsAsync("get_late_charge");
+        lateCharge.ParameterNames = ["", "p_lateness_rate"];
+        RoutineEntity similarity = rows.Routines.Single(routine => routine.Name == "title_similarity");
+        similarity.ParameterNames = null;
+
+        PgRoutineMappingResult result = Map(rows);
+
+        PgStoredFunction function = result.Functions.Values.Single(item => item.Name.Name == "get_late_charge");
+        Assert.Equal([null, "p_lateness_rate"], function.Parameters.Select(parameter => parameter.Name?.Name));
+        PgStoredFunction unnamed = result.Functions.Values.Single(item => item.Name.Name == "title_similarity");
+        Assert.All(unnamed.Parameters, parameter => Assert.Null(parameter.Name));
+    }
+
+    [Fact]
+    public async Task MapsSetReturningScalarFunctionToSetOfReturn()
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.ReturnsSet = true;
+
+        PgStoredFunction function = MapFunction(rows, "get_late_charge");
+
+        FunctionReturn.SetOf setOf = Assert.IsType<FunctionReturn.SetOf>(function.ReturnType);
+        Assert.IsType<FunctionReturn.DataTypeReturn>(setOf.ReturnType);
+    }
+
+    [Theory]
+    [InlineData(13U, "$libdir/late_charge", "'$libdir/late_charge', 'late_charge_impl'")]
+    [InlineData(12U, null, "'late_charge_impl'")]
+    public async Task MapsNonSqlRoutineBodiesToLiteralSource(uint languageId, string? libraryName, string expected)
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.LanguageId = languageId;
+        routine.LibraryName = libraryName;
+        routine.BodySource = "late_charge_impl";
+
+        PgStoredFunction function = MapFunction(rows, "get_late_charge");
+
+        PgRoutineBody.Literal body = Assert.IsType<PgRoutineBody.Literal>(function.Body);
+        Assert.Equal(expected, body.RawLiteral);
+        Assert.True(body.UseAsBeforeBody);
+    }
+
+    [Theory]
+    [InlineData('s', PgRoutineParallel.ValueKind.Safe)]
+    [InlineData('r', PgRoutineParallel.ValueKind.Restricted)]
+    public async Task MapsParallelSafetyAndSecurityDefinerFunctionOptions(char parallelSafety, PgRoutineParallel.ValueKind expected)
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("get_late_charge");
+        routine.ParallelSafety = parallelSafety;
+        routine.SecurityDefiner = true;
+
+        PgStoredFunction function = MapFunction(rows, "get_late_charge");
+
+        Assert.Equal(expected, function.Options?.Parallel.Kind);
+        Assert.Equal(SecurityContext.Definer, function.Options?.Security);
+    }
+
+    [Fact]
+    public async Task MapsSecurityDefinerProcedureWithSqlStandardBodyFromDeparsedDefinition()
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync("refresh_book_rental_totals");
+        routine.LanguageId = 14U;
+        routine.BodySource = "";
+        routine.SecurityDefiner = true;
+        rows = ReplaceDeparsed(rows, routine.RoutineId,
+            "CREATE OR REPLACE PROCEDURE library_activity.refresh_book_rental_totals()\n LANGUAGE sql\nBEGIN ATOMIC\n SELECT 1;\nEND\n");
+
+        PgStoredProcedure procedure = Assert.Single(Map(rows).Procedures.Values);
+
+        Assert.IsNotType<PgRoutineBody>(procedure.Body, exactMatch: false);
+        Assert.Equal(SecurityContext.Definer, procedure.Options?.Security);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidRoutineRows), DisableDiscoveryEnumeration = true)]
+    public async Task RejectsInconsistentRoutineCatalogRows(string routineName, Action<RoutineEntity> mutate,
+        string expectedMessage)
+    {
+        (PgDbRows rows, RoutineEntity routine) = await GetRowsAsync(routineName);
+        mutate(routine);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => Map(rows));
+
+        Assert.Contains(expectedMessage, exception.Message, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string, Action<RoutineEntity>, string> InvalidRoutineRows => new()
+    {
+        { "get_late_charge", routine => routine.RoutineKind = 'x', "unsupported catalog kind 'x'" },
+        { "get_late_charge", routine => { routine.RoutineKind = 'p'; routine.BodySource = ""; }, "parsed as CreateFunction" },
+        { "refresh_book_rental_totals", routine => { routine.RoutineKind = 'f'; routine.BodySource = ""; }, "parsed as CreateProcedure" },
+        { "get_late_charge", routine => routine.ParameterModes = ['i'], "mismatched argument types and modes" },
+        { "get_late_charge", routine => routine.ParameterDefaultCount = -1, "has defaults but no parsed declaration" },
+        {
+            "get_late_charge",
+            routine =>
+            {
+                routine.BodySource = "";
+                routine.AllParameterTypeIds = [23U, 1700U, 23U];
+                routine.ParameterModes = ['i', 'i', 'i'];
+            },
+            "mismatched catalog and parsed parameter counts"
+        },
+        { "get_late_charge", routine => routine.ParameterDefaultCount = 1, "1 catalog defaults but 0 parsed defaults" },
+        {
+            "get_late_charge",
+            routine =>
+            {
+                routine.AllParameterTypeIds = routine.InputParameterTypeIds;
+                routine.ParameterModes = ['i', 'x'];
+            },
+            "unsupported argument mode 'x'"
+        },
+        { "get_late_charge", routine => routine.ParameterNames = ["p_rental_id"], "fewer parameter names than parameter types" },
+        {
+            "get_late_charge",
+            routine =>
+            {
+                routine.AllParameterTypeIds = [23U, 2283U];
+                routine.ParameterModes = ['i', 'v'];
+            },
+            "non-array VARIADIC parameter"
+        },
+        {
+            "search_available_books",
+            routine => routine.ParameterNames = ["search_term", "", "full_title", "title", "description", "authors", "genres"],
+            "unnamed TABLE return column"
+        },
+        { "get_late_charge", routine => routine.BodySource = "", "has no source body" },
+        { "get_late_charge", routine => routine.Volatility = 'x', "unsupported volatility 'x'" },
+        { "get_late_charge", routine => routine.ParallelSafety = 'x', "unsupported parallel mode 'x'" },
+        { "get_late_charge", routine => routine.Settings = ["search_path"], "has no name/value separator" },
+        { "refresh_book_rental_totals", routine => routine.Settings = ["=library_activity"], "has no name/value separator" },
+    };
+
+    private async Task<(PgDbRows Rows, RoutineEntity Routine)> GetRowsAsync(string routineName)
+    {
+        (PgDbSnapshot snapshot, _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        PgDbRows rows = snapshot.ToRows();
+        return (rows, rows.Routines.Single(routine => routine.Name == routineName));
+    }
+
+    private PgRoutineMappingResult Map(PgDbRows rows)
+    {
+        var snapshot = new PgDbSnapshot(rows);
+        return new PgRoutineMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map();
+    }
+
+    private PgStoredFunction MapFunction(PgDbRows rows, string name)
+    {
+        return Map(rows).Functions.Values.Single(function => function.Name.Name == name);
+    }
+
+    private static PgDbRows ReplaceDeparsed(PgDbRows rows, uint routineId, string definition)
+    {
+        return rows with
+        {
+            Deparsed = rows.Deparsed with
+            {
+                Objects =
+                [
+                    .. rows.Deparsed.Objects.Select(item =>
+                        item.ClassId == PgSystemTableIds.Routine && item.ObjectId == routineId
+                            ? item with { Definition = definition }
+                            : item)
+                ]
+            }
+        };
+    }
+
     private static RoutineEntity Copy(RoutineEntity routine, short defaultCount, bool leakproof, string[] settings)
     {
         return new RoutineEntity

@@ -80,11 +80,7 @@ public sealed class PgTriggerMapper(
                 : throw new InvalidOperationException(
                     $"Trigger {trigger.Name} refers to an unmapped relation {relationName}.");
 
-        if (!_snapshot.RoutinesById.TryGetValue(trigger.FunctionId, out RoutineEntity? routine))
-        {
-            throw new InvalidOperationException(
-                $"Trigger {trigger.Name} refers to missing function OID {trigger.FunctionId}.");
-        }
+        RoutineEntity routine = _snapshot.RoutinesById[trigger.FunctionId];
         ObjectIdentifier functionName = _helper.CreateObjectIdentifier(routine.Name, routine.SchemaId);
 
         TriggerTime time = GetTriggerTime(trigger, triggerName);
@@ -97,7 +93,7 @@ public sealed class PgTriggerMapper(
             : new PgTriggerConstraintOptions(
                 trigger.ReferencedRelationId == 0
                     ? null
-                    : CreateRelationIdentifier(trigger.ReferencedRelationId, triggerName),
+                    : CreateRelationIdentifier(trigger.ReferencedRelationId),
                 trigger.IsDeferrable,
                 trigger.IsInitiallyDeferred);
         Identifier? oldTransitionTable = trigger.OldTransitionTableName is { } oldName
@@ -146,7 +142,7 @@ public sealed class PgTriggerMapper(
             SqlValueList<Identifier>? columns = trigger.UpdateColumnNumbers.Length == 0
                 ? null
                 : [.. trigger.UpdateColumnNumbers.Select(columnNumber =>
-                    GetColumnIdentifier(trigger.RelationId, columnNumber, triggerName))
+                    GetColumnIdentifier(trigger.RelationId, columnNumber))
                     .OrderBy(column => column.Name, StringComparer.Ordinal)];
             events.Add(new TriggerEvent.Update(columns));
         }
@@ -165,24 +161,16 @@ public sealed class PgTriggerMapper(
         return events;
     }
 
-    private Identifier GetColumnIdentifier(uint relationId, short columnNumber, ObjectIdentifier triggerName)
+    private Identifier GetColumnIdentifier(uint relationId, short columnNumber)
     {
-        if (!_snapshot.ColumnsByRelationId.TryGetValue(relationId, out IReadOnlyList<ColumnEntity>? columns))
-        {
-            throw new InvalidOperationException($"Trigger {triggerName} has no column rows for relation OID {relationId}.");
-        }
-        ColumnEntity? column = columns.SingleOrDefault(item => item.ColumnNumber == columnNumber)
-            ?? throw new InvalidOperationException($"Trigger {triggerName} refers to missing column number {columnNumber} on relation OID {relationId}.");
+        ColumnEntity column = _snapshot.ColumnsByRelationId[relationId]
+            .Single(item => item.ColumnNumber == columnNumber);
         return _normalizer.NormalizeSingleIdentifier(_helper.CreateIdentifier(column.Name));
     }
 
-    private ObjectIdentifier CreateRelationIdentifier(uint relationId, ObjectIdentifier triggerName)
+    private ObjectIdentifier CreateRelationIdentifier(uint relationId)
     {
-        if (!_snapshot.RelationsById.TryGetValue(relationId, out RelationEntity? relation))
-        {
-            throw new InvalidOperationException(
-                $"Trigger {triggerName} refers to missing relation OID {relationId}.");
-        }
+        RelationEntity relation = _snapshot.RelationsById[relationId];
         return _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId);
     }
 
@@ -225,11 +213,7 @@ public sealed class PgTriggerMapper(
         {
             return (null, null);
         }
-        if (!_snapshot.DeparsedObjectsByObject.TryGetValue(
-                (PgSystemTableIds.Trigger, trigger.TriggerId), out DeparsedObjectEntity? deparsed))
-        {
-            throw new InvalidOperationException($"Trigger {triggerName} has no deparsed definition.");
-        }
+        DeparsedObjectEntity deparsed = _snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Trigger, trigger.TriggerId)];
         if (_helper.ParseStatement(deparsed.Definition) is not CreateTrigger statement
             || statement.PgOptions?.When is not { } predicate)
         {
@@ -244,10 +228,7 @@ public sealed class PgTriggerMapper(
 
     private bool IsManaged(TriggerEntity trigger)
     {
-        if (!_snapshot.RelationsById.TryGetValue(trigger.RelationId, out RelationEntity? relation))
-        {
-            throw new InvalidOperationException($"Trigger {trigger.Name} refers to missing relation OID {trigger.RelationId}.");
-        }
+        RelationEntity relation = _snapshot.RelationsById[trigger.RelationId];
         return _scope.IsManaged(PgSystemTableIds.Relation, relation.RelationId, relation.SchemaId, relation.Name)
             && _scope.IsManaged(PgSystemTableIds.Trigger, trigger.TriggerId, relation.SchemaId, trigger.Name);
     }

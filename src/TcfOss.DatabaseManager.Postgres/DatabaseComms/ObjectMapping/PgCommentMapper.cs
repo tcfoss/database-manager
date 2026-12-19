@@ -48,11 +48,6 @@ public sealed class PgCommentMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
     {
         RelationEntity relation = ConstructionHelper.GetRequired(
             _snapshot.RelationsById, comment.ObjectId, "comment relation");
-        if (comment.ObjectSubId < 0)
-        {
-            throw new InvalidOperationException(
-                $"Comment on relation {relation.Name} has invalid attribute number {comment.ObjectSubId}.");
-        }
         if (comment.ObjectSubId == 0)
         {
             if (!IsManagedRelation(relation))
@@ -67,6 +62,8 @@ public sealed class PgCommentMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
                     new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table, name),
                 RelationKind.View =>
                     new PgCommentTarget.DatabaseObject(PgCommentObjectType.View, name),
+                RelationKind.MaterializedView =>
+                    new PgCommentTarget.DatabaseObject(PgCommentObjectType.MaterializedView, name),
                 RelationKind.Sequence =>
                     new PgCommentTarget.DatabaseObject(PgCommentObjectType.Sequence, name),
                 RelationKind.Index or RelationKind.PartitionedIndex =>
@@ -79,14 +76,8 @@ public sealed class PgCommentMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         {
             return null;
         }
-        if (!_snapshot.ColumnsByRelationId.TryGetValue(relation.RelationId, out IReadOnlyList<ColumnEntity>? columns))
-        {
-            throw new InvalidOperationException($"Commented relation {relation.Name} has no column rows.");
-        }
-
-        ColumnEntity column = columns.SingleOrDefault(item => item.ColumnNumber == comment.ObjectSubId)
-            ?? throw new InvalidOperationException(
-                $"Comment on relation {relation.Name} refers to missing attribute number {comment.ObjectSubId}.");
+        ColumnEntity column = _snapshot.ColumnsByRelationId[relation.RelationId]
+            .Single(item => item.ColumnNumber == comment.ObjectSubId);
         return new PgCommentTarget.Column(
             _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId),
             _helper.CreateIdentifier(column.Name));
@@ -103,8 +94,7 @@ public sealed class PgCommentMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         }
 
         if (type.CompositeRelationId != 0
-            && _snapshot.RelationsById.TryGetValue(type.CompositeRelationId, out RelationEntity? relation)
-            && relation.RelationKind is RelationKind.Table or RelationKind.PartitionedTable
+            && _snapshot.RelationsById[type.CompositeRelationId] is { RelationKind: RelationKind.Table or RelationKind.PartitionedTable } relation
             && IsManagedRelation(relation))
         {
             return new PgCommentTarget.DatabaseObject(
@@ -167,8 +157,8 @@ public sealed class PgCommentMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
     {
         if (relation.RelationKind == RelationKind.CompositeType)
         {
-            return _snapshot.DataTypesById.TryGetValue(relation.RowTypeId, out DataTypeEntity? type)
-                && _scope.IsManaged(PgSystemTableIds.DataType, type.DataTypeId, type.SchemaId, type.Name);
+            DataTypeEntity type = _snapshot.DataTypesById[relation.RowTypeId];
+            return _scope.IsManaged(PgSystemTableIds.DataType, type.DataTypeId, type.SchemaId, type.Name);
         }
 
         return relation.RelationKind is RelationKind.Table or RelationKind.PartitionedTable

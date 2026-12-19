@@ -98,10 +98,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
     private (CreateFunction? Function, CreateProcedure? Procedure) ParseDefinition(RoutineEntity row)
     {
-        if (!_snapshot.DeparsedObjectsByObject.TryGetValue((PgSystemTableIds.Routine, row.RoutineId), out DeparsedObjectEntity? deparsed))
-        {
-            throw new InvalidOperationException($"Routine {row.Name} has no deparsed definition.");
-        }
+        DeparsedObjectEntity deparsed = _snapshot.DeparsedObjectsByObject[(PgSystemTableIds.Routine, row.RoutineId)];
         return _helper.ParseStatement(deparsed.Definition) switch
         {
             CreateFunction function when row.RoutineKind == RoutineKind.Function => (function, null),
@@ -220,10 +217,6 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
     {
         if (row.AllParameterTypeIds != null && row.ParameterModes?.Contains(TableMode) == true)
         {
-            if (row.ParameterModes.Length != row.AllParameterTypeIds.Length)
-            {
-                throw new InvalidOperationException($"Routine {row.Name} has mismatched table return columns.");
-            }
             var columns = new SqlValueList<FunctionReturn.TableColumn>();
             for (int index = 0; index < row.ParameterModes.Length; index++)
             {
@@ -268,7 +261,7 @@ public sealed class PgRoutineMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         string source = Value.SingleQuotedString.FromDecoded(row.BodySource).ToSql();
         string rawDefinition = row.LibraryName == null
             ? source
-            : $"{Value.SingleQuotedString.FromDecoded(row.LibraryName)}, {source}";
+            : $"{Value.SingleQuotedString.FromDecoded(row.LibraryName).ToSql()}, {source}";
         return new PgRoutineBody.Literal(rawDefinition, language) { UseAsBeforeBody = true };
     }
 

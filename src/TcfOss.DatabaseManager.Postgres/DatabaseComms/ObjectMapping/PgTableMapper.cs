@@ -3,6 +3,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
@@ -372,11 +373,11 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                         foreignKeys.Add(foreignKey.Name, foreignKey);
                         break;
                     case ConstraintKind.Check:
-                        PgTableConstraint.Check check = MapCheckConstraint(relation, constraint);
+                        PgTableConstraint.Check check = MapCheckConstraint(constraint);
                         checks.Add(check.Name, check);
                         break;
                     case ConstraintKind.Exclusion:
-                        PgTableConstraint.Exclusion exclusion = MapExclusionConstraint(relation, constraint);
+                        PgTableConstraint.Exclusion exclusion = MapExclusionConstraint(constraint);
                         exclusions.Add(exclusion.Name, exclusion);
                         break;
                     default:
@@ -451,12 +452,10 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         };
     }
 
-    private PgTableConstraint.Check MapCheckConstraint(RelationEntity relation, ConstraintEntity constraint)
+    private PgTableConstraint.Check MapCheckConstraint(ConstraintEntity constraint)
     {
         string definition = GetConstraintDefinition(constraint);
-        StatementTableConstraint.Check statement = ParseConstraint(relation, constraint, definition) as StatementTableConstraint.Check
-            ?? throw new InvalidOperationException(
-                $"Deparsed check constraint {relation.Name}.{constraint.Name} did not parse as CHECK.");
+        var statement = (StatementTableConstraint.Check)ParseConstraint(constraint, definition);
         Expression printable = _expressionNormalizer.NormalizeExpressionNoFlatten(statement.Expression);
         return new PgTableConstraint.Check(printable, _helper.CreateIdentifier(constraint.Name))
         {
@@ -465,12 +464,9 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         };
     }
 
-    private PgTableConstraint.Exclusion MapExclusionConstraint(RelationEntity relation, ConstraintEntity constraint)
+    private PgTableConstraint.Exclusion MapExclusionConstraint(ConstraintEntity constraint)
     {
-        StatementTableConstraint.PgExclusion statement =
-            ParseConstraint(relation, constraint, GetConstraintDefinition(constraint)) as StatementTableConstraint.PgExclusion
-            ?? throw new InvalidOperationException(
-                $"Deparsed exclusion constraint {relation.Name}.{constraint.Name} did not parse as EXCLUDE.");
+        var statement = (StatementTableConstraint.PgExclusion)ParseConstraint(constraint, GetConstraintDefinition(constraint));
         var normalizer = new PgExclusionNormalizer(_componentNormalizer, _expressionNormalizer);
         return normalizer.Normalize(statement, _helper.CreateIdentifier(constraint.Name),
             statement.Method ?? IndexMethod.Default,
@@ -503,7 +499,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             };
             DeparsedPolicyEntity deparsed = ConstructionHelper.GetRequired(
                 _snapshot.DeparsedPoliciesByPolicyId, row.PolicyId, "deparsed policy");
-            CreatePolicy statement = ParsePolicy(relation, row, deparsed);
+            CreatePolicy statement = ParsePolicy(row, deparsed);
             Expression? normalizedUsing = statement.Using == null
                 ? null
                 : _expressionNormalizer.NormalizeExpression(statement.Using);
@@ -537,24 +533,18 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
         return [.. names.Values.Select(name => (Account)new Account.Identity(name))];
     }
 
-    private CreatePolicy ParsePolicy(RelationEntity relation, PolicyEntity row, DeparsedPolicyEntity deparsed)
+    private CreatePolicy ParsePolicy(PolicyEntity row, DeparsedPolicyEntity deparsed)
     {
         string usingClause = deparsed.UsingDefinition == null ? "" : $" USING ({deparsed.UsingDefinition})";
         string checkClause = deparsed.CheckDefinition == null ? "" : $" WITH CHECK ({deparsed.CheckDefinition})";
         string sql = $"CREATE POLICY {_helper.CreateIdentifier(row.Name).ToSql()} ON pg_catalog.__dbman_policy{usingClause}{checkClause}";
-        return _helper.ParseStatement(sql) as CreatePolicy
-            ?? throw new InvalidOperationException($"Failed to parse policy definition for {relation.Name}.{row.Name}.");
+        return (CreatePolicy)_helper.ParseStatement(sql);
     }
 
-    private StatementTableConstraint ParseConstraint(
-        RelationEntity relation,
-        ConstraintEntity constraint,
-        string definition)
+    private StatementTableConstraint ParseConstraint(ConstraintEntity constraint, string definition)
     {
         string sql = $"CREATE TABLE pg_catalog.__dbman_constraint (CONSTRAINT {_helper.CreateIdentifier(constraint.Name).ToSql()} {definition})";
-        CreateTable table = _helper.ParseStatement(sql) as CreateTable
-            ?? throw new InvalidOperationException($"Failed to parse constraint definition for {relation.Name}.{constraint.Name}.");
-        return table.Constraints.Single();
+        return ((CreateTable)_helper.ParseStatement(sql)).Constraints.Single();
     }
 
     private static PgConstraintOptions GetConstraintOptions(ConstraintEntity constraint)
@@ -623,13 +613,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private Identifier GetColumnIdentifier(uint relationId, short columnNumber)
     {
-        if (!_snapshot.ColumnsByRelationId.TryGetValue(relationId, out IReadOnlyList<ColumnEntity>? columns))
-        {
-            throw new InvalidOperationException($"Relation OID {relationId} has no recorded columns.");
-        }
-        ColumnEntity column = columns.FirstOrDefault(row => row.ColumnNumber == columnNumber)
-            ?? throw new InvalidOperationException(
-                $"Relation OID {relationId} has no column at attribute number {columnNumber}.");
+        ColumnEntity column = _snapshot.ColumnsByRelationId[relationId].First(row => row.ColumnNumber == columnNumber);
         return _helper.CreateIdentifier(column.Name);
     }
 
@@ -658,21 +642,15 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private PgPartitioning? MapPartitioning(uint relationId)
     {
-        if (!_snapshot.PartitionedTablesByRelationId.TryGetValue(relationId, out PartitionedTableEntity? _))
+        if (!_snapshot.PartitionedTablesByRelationId.ContainsKey(relationId))
         {
             return null;
         }
-        if (!_snapshot.DeparsedRelationsByRelationId.TryGetValue(relationId, out DeparsedRelationEntity? deparsed)
-            || deparsed.PartitionKey is not { } partitionKey)
-        {
-            throw new InvalidOperationException($"Partitioned relation OID {relationId} has no deparsed partition key.");
-        }
-        CreateTable parsed = _helper.ParseStatement(
-            $"CREATE TABLE pg_catalog.__dbman_partitioned (value integer) PARTITION BY {partitionKey}") as CreateTable
-            ?? throw new InvalidOperationException($"Failed to parse partition key for relation OID {relationId}.");
-        PgPartitionBy statement = parsed.PgOptions?.PartitionBy
-            ?? throw new InvalidOperationException($"No partition key parsed for relation OID {relationId}.");
-        return _partitionNormalizer.Normalize(statement);
+        // The deparse query returns pg_get_partkeydef for every partitioned table.
+        string partitionKey = _snapshot.DeparsedRelationsByRelationId[relationId].PartitionKey!;
+        var parsed = (CreateTable)_helper.ParseStatement(
+            $"CREATE TABLE pg_catalog.__dbman_partitioned (value integer) PARTITION BY {partitionKey}");
+        return _partitionNormalizer.Normalize(parsed.PgOptions!.PartitionBy!);
     }
 
     private PgTablePartition? MapPartitionOf(RelationEntity relation)
@@ -687,16 +665,11 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 && parent.RelationKind is RelationKind.Table or RelationKind.PartitionedTable)
             ?? throw new InvalidOperationException($"Partition {relation.Name} has no table parent dependency.");
         RelationEntity parentRelation = _snapshot.RelationsById[inheritance.ParentRelationId];
-        if (!_snapshot.DeparsedRelationsByRelationId.TryGetValue(relation.RelationId, out DeparsedRelationEntity? deparsed)
-            || deparsed.PartitionBound is not { } partitionBound)
-        {
-            throw new InvalidOperationException($"Partition {relation.Name} has no deparsed partition bound.");
-        }
-        CreateTable parsed = _helper.ParseStatement(
-            $"CREATE TABLE pg_catalog.__dbman_partition PARTITION OF {_helper.CreateObjectIdentifier(parentRelation.Name, parentRelation.SchemaId).ToObjectName(2)} {partitionBound}") as CreateTable
-            ?? throw new InvalidOperationException($"Failed to parse partition bound for {relation.Name}.");
-        PgPartitionBound bound = parsed.PgOptions?.PartitionOf?.Bound
-            ?? throw new InvalidOperationException($"No partition bound parsed for {relation.Name}.");
+        // The deparse query returns pg_get_expr(relpartbound) for every partition.
+        string partitionBound = _snapshot.DeparsedRelationsByRelationId[relation.RelationId].PartitionBound!;
+        var parsed = (CreateTable)_helper.ParseStatement(
+            $"CREATE TABLE pg_catalog.__dbman_partition PARTITION OF {_helper.CreateObjectIdentifier(parentRelation.Name, parentRelation.SchemaId).ToObjectName(2)} {partitionBound}");
+        PgPartitionBound bound = parsed.PgOptions!.PartitionOf!.Bound;
         return new PgTablePartition(_helper.CreateObjectIdentifier(parentRelation.Name, parentRelation.SchemaId), bound switch
         {
             PgPartitionBound.DefaultPartition => new PgPartitionBounds.DefaultPartition(),
@@ -709,8 +682,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 range.From.Map(MapRangeValue),
                 range.To.Map(MapRangeValue)),
             PgPartitionBound.HashValues hash => new PgPartitionBounds.Hash(hash.Modulus, hash.Remainder),
-            _ => throw new InvalidOperationException(
-                $"Unsupported partition bound kind {bound.GetType().Name} for {relation.Name}.")
+            _ => throw new DefensiveGuardException(true, "partition bound", bound.GetType())
         });
     }
 
@@ -725,7 +697,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             {
                 NormalizedExpression = _expressionNormalizer.NormalizeExpression(expression.Expression)
             },
-            _ => throw new InvalidOperationException($"Unsupported range partition bound kind {value.GetType().Name}.")
+            _ => throw new DefensiveGuardException(true, "range partition bound", value.GetType())
         };
     }
 
@@ -798,10 +770,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private ObjectName? GetCollationName(uint collationId)
     {
-        if (!_snapshot.CollationsById.TryGetValue(collationId, out CollationEntity? collation))
-        {
-            throw new InvalidOperationException($"Collation OID {collationId} is absent from the snapshot.");
-        }
+        CollationEntity collation = _snapshot.CollationsById[collationId];
         return _helper.CreateObjectIdentifier(collation.Name, collation.SchemaId).ToObjectName(2);
     }
 
@@ -838,9 +807,7 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
 
     private string GetColumnName(uint relationId, short columnNumber)
     {
-        return _snapshot.ColumnsByRelationId.GetValueOrDefault(relationId)?
-            .FirstOrDefault(column => column.ColumnNumber == columnNumber)?.Name
-            ?? throw new InvalidOperationException($"Relation OID {relationId} has no attribute number {columnNumber}.");
+        return _snapshot.ColumnsByRelationId[relationId].First(column => column.ColumnNumber == columnNumber).Name;
     }
 
     private StatementColumnOption.Default ParseColumnDefault(string definition)

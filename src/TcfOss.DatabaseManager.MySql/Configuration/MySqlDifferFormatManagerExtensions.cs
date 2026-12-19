@@ -7,7 +7,6 @@ public static class MySqlDifferFormatManagerExtensions
 {
     public static MyAttributeDefaults GetMyAttributeDefaults(this DifferFormatManager manager)
     {
-        return manager.AttributeDefaults as MyAttributeDefaults
-            ?? throw new InvalidOperationException("MySQL formatting requires MyAttributeDefaults.");
+        return (MyAttributeDefaults)manager.AttributeDefaults;
     }
 }

@@ -2,11 +2,11 @@ using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.Entities;
-using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework.PseudoEntities;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -29,8 +29,7 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         IReadOnlyList<ConstraintEntity> constraints = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId) ?? [];
         foreach ((uint indexId, CreateIndex? statement, PgIndex? index) in MapIndexes(relationId, table.Name))
         {
-            ConstraintEntity? constraint = constraints.FirstOrDefault(candidate => candidate.IndexId == indexId
-                && candidate.ConstraintKind is ConstraintKind.PrimaryKey or ConstraintKind.Unique or ConstraintKind.Exclusion);
+            ConstraintEntity? constraint = FindBackingConstraint(constraints, indexId);
             if (constraint == null)
             {
                 indexes.Add(index.Name, index);
@@ -56,11 +55,14 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
     private IEnumerable<(uint IndexId, CreateIndex Statement, PgIndex Index)> MapIndexes(uint relationId, ObjectIdentifier owner)
     {
+        IReadOnlyList<ConstraintEntity> constraints = _snapshot.ConstraintsByRelationId.GetValueOrDefault(relationId) ?? [];
         foreach (IndexEntity row in _snapshot.IndexesByRelationId.GetValueOrDefault(relationId) ?? [])
         {
             RelationEntity indexRelation = ConstructionHelper.GetRequired(_snapshot.RelationsById, row.IndexId, "index relation");
-            if (indexRelation.RelationKind is not (RelationKind.Index or RelationKind.PartitionedIndex)
-                || !_scope.IsManaged(PgSystemTableIds.Relation, indexRelation.RelationId, indexRelation.SchemaId, indexRelation.Name))
+            // A constraint's backing index is an implicit dependent of the constraint, which the
+            // scope excludes, but its storage options still belong to the managed constraint.
+            if (FindBackingConstraint(constraints, row.IndexId) == null
+                && !_scope.IsManaged(PgSystemTableIds.Relation, indexRelation.RelationId, indexRelation.SchemaId, indexRelation.Name))
             {
                 continue;
             }
@@ -73,6 +75,12 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
             }
             yield return (row.IndexId, statement, index);
         }
+    }
+
+    private static ConstraintEntity? FindBackingConstraint(IReadOnlyList<ConstraintEntity> constraints, uint indexId)
+    {
+        return constraints.FirstOrDefault(candidate => candidate.IndexId == indexId
+            && candidate.ConstraintKind is ConstraintKind.PrimaryKey or ConstraintKind.Unique or ConstraintKind.Exclusion);
     }
 
     private bool HasChildIndexes(uint parentIndexId)
@@ -96,20 +104,18 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
             {
                 PrimaryKey = primary with { BackingIndex = backingIndex }
             },
-            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(constraintName, out PgTableConstraint.Unique? unique)
-                && unique != null => table with
-                {
-                    UniqueConstraints = table.UniqueConstraints.Map(existing => existing.Name == unique.Name
-                        ? unique with { BackingIndex = backingIndex }
-                        : existing)
-                },
-            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(constraintName, out PgTableConstraint.Exclusion? exclusion)
-                && exclusion != null => table with
-                {
-                    Exclusions = table.Exclusions.Map(existing => existing.Name == exclusion.Name
-                        ? exclusion with { BackingIndex = backingIndex }
-                        : existing)
-                },
+            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(constraintName, out PgTableConstraint.Unique? unique) => table with
+            {
+                UniqueConstraints = table.UniqueConstraints.Map(existing => existing.Name == unique.Name
+                    ? unique with { BackingIndex = backingIndex }
+                    : existing)
+            },
+            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(constraintName, out PgTableConstraint.Exclusion? exclusion) => table with
+            {
+                Exclusions = table.Exclusions.Map(existing => existing.Name == exclusion.Name
+                    ? exclusion with { BackingIndex = backingIndex }
+                    : existing)
+            },
             _ => table
         };
     }
@@ -119,10 +125,8 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
         return constraint.ConstraintKind switch
         {
             ConstraintKind.PrimaryKey when table.PrimaryKey is { } primary => primary.BackingIndex,
-            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Unique? unique)
-                && unique != null => unique.BackingIndex,
-            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Exclusion? exclusion)
-                && exclusion != null => exclusion.BackingIndex,
+            ConstraintKind.Unique when table.UniqueConstraints.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Unique? unique) => unique.BackingIndex,
+            ConstraintKind.Exclusion when table.Exclusions.TryGetValue(_helper.CreateIdentifier(constraint.Name), out PgTableConstraint.Exclusion? exclusion) => exclusion.BackingIndex,
             _ => new PgBackingIndex()
         };
     }
@@ -156,7 +160,8 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
             if (!resolving.Add(handle))
             {
-                throw new InvalidOperationException($"Cyclic partition relationship encountered while mapping indexes at {handle}.");
+                throw new DefensiveGuardException(
+                    "partition relationship cycle", handle.ToString(), "PostgreSQL partition hierarchies are trees.");
             }
 
             PgTable child = tables[handle];
@@ -209,14 +214,7 @@ internal sealed class PgIndexMapper(PgConfig config, PgDbSnapshot snapshot, PgOb
 
     private CreateIndex ParseIndex(RelationEntity indexRelation)
     {
-        if (!_snapshot.DeparsedRelationsByRelationId.TryGetValue(indexRelation.RelationId, out DeparsedRelationEntity? deparsed)
-            || deparsed.IndexDefinition is not { } definition)
-        {
-            throw new InvalidOperationException($"Index {indexRelation.Name} has no deparsed definition.");
-        }
-        Statement parsed = _helper.ParseStatement(definition);
-        return parsed as CreateIndex
-            ?? throw new InvalidOperationException($"Deparsed definition for index {indexRelation.Name} did not parse as CREATE INDEX.");
+        string definition = _snapshot.DeparsedRelationsByRelationId[indexRelation.RelationId].IndexDefinition!;
+        return (CreateIndex)_helper.ParseStatement(definition);
     }
-
 }

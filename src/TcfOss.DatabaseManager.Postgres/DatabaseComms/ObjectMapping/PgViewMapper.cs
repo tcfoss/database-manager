@@ -36,13 +36,8 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
             row => row.Name))
         {
             ObjectIdentifier name = _helper.CreateObjectIdentifier(relation.Name, relation.SchemaId);
-            if (!_snapshot.DeparsedRelationsByRelationId.TryGetValue(relation.RelationId, out DeparsedRelationEntity? deparsed)
-                || deparsed.ViewQuery is not { } queryText)
-            {
-                throw new InvalidOperationException($"View {relation.Name} has no deparsed query.");
-            }
-            Select query = _helper.ParseStatement(queryText) as Select
-                ?? throw new InvalidOperationException($"Deparsed query for view {relation.Name} did not parse as SELECT.");
+            DeparsedRelationEntity deparsed = _snapshot.DeparsedRelationsByRelationId[relation.RelationId];
+            var query = (Select)_helper.ParseStatement(deparsed.ViewQuery!);
             SqlValueList<Identifier> columns = GetOutputColumns(relation);
             SourceRef source = new(0, 0, 0);
 
@@ -82,12 +77,7 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
     private SqlValueList<Identifier> GetOutputColumns(RelationEntity relation)
     {
-        if (!_snapshot.ColumnsByRelationId.TryGetValue(relation.RelationId, out IReadOnlyList<ColumnEntity>? columns))
-        {
-            throw new InvalidOperationException($"View {relation.Name} has no output columns.");
-        }
-
-        return [.. columns.Select(column => _helper.CreateIdentifier(column.Name))];
+        return [.. _snapshot.ColumnsByRelationId[relation.RelationId].Select(column => _helper.CreateIdentifier(column.Name))];
     }
 
     private SqlValueList<ObjectNameKvp>? ParseViewOptions(string[]? options)
@@ -99,9 +89,8 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
         return [.. options.Select(option =>
         {
-            (string name, string? value) = SplitOption(option);
-            return new ObjectNameKvp(ParseOptionName(name),
-                value == null ? null : Value.SingleQuotedString.FromDecoded(value));
+            (string name, string value) = SplitOption(option);
+            return new ObjectNameKvp(ParseOptionName(name), Value.SingleQuotedString.FromDecoded(value));
         })];
     }
 
@@ -114,10 +103,9 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
 
         return [.. (options ?? []).Concat((toastOptions ?? []).Select(option => $"toast.{option}")).Select(option =>
         {
-            (string name, string? text) = SplitOption(option);
-            Value? value = text switch
+            (string name, string text) = SplitOption(option);
+            Value value = text switch
             {
-                null => null,
                 "true" => new Value.Boolean(true),
                 "false" => new Value.Boolean(false),
                 _ when decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _) =>
@@ -128,28 +116,19 @@ public sealed class PgViewMapper(PgConfig config, PgDbSnapshot snapshot, PgObjec
         })];
     }
 
-    private static (string Name, string? Value) SplitOption(string option)
+    private static (string Name, string Value) SplitOption(string option)
     {
         int separator = option.IndexOf('=');
-        return separator < 0
-            ? (option, null)
-            : (option[..separator], option[(separator + 1)..]);
+        return (option[..separator], option[(separator + 1)..]);
     }
 
     private ObjectName ParseOptionName(string name)
     {
-        string[] parts = name.Split('.');
-        if (parts.Any(string.IsNullOrEmpty))
-        {
-            throw new InvalidOperationException($"Catalog relation option name '{name}' is invalid.");
-        }
-        return new ObjectName([.. parts.Select(_helper.CreateIdentifier)]);
+        return new ObjectName([.. name.Split('.').Select(_helper.CreateIdentifier)]);
     }
 
     private Identifier GetAccessMethod(RelationEntity relation)
     {
-        return relation.AccessMethodId == 0
-            ? _config.ServerDefaults.TableAccessMethod
-            : _helper.CreateIdentifier(ConstructionHelper.GetRequired(_snapshot.AccessMethodsById, relation.AccessMethodId, "access method").Name);
+        return _helper.CreateIdentifier(_snapshot.AccessMethodsById[relation.AccessMethodId].Name);
     }
 }

@@ -79,6 +79,40 @@ public class PgViewMappingTests(PgContextFixture fixture) : IClassFixture<PgCont
         Assert.Equal(config.ServerDefaults.CatalogTablespace.Name, view.Tablespace.Name);
     }
 
+    [Theory]
+    [InlineData(new[] { "fillfactor=70" }, null, "fillfactor")]
+    [InlineData(null, new[] { "autovacuum_enabled=false" }, "toast.autovacuum_enabled")]
+    public async Task MapsMaterializedViewStorageParametersFromEitherOptionList(
+        string[]? options, string[]? toastOptions, string expectedName)
+    {
+        (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "book_rental_totals");
+        snapshot.RelationsById[relationId].StorageOptions = options;
+        snapshot.DeparsedRelationsByRelationId[relationId].ToastStorageOptions = toastOptions;
+
+        PgMaterializedView materializedView = new PgViewMapper(_config, snapshot, scope).Map()
+            .MaterializedViews[Handle("library_activity", "book_rental_totals")];
+
+        Assert.Equal(expectedName, string.Join('.', Assert.Single(materializedView.StorageParameters).Name.Values.Select(part => part.Name)));
+    }
+
+    [Fact]
+    public async Task MaterializedViewWithoutIndexRowsMapsNoIndexes()
+    {
+        (PgDbSnapshot originalSnapshot, PgObjectScope _) = await _fixture.GetLibrarySnapshotAndScopeAsync();
+        uint relationId = _fixture.ObjectId(PgSystemTableIds.Relation, "library_activity", "book_rental_totals");
+        PgDbRows rows = originalSnapshot.ToRows();
+        PgDbSnapshot snapshot = new(rows with
+        {
+            Indexes = [.. rows.Indexes.Where(index => index.RelationId != relationId)]
+        });
+
+        PgMaterializedView materializedView = new PgViewMapper(_config, snapshot, PgContextFixture.CreateLibraryScope(snapshot)).Map()
+            .MaterializedViews[Handle("library_activity", "book_rental_totals")];
+
+        Assert.Empty(materializedView.Indexes.Values);
+    }
+
     private async Task<PgViewMappingResult> MapAsync()
     {
         (PgDbSnapshot snapshot, PgObjectScope scope) = await _fixture.GetLibrarySnapshotAndScopeAsync();

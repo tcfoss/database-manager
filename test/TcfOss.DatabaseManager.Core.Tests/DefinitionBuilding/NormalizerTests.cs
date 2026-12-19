@@ -1158,6 +1158,7 @@ public class NormalizerTests
     [Theory]
     [InlineData("TRIM((value))", "TRIM(BOTH FROM value)", "TRIM((`value`))")]
     [InlineData("TRIM((value), (characters))", "TRIM(BOTH characters FROM value)", "TRIM((`value`), (`characters`))")]
+    [InlineData("TRIM(LEADING (characters) FROM (value))", "TRIM(LEADING characters FROM value)", "TRIM(LEADING (`characters`) FROM (`value`))")]
     public void Trim_NormalizesOperandsAndCanonicalizesSyntax(string sourceSql, string deparsedSql, string expectedPrintable)
     {
         var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
