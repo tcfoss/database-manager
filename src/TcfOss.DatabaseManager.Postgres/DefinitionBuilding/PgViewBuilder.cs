@@ -73,9 +73,10 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
         {
             OutputColumns = output,
             DeclaredColumns = declaredColumns,
-            AccessMethod = componentNormalizer.NormalizeSingleIdentifier(statement.AccessMethod ?? config.ServerDefaults.TableAccessMethod),
+            AccessMethod = componentNormalizer.NormalizeSingleIdentifier(statement.AccessMethod
+                ?? PgStorageDefaults.GetMaterializedViewAccessMethod(config.ServerDefaults)),
             Tablespace = componentNormalizer.NormalizeSingleIdentifier(statement.Tablespace
-                ?? config.ServerDefaults.Tablespace ?? config.ServerDefaults.CatalogTablespace),
+                ?? PgStorageDefaults.GetMaterializedViewTablespace(config.ServerDefaults)),
             StorageParameters = [.. storageParameters.Values],
             WithData = statement.WithData ?? true
         };

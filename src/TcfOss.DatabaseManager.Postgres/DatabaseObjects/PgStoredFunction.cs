@@ -29,6 +29,14 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
         return Identity;
     }
 
+    public AlterRoutine? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new AlterRoutine(PgRoutineKind.Function, PgRoutineIdentityBuilder.CreateReference(Name, Parameters, includeSchema, null),
+                [new PgAlterRoutineOperation.Relation(new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner)))])
+            : null;
+    }
+
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
         bool isTriggerFunction = ReturnType is FunctionReturn.PseudoType { Type.Kind: PgPseudoType.ValueKind.Trigger };

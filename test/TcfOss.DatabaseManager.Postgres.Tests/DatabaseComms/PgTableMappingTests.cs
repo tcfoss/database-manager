@@ -55,7 +55,9 @@ public class PgTableMappingTests(PgContextFixture fixture) : IClassFixture<PgCon
 
         PgTable partitioned = result.Tables[TableHandle("library_activity", "branch_closure")];
         Assert.NotNull(partitioned.PartitionBy);
+        Assert.Null(partitioned.Tablespace);
         PgTable partition = result.Tables[TableHandle("library_activity", "branch_closure_2026")];
+        Assert.Equal("pg_default", partition.Tablespace?.Name);
         Assert.Equal(partitioned.Name, partition.PartitionOf?.Parent);
         Assert.IsType<PgPartitionBounds.Range>(partition.PartitionOf?.Bound);
         PgInheritedConstraint inheritedPrimary = Assert.Single(partition.InheritedConstraints);

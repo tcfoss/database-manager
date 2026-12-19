@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -28,6 +29,15 @@ public record PgStoredProcedure(
     public override ObjectHandle GetHandle(NameHandling nameHandling)
     {
         return Identity;
+    }
+
+    public AlterRoutine? ToAlterOwnerStatement(bool includeSchema)
+    {
+        return Owner is { } owner
+            ? new AlterRoutine(PgRoutineKind.Procedure,
+                PgRoutineIdentityBuilder.CreateReference(Name, Parameters, includeSchema, RoutineParameterDirection.In),
+                [new PgAlterRoutineOperation.Relation(new PgAlterRelationOperation.OwnerTo(new Account.Identity(owner)))])
+            : null;
     }
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)

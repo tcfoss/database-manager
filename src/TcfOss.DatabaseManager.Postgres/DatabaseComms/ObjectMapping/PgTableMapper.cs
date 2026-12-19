@@ -130,7 +130,10 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             AccessMethod = relation.AccessMethodId == 0
                 ? null
                 : _helper.CreateIdentifier(ConstructionHelper.GetRequired(_snapshot.AccessMethodsById, relation.AccessMethodId, "access method").Name),
-            Tablespace = _helper.ResolveTablespace(relation.TablespaceId, _snapshot.TablespacesById),
+            // A partitioned table without a tablespace stores 0, and PostgreSQL rejects naming the default explicitly.
+            Tablespace = relation.RelationKind == RelationKind.PartitionedTable && relation.TablespaceId == 0
+                ? null
+                : _helper.ResolveTablespace(relation.TablespaceId, _snapshot.TablespacesById),
             PartitionBy = MapPartitioning(relation.RelationId),
             PartitionOf = MapPartitionOf(relation),
             ReplicaIdentity = MapReplicaIdentity(relation),

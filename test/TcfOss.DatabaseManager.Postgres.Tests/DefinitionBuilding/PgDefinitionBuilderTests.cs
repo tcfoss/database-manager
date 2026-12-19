@@ -298,6 +298,39 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("CREATE TYPE placeholder", shell.ToCreateStatement(false, manager).ToSql());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclarativeAlters_RoundTripOwnersOfOverloadedRoutines(bool includeSchema)
+    {
+        var builder = CreateBuilder();
+        builder.ProcessStatements(ParseStatements("""
+            CREATE FUNCTION f(a INT, OUT b INT) LANGUAGE sql AS $$ SELECT a $$;
+            CREATE FUNCTION f(a TEXT) RETURNS TEXT LANGUAGE sql AS $$ SELECT a $$;
+            CREATE PROCEDURE p(a INT) LANGUAGE sql AS $$ SELECT a $$;
+            ALTER FUNCTION f(INT) OWNER TO writer;
+            ALTER FUNCTION f(TEXT) OWNER TO reader;
+            ALTER PROCEDURE p(INT) OWNER TO writer
+            """), GetSchema(), 37);
+        PgDefinition definition = builder.ToDefinition();
+        DifferFormatManager manager = PgTestConfig.GetDifferFormatManager();
+        Statement[] emitted =
+        [
+            .. definition.Functions.Values.SelectMany<PgStoredFunction, Statement>(function =>
+                [function.ToCreateStatement(includeSchema, manager), function.ToAlterOwnerStatement(includeSchema)!]),
+            .. definition.Procedures.Values.SelectMany<PgStoredProcedure, Statement>(procedure =>
+                [procedure.ToCreateStatement(includeSchema, manager), procedure.ToAlterOwnerStatement(includeSchema)!])
+        ];
+
+        var rebuilt = CreateBuilder();
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 38);
+        PgDefinition roundTripped = rebuilt.ToDefinition();
+        Assert.Equal(["reader", "writer"], definition.Functions.Values.Select(function => function.Owner!.Name).Order());
+        Assert.Equal(definition.Functions, roundTripped.Functions);
+        Assert.Equal(definition.Procedures, roundTripped.Procedures);
+        Assert.Null((Assert.Single(definition.Procedures.Values) with { Owner = null }).ToAlterOwnerStatement(false));
+    }
+
     [Fact]
     public void OwnerPolicy_AppliesTheDefaultOwnerToObjectsWithoutDeclaredOwners()
     {

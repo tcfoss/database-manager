@@ -72,9 +72,9 @@ public class PgTableBuilder(
             ? _partitionNormalizer.Normalize(partitionBy)
             : null;
         _accessMethod = ComponentNormalizer.NormalizeSingleIdentifierNullable(createTable.PgOptions?.AccessMethod
-            ?? (PartitionBy == null ? serverDefaults.TableAccessMethod : null));
+            ?? PgStorageDefaults.GetTableAccessMethod(serverDefaults, PartitionBy != null));
         _tablespace = ComponentNormalizer.NormalizeSingleIdentifierNullable(createTable.PgOptions?.Tablespace
-            ?? serverDefaults.Tablespace ?? (PartitionBy == null ? serverDefaults.CatalogTablespace : null));
+            ?? PgStorageDefaults.GetTableTablespace(serverDefaults, PartitionBy != null));
         if (createTable.PgOptions?.PartitionOf is { } partitionOf)
         {
             foreach (StatementTableOption option in createTable.TableOptions)
