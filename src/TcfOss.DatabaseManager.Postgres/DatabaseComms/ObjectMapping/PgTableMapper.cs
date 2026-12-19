@@ -3,7 +3,6 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
-using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.IO;
@@ -686,7 +685,6 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
                 range.From.Map(MapRangeValue),
                 range.To.Map(MapRangeValue)),
             PgPartitionBound.HashValues hash => new PgPartitionBounds.Hash(hash.Modulus, hash.Remainder),
-            _ => throw new DefensiveGuardException(true, "partition bound", bound.GetType())
         });
     }
 
@@ -701,7 +699,6 @@ public sealed class PgTableMapper(PgConfig config, PgDbSnapshot snapshot, PgObje
             {
                 NormalizedExpression = _expressionNormalizer.NormalizeExpression(expression.Expression)
             },
-            _ => throw new DefensiveGuardException(true, "range partition bound", value.GetType())
         };
     }
 

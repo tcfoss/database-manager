@@ -5,7 +5,7 @@ using SqlExpression = TcfOss.DatabaseManager.Core.Expressions.Expression;
 
 namespace TcfOss.DatabaseManager.Core.Statements.Components;
 
-public abstract record PgPartitionBound : IWriteSql
+public closed record PgPartitionBound : IWriteSql
 {
     public abstract void ToSql(SqlTextWriter writer);
 
@@ -25,7 +25,7 @@ public abstract record PgPartitionBound : IWriteSql
         return expressions.SelectMany(expression => expression.GetReferencedItems(context));
     }
 
-    public record DefaultPartition : PgPartitionBound
+    public sealed record DefaultPartition : PgPartitionBound
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -33,7 +33,7 @@ public abstract record PgPartitionBound : IWriteSql
         }
     }
 
-    public record ListValues(SqlValueList<SqlExpression> Values) : PgPartitionBound
+    public sealed record ListValues(SqlValueList<SqlExpression> Values) : PgPartitionBound
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -48,7 +48,7 @@ public abstract record PgPartitionBound : IWriteSql
         }
     }
 
-    public record RangeValues(SqlValueList<RangeValue> From, SqlValueList<RangeValue> To) : PgPartitionBound
+    public sealed record RangeValues(SqlValueList<RangeValue> From, SqlValueList<RangeValue> To) : PgPartitionBound
     {
         public override void ToSql(SqlTextWriter writer)
         {
@@ -65,7 +65,7 @@ public abstract record PgPartitionBound : IWriteSql
         }
     }
 
-    public record HashValues(int Modulus, int Remainder) : PgPartitionBound
+    public sealed record HashValues(int Modulus, int Remainder) : PgPartitionBound
     {
         public bool RemainderFirst { get; init; }
 
@@ -82,7 +82,7 @@ public abstract record PgPartitionBound : IWriteSql
         }
     }
 
-    public abstract record RangeValue : IWriteSql
+    public closed record RangeValue : IWriteSql
     {
         public abstract void ToSql(SqlTextWriter writer);
 
@@ -91,7 +91,7 @@ public abstract record PgPartitionBound : IWriteSql
             ToSql(writer);
         }
 
-        public record MinValue : RangeValue
+        public sealed record MinValue : RangeValue
         {
             public override void ToSql(SqlTextWriter writer)
             {
@@ -99,7 +99,7 @@ public abstract record PgPartitionBound : IWriteSql
             }
         }
 
-        public record MaxValue : RangeValue
+        public sealed record MaxValue : RangeValue
         {
             public override void ToSql(SqlTextWriter writer)
             {
@@ -107,7 +107,7 @@ public abstract record PgPartitionBound : IWriteSql
             }
         }
 
-        public record ExpressionValue(SqlExpression Expression) : RangeValue
+        public sealed record ExpressionValue(SqlExpression Expression) : RangeValue
         {
             public override void ToSql(SqlTextWriter writer)
             {
