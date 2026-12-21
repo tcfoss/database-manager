@@ -68,7 +68,6 @@ public class MyCommandRunnerTests
             textParser,
             new SourceManager(),
             new MyFunctionNameProvider(),
-            factory.CreateLogger<MyFsDefinitionLoader>(),
             factory
         );
         var dbLoader = new MyDbDefinitionLoader(

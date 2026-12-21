@@ -124,7 +124,7 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
         bool databaseAvailable = false;
         Version version = GetFallbackVersion(rawConfig.Version);
         PgServerDefaults serverDefaults;
-        SqlValueList<Identifier> searchPath = GetConfiguredSearchPath(rawConfig.Postgres, credentials.Username);
+        SqlValueList<Identifier> searchPath = GetConfiguredSearchPath(rawConfig.SearchPath, credentials.Username);
 
         using var connection = new NpgsqlConnection(credentials.ConnectionString);
         try
@@ -142,9 +142,9 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
         {
             var defaultLoader = new PgDatabaseDefaultLoader(connection);
             version = defaultLoader.GetVersion();
-            if (rawConfig.Postgres?.SearchPath != null)
+            if (rawConfig.SearchPath != null)
             {
-                searchPath = GetConfiguredSearchPath(rawConfig.Postgres, credentials.Username);
+                searchPath = GetConfiguredSearchPath(rawConfig.SearchPath, credentials.Username);
                 defaultLoader.SetSearchPath(searchPath);
             }
             else
@@ -163,7 +163,7 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
             ["DatabaseCredentials"] = credentials,
             ["DatabaseAvailable"] = databaseAvailable,
             ["Version"] = version,
-            ["ServerDefaults"] = ApplyOverrides(serverDefaults, rawConfig.Postgres?.ServerDefaults),
+            ["ServerDefaults"] = ApplyOverrides(serverDefaults, rawConfig.ServerDefaults),
             ["SearchPath"] = FoldSearchPath(searchPath)
         };
     }
@@ -175,16 +175,16 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
             : new Version(18, 0);
     }
 
-    private static SqlValueList<Identifier> GetConfiguredSearchPath(ConfigParsing.PgSettings? settings, string username)
+    private static SqlValueList<Identifier> GetConfiguredSearchPath(string[]? searchPath, string username)
     {
-        if (settings?.SearchPath == null)
+        if (searchPath == null)
         {
             return [new Identifier(username, QuoteStyle.Ansi), new Identifier("public")];
         }
 
         return
         [
-            .. settings.SearchPath.Select(entry => entry == "$user"
+            .. searchPath.Select(entry => entry == "$user"
                 ? new Identifier(username, QuoteStyle.Ansi)
                 : IdentifierConverter.Parse(entry))
         ];
@@ -203,13 +203,8 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
 
     private static PgServerDefaults ApplyOverrides(
         PgServerDefaults defaults,
-        ConfigParsing.PgServerDefaultsOverrides? overrides)
+        ConfigParsing.PgServerDefaults overrides)
     {
-        if (overrides == null)
-        {
-            return defaults;
-        }
-
         return defaults with
         {
             Float8PassByValue = overrides.Float8PassByValue ?? defaults.Float8PassByValue,

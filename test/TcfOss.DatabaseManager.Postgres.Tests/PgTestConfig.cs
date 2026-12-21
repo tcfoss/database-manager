@@ -32,6 +32,33 @@ public static class PgTestConfig
             ProjectDirectory = ".",
             Version = new Version(18, 0),
             ServerDefaults = new FallbackDatabaseDefaultLoader(NullLogger.Instance).GetServerDefaults(),
+            Schemas =
+            {
+                {
+                    new SchemaIdentifier("schema1", catalog, QuoteStyle.Ansi),
+                    new PgSchemaMapping
+                    {
+                        SchemaName = new SchemaIdentifier("schema1", catalog, QuoteStyle.Ansi),
+                        RootPath = "/fake/path/to/schema1",
+                        IncludeFilePatterns = ["**/*.sql"],
+                        ExcludeFilePatterns = ["**/*badfile.sql"],
+                        ExcludeDatabaseObjectNames = ["excluded_table"],
+                        Refactors = [],
+                    }
+                },
+                {
+                    new SchemaIdentifier("schema2", catalog, QuoteStyle.Ansi),
+                    new PgSchemaMapping
+                    {
+                        SchemaName = new SchemaIdentifier("schema2", catalog, QuoteStyle.Ansi),
+                        RootPath = "/fake/path/to/schema2",
+                        IncludeFilePatterns = ["**/*.sql"],
+                        ExcludeFilePatterns = [],
+                        ExcludeDatabaseObjectNames = [],
+                        Refactors = [],
+                    }
+                }
+            },
             NameHandling = NameHandling.Postgres,
             QuoteStyle = QuoteStyle.Ansi,
             Catalog = catalog,

@@ -41,15 +41,12 @@ public class PgConfigurationBuilderTests
             ConnectionTimeout = 1,
             SslMode = "disable"
         };
-        rawConfig.Postgres = new ConfigParsing.PgSettings
+        rawConfig.SearchPath = ["MiXeD", "\"KeepCase\"", "$user"];
+        rawConfig.ServerDefaults = new ConfigParsing.PgServerDefaults
         {
-            SearchPath = ["MiXeD", "\"KeepCase\"", "$user"],
-            ServerDefaults = new ConfigParsing.PgServerDefaultsOverrides
-            {
-                TableAccessMethod = "custom_am",
-                Tablespace = "",
-                DatabaseEncoding = "LATIN1"
-            }
+            TableAccessMethod = "custom_am",
+            Tablespace = "",
+            DatabaseEncoding = "LATIN1"
         };
         rawConfig.AttributeDefaults = new ConfigParsing.AttributeDefaults
         {
@@ -139,16 +136,13 @@ public class PgConfigurationBuilderTests
         ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
         rawConfig.Credentials!.Port = "1";
         rawConfig.Credentials.ConnectionTimeout = 1;
-        rawConfig.Postgres = new ConfigParsing.PgSettings
+        rawConfig.ServerDefaults = new ConfigParsing.PgServerDefaults
         {
-            ServerDefaults = new ConfigParsing.PgServerDefaultsOverrides
-            {
-                Float8PassByValue = false,
-                CatalogTablespace = "pg_global_custom",
-                Tablespace = "fast_space",
-                DatabaseCollation = "C",
-                DatabaseCharacterType = "C"
-            }
+            Float8PassByValue = false,
+            CatalogTablespace = "pg_global_custom",
+            Tablespace = "fast_space",
+            DatabaseCollation = "C",
+            DatabaseCharacterType = "C"
         };
 
         PgServerDefaults defaults = builder.BuildConfiguration(
@@ -170,10 +164,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials.ConnectionTimeout = 1;
         PgConfig baseline = builder.BuildConfiguration(
             Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
-        rawConfig.Postgres = new ConfigParsing.PgSettings
-        {
-            ServerDefaults = new ConfigParsing.PgServerDefaultsOverrides()
-        };
+        rawConfig.ServerDefaults = new ConfigParsing.PgServerDefaults();
 
         PgConfig config = builder.BuildConfiguration(
             Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
@@ -321,19 +312,19 @@ public class PgConfigurationBuilderTests
         ConfigParsing.Config rawConfig = builder.GetDefaultConfig(Path.GetTempPath());
         rawConfig.Credentials!.Port = "1";
         rawConfig.Credentials.ConnectionTimeout = 1;
-        ConfigParsing.PgServerDefaultsOverrides overrides = fieldName switch
+        ConfigParsing.PgServerDefaults overrides = fieldName switch
         {
             "TableAccessMethod" => new() { TableAccessMethod = " " },
             "CatalogTablespace" => new() { CatalogTablespace = " " },
             "Tablespace" => new() { Tablespace = " " },
             _ => new() { DatabaseEncoding = " " }
         };
-        rawConfig.Postgres = new ConfigParsing.PgSettings { ServerDefaults = overrides };
+        rawConfig.ServerDefaults = overrides;
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
             builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
 
-        Assert.Contains($"Postgres.ServerDefaults.{fieldName}", error.Message);
+        Assert.Contains($"ServerDefaults.{fieldName}", error.Message);
     }
 
     [Theory]
@@ -403,19 +394,19 @@ public class PgConfigurationBuilderTests
               HostName: localhost
               UserName: postgres
               SslMode: VerifyFull
-            Postgres:
-              SearchPath:
-                - public
-                - "\"MixedCase\""
-              ServerDefaults:
-                TableAccessMethod: heap
-                Tablespace: ""
+            SearchPath:
+            - public
+            - "\"MixedCase\""
+
+            ServerDefaults:
+              TableAccessMethod: heap
+              Tablespace: ""
             """, "in-memory.yaml");
 
         Assert.Equal("VerifyFull", config.Credentials!.SslMode);
-        Assert.Equal(["public", "\"MixedCase\""], config.Postgres!.SearchPath!);
-        Assert.Equal("heap", config.Postgres.ServerDefaults!.TableAccessMethod);
-        Assert.Equal("", config.Postgres.ServerDefaults.Tablespace);
+        Assert.Equal(["public", "\"MixedCase\""], config.SearchPath!);
+        Assert.Equal("heap", config.ServerDefaults.TableAccessMethod);
+        Assert.Equal("", config.ServerDefaults.Tablespace);
     }
 
     private static PgConfig BuildWithDefaultOwner(string? rawOwner)

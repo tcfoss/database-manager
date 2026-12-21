@@ -1,6 +1,6 @@
 namespace TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
-public class PgServerDefaultsOverrides
+public class PgServerDefaults
 {
     public bool? Float8PassByValue { get; set; }
     public string? TableAccessMethod { get; set; }

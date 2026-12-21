@@ -93,8 +93,7 @@ public class MyFsDefinitionLoaderTests
         var fileLoader = new FakeFileLoader<MySchemaMapping>(config, fileLoaderLogger, s_files, (x) => GetText(x, bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
         var textParser = new TextParser(new MyLexer(), new MyParser());
 
-        var definitionLoaderLogger = loggerFactory.CreateLogger<MyFsDefinitionLoader>();
-        return new MyFsDefinitionLoader(config, fileLoader, textParser, new SourceManager(), new MyFunctionNameProvider(), definitionLoaderLogger, loggerFactory);
+        return new MyFsDefinitionLoader(config, fileLoader, textParser, new SourceManager(), new MyFunctionNameProvider(), loggerFactory);
     }
 
     private static readonly List<string> s_files =
