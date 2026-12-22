@@ -10,11 +10,16 @@ using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.MySql.App;
 
-public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema> logger, ILoadDbDefinition<MyDefinition> dbLoader) : IDownloadSchema
+public partial class MyDownloadSchema(
+    MyConfig config,
+    ILogger<MyDownloadSchema> logger,
+    ILoadDbDefinition<MyDefinition> dbLoader,
+    IWriteFiles fileWriter) : IDownloadSchema
 {
     private readonly MyConfig _config = config;
     private readonly ILogger<MyDownloadSchema> _logger = logger;
     private readonly ILoadDbDefinition<MyDefinition> _dbLoader = dbLoader;
+    private readonly IWriteFiles _fileWriter = fileWriter;
 
     public async Task ExecuteAsync()
     {
@@ -52,7 +57,7 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
         foreach ((ObjectHandle objectKey, MyTable table) in definition.Tables.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string dirPath = Path.Combine(rootDir, "Tables");
-            Directory.CreateDirectory(dirPath);
+            _fileWriter.CreateDirectory(dirPath);
 
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
@@ -61,7 +66,7 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
             s_logWritingObject(_logger, "table", objectKey, fpath);
             CreateTable stmt = table.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, subFormatContext);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             fout.WriteLine($"CREATE TABLE {stmt.Name.ToSql()}");
             fout.WriteLine("(");
@@ -94,14 +99,14 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
     private void WriteTriggers(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
     {
         string dirPath = Path.Combine(rootDir, "Triggers");
-        Directory.CreateDirectory(dirPath);
+        _fileWriter.CreateDirectory(dirPath);
         foreach ((ObjectHandle objectKey, MyTrigger trigger) in definition.Triggers.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
             s_logWritingObject(_logger, "trigger", objectKey, fpath);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             CreateTrigger stmt = trigger.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
             fout.WriteLine("DELIMITER //");
@@ -122,14 +127,14 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
     private void WriteFunctions(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
     {
         string dirPath = Path.Combine(rootDir, "Functions");
-        Directory.CreateDirectory(dirPath);
+        _fileWriter.CreateDirectory(dirPath);
         foreach ((ObjectHandle objectKey, MyStoredFunction function) in definition.Functions.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
             s_logWritingObject(_logger, "function", objectKey, fpath);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             CreateFunction stmt = function.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
             string? aggregate = function.Aggregate ? "AGGREGATE " : null;
@@ -155,14 +160,14 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
     private void WriteProcedures(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
     {
         string dirPath = Path.Combine(rootDir, "Procedures");
-        Directory.CreateDirectory(dirPath);
+        _fileWriter.CreateDirectory(dirPath);
         foreach ((ObjectHandle objectKey, MyStoredProcedure procedure) in definition.Procedures.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
             s_logWritingObject(_logger, "procedure", objectKey, fpath);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             CreateProcedure stmt = procedure.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
 
@@ -186,14 +191,14 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
     private void WriteViews(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
     {
         string dirPath = Path.Combine(rootDir, "Views");
-        Directory.CreateDirectory(dirPath);
+        _fileWriter.CreateDirectory(dirPath);
         foreach ((ObjectHandle objectKey, MyView view) in definition.Views.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
             s_logWritingObject(_logger, "view", objectKey, fpath);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             CreateView stmt = view.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
             fout.WriteLine("CREATE");
@@ -212,14 +217,14 @@ public partial class MyDownloadSchema(MyConfig config, ILogger<MyDownloadSchema>
     private void WriteEvents(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
     {
         string dirPath = Path.Combine(rootDir, "Events");
-        Directory.CreateDirectory(dirPath);
+        _fileWriter.CreateDirectory(dirPath);
         foreach ((ObjectHandle objectKey, MyEvent evt) in definition.Events.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
             string fpath = Path.Combine(dirPath, objectKey.Name + ".sql");
 
             s_logWritingObject(_logger, "event", objectKey, fpath);
 
-            using var fout = new StreamWriter(fpath);
+            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
 
             CreateEvent stmt = evt.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
 

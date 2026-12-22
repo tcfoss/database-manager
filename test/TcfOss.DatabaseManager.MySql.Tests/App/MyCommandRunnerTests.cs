@@ -3,6 +3,7 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MySql.App;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
@@ -49,6 +50,16 @@ public class MyCommandRunnerTests
         });
     }
 
+    // [Fact]
+    // public async Task FormatSql_Test()
+    // {
+    //     var runner = GetRunner();
+
+    //     var text = "SELECT * FROM my_table;";
+
+    //     var f = await runner.FormatSql()
+    // }
+
     private static MyCommandRunner GetRunner(MyConfig? config = null, MyConfig? configForRunner = null)
     {
         var factory = new LoggerFactory();
@@ -85,13 +96,15 @@ public class MyCommandRunnerTests
             fsLoader,
             factory.CreateLogger<MySqlFormatter>());
 
+        var fileWriter = new TestFileWriter();
+
         return new MyCommandRunner(
             configForRunner!,
             parser,
             lexer,
             formatter,
             fsLoader,
-            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader),
+            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader, fileWriter),
             writer,
             new MyChangeComputer(config, writer, dbLoader, fsLoader, dbLoader, dbLoader, factory.CreateLogger<MyChangeComputer>()),
             new SourceManager(),

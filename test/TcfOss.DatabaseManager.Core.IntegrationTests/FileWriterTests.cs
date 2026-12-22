@@ -97,7 +97,7 @@ public class FileWriterTests : IClassFixture<FsProjectFixture>
         var filePath = Path.Combine(RootDirectory.FullName, "testfile.txt");
         File.WriteAllText(filePath, "Initial content");
 
-        StreamWriter? streamWriter;
+        TextWriter? streamWriter;
 
         using (streamWriter = FileWriter.GetFileStreamWriter(filePath, FileExistsAction.Skip))
         {

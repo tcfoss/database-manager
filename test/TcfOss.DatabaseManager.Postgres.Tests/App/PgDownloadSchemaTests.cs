@@ -5,7 +5,6 @@ using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
-using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.App;
@@ -27,7 +26,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesEachObjectKindToItsOwnDirectory()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         Assert.Equal(
             [
@@ -47,7 +46,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesTableWithGeneratedColumnAndTriggers()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertTableWithGeneratedColumnAndTriggers();
     }
@@ -55,7 +54,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesTableWithConstraintsIndexesTriggersAndComments()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertTableWithConstraintsIndexesTriggersAndComments();
     }
@@ -63,7 +62,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesTableWithRowLevelSecurityAndPolicies()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertTableWithRowLevelSecurityAndPolicies();
     }
@@ -71,7 +70,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesPartitionedTableAndPartition()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertPartitionedTableAndPartition();
     }
@@ -79,7 +78,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesView()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertView();
     }
@@ -87,7 +86,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesMaterializedViewWithIndex()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertMaterializedViewWithIndex();
     }
@@ -95,7 +94,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesRoutinesWithOwners()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertRoutinesWithOwners();
     }
@@ -103,7 +102,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesTypesWithOwnersAndComments()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertTypesWithOwnersAndComments();
     }
@@ -111,7 +110,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesDomainSequenceAndCollationWithOwners()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         GetExpectations(writer).AssertDomainSequenceAndCollationWithOwners();
     }
@@ -119,7 +118,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesOverloadsToOneFileInSignatureOrder()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             PgStoredFunction function = definition.Functions.Values.Single(item => item.Name.Name == "get_late_charge");
             PgStoredFunction overload = function with { Parameters = [function.Parameters[0]] };
@@ -135,7 +134,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task OmitsDefaultModifiersAndStorageWhenConfigured()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
 
         string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
         Assert.DoesNotContain("STORAGE", book, StringComparison.Ordinal);
@@ -153,7 +152,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         PgConfig config = GetLibraryConfig();
         config = config with { DifferFormatting = config.DifferFormatting with { OmitModifiersIfDefault = false } };
 
-        RecordingFileWriter writer = await DownloadAsync(config);
+        TestFileWriter writer = await DownloadAsync(config);
 
         string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
         Assert.Contains("STORAGE PLAIN", book, StringComparison.Ordinal);
@@ -170,7 +169,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task KeepsExplicitStorageOnPartitionedTable()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             ObjectHandle handle = definition.Tables.Keys.Single(key => key.Name == "branch_closure");
             definition.Tables[handle] = definition.Tables[handle] with { Tablespace = new Identifier("archive_space") };
@@ -184,7 +183,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task OmitsDefaultStorageOnPartitionWhoseParentIsNotDownloaded()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             definition.Tables.Remove(definition.Tables.Keys.Single(key => key.Name == "branch_closure"));
             return definition;
@@ -198,7 +197,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task OmitsOwnerStatementForUnownedSequence()
     {
-        RecordingFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             ObjectHandle handle = definition.Sequences.Keys.Single(key => key.Name == "accession_number");
             definition.Sequences[handle] = definition.Sequences[handle] with { Owner = null };
@@ -215,7 +214,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     public async Task WritesExclusionBackingIndexComment(string? backingIndexName, string commentedIndex)
     {
         PgConfig config = GetLibraryConfig();
-        RecordingFileWriter writer = await DownloadAsync(config, definition =>
+        TestFileWriter writer = await DownloadAsync(config, definition =>
         {
             PgTable book = definition.Tables.Values.Single(table => table.Name.Name == "book");
             var exclusion = new PgTableConstraint.Exclusion(
@@ -241,7 +240,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         PgConfig config = GetLibraryConfig();
         var logger = new TestLogger<PgDownloadSchema>();
 
-        RecordingFileWriter writer = await DownloadAsync(config, definition =>
+        TestFileWriter writer = await DownloadAsync(config, definition =>
         {
             definition.Comments.Add(new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table,
                 ObjectIdentifier.FromStrings(config.CatalogName, "library_catalog", "missing_table", config.QuoteStyle)), "Gone");
@@ -253,15 +252,15 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         Assert.Contains("missing_table", warning.Message, StringComparison.Ordinal);
     }
 
-    private static PgLibraryDownloadExpectations GetExpectations(RecordingFileWriter writer)
+    private static PgLibraryDownloadExpectations GetExpectations(TestFileWriter writer)
     {
         return new PgLibraryDownloadExpectations(path => writer.Files[path], PgLibraryDownloadVariant.ForMajorVersion(18));
     }
 
-    private async Task<RecordingFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null,
+    private async Task<TestFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null,
         ILogger<PgDownloadSchema>? logger = null)
     {
-        var writer = new RecordingFileWriter();
+        var writer = new TestFileWriter();
         var loader = new PgDbDefinitionLoader(
             config,
             new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever()),
@@ -308,38 +307,6 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         public async Task<PgDefinition> LoadDefinitionAsync(CancellationToken cancellationToken = default)
         {
             return _transform(await _inner.LoadDefinitionAsync(cancellationToken));
-        }
-    }
-
-    private sealed class RecordingFileWriter : IWriteFiles
-    {
-        public List<string> Directories { get; } = [];
-        public Dictionary<string, string> Files { get; } = [];
-
-        public void RenameExistingFile(string filePath)
-        {
-            throw new NotSupportedException();
-        }
-
-        public void CreateDirectory(string path)
-        {
-            Directories.Add(path);
-        }
-
-        public void WriteTextToFile(string filePath, string text, FileExistsAction fileExistsAction)
-        {
-            Assert.Contains(Path.GetDirectoryName(filePath), Directories);
-            Files.Add(filePath, text);
-        }
-
-        public StreamWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction)
-        {
-            throw new NotSupportedException();
-        }
-
-        public string? GetNextBackupExtension(string directory, string fileName)
-        {
-            throw new NotSupportedException();
         }
     }
 }

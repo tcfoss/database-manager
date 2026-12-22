@@ -76,7 +76,7 @@ public partial class MyChangeComputer(
 
         s_completedComputingChanges(_logger);
 
-        StreamWriter? writer = null;
+        TextWriter? writer = null;
         try
         {
             if (outputFilePath != null)

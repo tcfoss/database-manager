@@ -82,7 +82,7 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
         File.WriteAllText(filePath, text);
     }
 
-    public StreamWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction)
+    public TextWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction)
     {
         if (File.Exists(filePath))
         {
@@ -104,6 +104,11 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
         }
 
         return new StreamWriter(filePath);
+    }
+
+    public TextWriter GetFileStreamWriter(string filePath)
+    {
+        return GetFileStreamWriter(filePath, FileExistsAction.Error)!;
     }
 
     private static void NoOp()

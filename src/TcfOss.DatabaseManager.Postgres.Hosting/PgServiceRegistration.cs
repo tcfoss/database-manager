@@ -55,7 +55,7 @@ public static class PgServiceRegistration
         // services.AddScoped<IComputeChanges, PgChangeComputer>();
         // services.AddScoped<IRunCommands, PgCommandRunner>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<PgSchemaMapping>>();
-        // services.AddScoped<IFormatSqlFiles, PgSqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, PgSqlFormatter>();
         services.AddSingleton<IFunctionNameProvider, PgFunctionNameProvider>();
     }
 }

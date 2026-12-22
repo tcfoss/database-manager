@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
+using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
@@ -90,5 +91,24 @@ public class PgDefinition : IHaveObjects
         FunctionArguments arguments, bool procedureCall, ReferencedItemsManager context)
     {
         return PgRoutineCallResolver.SelectCandidates(this, visibleOverloads, arguments, procedureCall, context);
+    }
+
+    public PseudoTableSet ToPseudoTableSet(SchemaIdentifier? schemaId)
+    {
+        var sources = new List<PseudoTable>();
+        foreach (PgTable table in Tables.Values)
+        {
+            sources.Add(table.ToPseudoTable());
+        }
+        foreach (PgView view in Views.Values)
+        {
+            sources.Add(view.ToPseudoTable());
+        }
+        foreach (PgMaterializedView matView in MaterializedViews.Values)
+        {
+            sources.Add(matView.ToPseudoTable());
+        }
+
+        return new PseudoTableSet(schemaId, sources);
     }
 }
