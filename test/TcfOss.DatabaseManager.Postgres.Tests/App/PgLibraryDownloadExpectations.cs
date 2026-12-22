@@ -276,7 +276,7 @@ public sealed class PgLibraryDownloadExpectations(Func<string, string> readFile,
             AS
             SELECT
                 {ViewColumn("log", "book_id")},
-                COUNT({ViewColumn("log", "log_id")}) AS rental_count
+                COUNT({ViewColumn("log", "log_id")}) AS "rental_count"
             FROM "library_activity"."rental_log" AS "log"
             GROUP BY {ViewColumn("log", "book_id")}
             WITH NO DATA;

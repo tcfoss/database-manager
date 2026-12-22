@@ -1,4 +1,5 @@
 
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -11,8 +12,15 @@ using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.Postgres.App;
 
-public partial class PgSqlFormatter(PgConfig config, IWriteFiles fileWriter, IParseText textParser, IFunctionNameProvider functionNameProvider, ILoadFsDefinition<PgDefinition> fsDefinitionLoader, ILogger<PgSqlFormatter> logger)
-    : SqlFormatter<PgConfig>(config, fileWriter, textParser, functionNameProvider, logger)
+public partial class PgSqlFormatter(
+    PgConfig config,
+    IWriteFiles fileWriter,
+    IParseText textParser,
+    IFunctionNameProvider functionNameProvider,
+    ILoadFsDefinition<PgDefinition> fsDefinitionLoader,
+    ILogger<PgSqlFormatter> logger,
+    IFileSystem? fileSystem = null)
+    : SqlFormatter<PgConfig>(config, fileWriter, textParser, functionNameProvider, logger, fileSystem)
 {
     private readonly ILoadFsDefinition<PgDefinition> _fsDefinitionLoader = fsDefinitionLoader;
     private readonly ILogger<PgSqlFormatter> _logger = logger;
@@ -22,7 +30,7 @@ public partial class PgSqlFormatter(PgConfig config, IWriteFiles fileWriter, IPa
         try
         {
             PgDefinition definition = definitionFile != null
-                ? Serialization.FromJson<ParsedDefinition<PgDefinition>>(File.ReadAllText(definitionFile)).Definition
+                ? Serialization.FromJson<ParsedDefinition<PgDefinition>>(FileSystem.File.ReadAllText(definitionFile)).Definition
                 : _fsDefinitionLoader.LoadDefinition(relaxed: relaxed);
             return definition.ToPseudoTableSet(Config.Schemas.Keys.First());
         }

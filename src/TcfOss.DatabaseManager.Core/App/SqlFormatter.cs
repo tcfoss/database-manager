@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Configuration;
@@ -13,7 +14,8 @@ public partial class SqlFormatter<T>(
     IWriteFiles fileWriter,
     IParseText textParser,
     IFunctionNameProvider functionNameProvider,
-    ILogger<SqlFormatter<T>> logger) : IFormatSqlFiles
+    ILogger<SqlFormatter<T>> logger,
+    IFileSystem? fileSystem = null) : IFormatSqlFiles
     where T : ConfigBase
 {
     protected T Config { get; } = config;
@@ -21,6 +23,7 @@ public partial class SqlFormatter<T>(
     private IParseText TextParser { get; } = textParser;
     private IFunctionNameProvider FunctionNameProvider { get; } = functionNameProvider;
     private readonly ILogger<SqlFormatter<T>> _logger = logger;
+    protected IFileSystem FileSystem { get; } = fileSystem ?? new FileSystem();
 
     /// <summary>
     /// Format the specified files. Warning: the existance of paths should be verified prior to
@@ -34,17 +37,17 @@ public partial class SqlFormatter<T>(
         {
             using var formatter = new Formatter(Config, TextParser, FunctionNameProvider, pseudoTableSet?.CloneExternalOnly());
 
-            string fullPath = Path.GetFullPath(f);
-            string fileDir = Path.GetDirectoryName(fullPath)!;
+            string fullPath = FileSystem.Path.GetFullPath(f);
+            string fileDir = FileSystem.Path.GetDirectoryName(fullPath)!;
 
-            string rawText = File.ReadAllText(fullPath);
+            string rawText = FileSystem.File.ReadAllText(fullPath);
             string formatted = formatter.GetFormatted(rawText);
 
             string outputPath;
             if (outputPattern != null)
             {
-                string baseName = Path.GetFileNameWithoutExtension(f);
-                outputPath = Path.Combine(fileDir, outputPattern.Replace("{fileName}", baseName));
+                string baseName = FileSystem.Path.GetFileNameWithoutExtension(f);
+                outputPath = FileSystem.Path.Combine(fileDir, outputPattern.Replace("{fileName}", baseName));
             }
             else
             {
@@ -52,9 +55,9 @@ public partial class SqlFormatter<T>(
                 if (noBackup)
                 {
                     s_logOverwritingFileWithoutBackup(_logger, outputPath, rawText, null);
-                    File.Delete(outputPath);
+                    FileSystem.File.Delete(outputPath);
                 }
-                else if (File.Exists(outputPath))
+                else if (FileSystem.File.Exists(outputPath))
                 {
                     FileWriter.RenameExistingFile(outputPath);
                 }

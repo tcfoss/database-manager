@@ -5,19 +5,20 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
 
-public class FakeFileLoader<TSchemaMapping>(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger, List<string> files, Func<string, string> getTextFunc) : DefinitionFileLoader<TSchemaMapping>(config, logger)
+public class FakeFileLoader<TSchemaMapping>(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger, Dictionary<string, string> files) : DefinitionFileLoader<TSchemaMapping>(config, logger)
     where TSchemaMapping : ISchemaMapping
 {
-    private readonly List<string> _files = files;
-    private readonly Func<string, string> _getTextFunc = getTextFunc;
+    private readonly Dictionary<string, string> _files = files;
+    // private readonly List<string> _files = files;
+    // private readonly Func<string, string> _getTextFunc = getTextFunc;
 
-    public FakeFileLoader(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger)
-        : this(config, logger, TestDataFileSystem.Files, TestDataFileSystem.GetText)
-    { }
+    // public FakeFileLoader(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger)
+    //     : this(config, logger, TestDataFileSystem.Files, TestDataFileSystem.GetText)
+    // { }
 
     protected override IEnumerable<string> GetPathList(string rootDir)
     {
-        foreach (var filePath in _files)
+        foreach (var filePath in _files.Keys)
         {
             yield return filePath;
         }
@@ -25,6 +26,6 @@ public class FakeFileLoader<TSchemaMapping>(ConfigWithSchemaMapsBase<TSchemaMapp
 
     protected override string LoadText(string filePath)
     {
-        return _getTextFunc(filePath);
+        return _files[filePath];
     }
 }

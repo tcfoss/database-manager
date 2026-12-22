@@ -17,7 +17,7 @@ public class DefinitionBuildingTests
         var loggerFactory = new LoggerFactory();
         var config = new GenericConfigLoader(loggerFactory.CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.MyTestRawConfig, []);
         var logger = loggerFactory.CreateLogger<DefinitionFileLoader<SchemaMappingBase>>();
-        var fileLoader = new FakeFileLoader<SchemaMappingBase>(config, logger);
+        var fileLoader = new FakeFileLoader<SchemaMappingBase>(config, logger, TestDataFileSystem.GetData());
 
         // Act
         var files = fileLoader.GetFiles().ToList();

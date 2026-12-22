@@ -20,7 +20,7 @@ public class FormatComponentsTests
     [Theory]
     [InlineData("SELECT result.value FROM LATERAL app.expand($1) WITH ORDINALITY AS result (value, ordinal)", "\"result\"")]
     [InlineData("SELECT result.value FROM LATERAL ROWS FROM (app.records() AS (value INT), app.other()) WITH ORDINALITY AS result (value, other, ordinal)", "\"result\"")]
-    [InlineData("SELECT result.value FROM LATERAL (SELECT $1 AS original) AS result (value)", "result")]
+    [InlineData("SELECT result.value FROM LATERAL (SELECT $1 AS original) AS result (value)", "\"result\"")]
     public void FromRelations_FormatAliasColumnsAndRetainFunctionStructure(string sql, string expectedAlias)
     {
         var state = new Core.Parsing.ParserState(Core.Parsing.Grammar.Pg | Core.Parsing.Grammar.PgPl, [.. new PgLexer().Tokenize(sql)]);

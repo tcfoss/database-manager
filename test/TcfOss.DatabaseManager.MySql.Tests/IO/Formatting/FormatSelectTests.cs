@@ -184,7 +184,7 @@ public class FormatSelectTests
         SELECT
             `a`.`title`,
             `a`.`published_year`,
-            `c`.`first_name` AS author_name
+            `c`.`first_name` AS `author_name`
         FROM (
             (
                 `books` AS `a`
@@ -207,7 +207,7 @@ public class FormatSelectTests
         SELECT
             `a`.`title`,
             `a`.`published_year`,
-            `c`.`first_name` AS author_name
+            `c`.`first_name` AS `author_name`
         FROM (
             (
                 `books` AS `a`
@@ -253,24 +253,24 @@ public class FormatSelectTests
         SELECT
             `b`.`title`,
             `b`.`published_year`,
-            `auth`.`first_name` AS author_name
+            `auth`.`first_name` AS `author_name`
         FROM `books` AS `b`
         INNER JOIN (
             SELECT
                 `auth`.`book_id`,
-                `contrib`.`author_id` AS author_id,
+                `contrib`.`author_id` AS `author_id`,
                 `contrib`.`first_name`,
                 `contrib`.`last_name`
             FROM `book_authors` AS `ba`
             INNER JOIN (
                 SELECT
-                    `contributors`.`contributor_id` AS author_id,
+                    `contributors`.`contributor_id` AS `author_id`,
                     `contributors`.`first_name`,
                     `contributors`.`last_name`,
                     `contributors`.`description`
                 FROM `contributors`
-                WHERE `contributors`.`contributor_id` = `ba`.`contributor_id` AND `ba`.`list_order` <= 10) AS contrib
-                ON `ba`.`contributor_id` = `contrib`.`author_id`) AS auth
+                WHERE `contributors`.`contributor_id` = `ba`.`contributor_id` AND `ba`.`list_order` <= 10) AS `contrib`
+                ON `ba`.`contributor_id` = `contrib`.`author_id`) AS `auth`
             ON `b`.`book_id` = `auth`.`book_id`
         WHERE `b`.`published_year` > 2000
         ORDER BY `b`.`title`;
@@ -306,7 +306,7 @@ public class FormatSelectTests
                 FROM `book_authors` AS `ba`
                 INNER JOIN `contributors` AS `c`
                     ON `ba`.`author_id` = `c`.`contributor_id`
-                WHERE `ba`.`book_id` = `b`.`book_id`) AS author_first_name
+                WHERE `ba`.`book_id` = `b`.`book_id`) AS `author_first_name`
         FROM `books` AS `b`
         WHERE `b`.`published_year` > 2000;
         """;
@@ -348,7 +348,7 @@ public class FormatSelectTests
             `b`.`title`,
             `a`.`first_name`,
             `a`.`last_name`,
-            `a`.`description` AS author_description
+            `a`.`description` AS `author_description`
         FROM `books` AS `b`
         INNER JOIN `authors` AS `a`
             ON `b`.`book_id` = `a`.`book_id`
@@ -448,7 +448,7 @@ public class FormatSelectTests
         var formatted = """
         SELECT
             `b`.`title`,
-            COUNT(*) AS num_copies
+            COUNT(*) AS `num_copies`
         FROM `books` AS `b`
         GROUP BY `b`.`title`
         HAVING COUNT(*) > 1;
@@ -470,7 +470,7 @@ public class FormatSelectTests
         var formatted = """
         SELECT
             `b`.`title`,
-            COUNT(`b`.*) AS num_copies
+            COUNT(`b`.*) AS `num_copies`
         FROM `books` AS `b`
         GROUP BY `b`.`title`
         HAVING COUNT(`b`.*) > 1;

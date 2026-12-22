@@ -39,11 +39,11 @@ public closed record TableFactor() : IWriteSql, IAddTablesToContext
         }
     }
 
-    private void FormatAlias(SqlTextWriter writer, FormatManager manager, bool quoteAlias = true)
+    private void FormatAlias(SqlTextWriter writer, FormatManager manager)
     {
         if (Alias != null)
         {
-            Identifier alias = quoteAlias ? manager.GetQuotedIdentifier(Alias) : Alias;
+            Identifier alias = manager.GetQuotedIdentifier(Alias);
             writer.WriteSql($" AS {alias}");
             if (AliasColumns != null)
             {
@@ -225,7 +225,7 @@ public closed record TableFactor() : IWriteSql, IAddTablesToContext
             manager.IncreaseIndent();
             SubQuery.FormatSql(writer, manager);
             writer.Write(")");
-            FormatAlias(writer, manager, quoteAlias: false);
+            FormatAlias(writer, manager);
             manager.DecreaseIndent();
         }
 
@@ -267,7 +267,7 @@ public closed record TableFactor() : IWriteSql, IAddTablesToContext
             manager.DecreaseIndent();
             writer.WriteLine();
             writer.Write($"{manager.Indent})");
-            FormatAlias(writer, manager, quoteAlias: false);
+            FormatAlias(writer, manager);
         }
 
         public override void AddTablesToContext(PseudoTableSet pseudoTableSet, SourceRef? sourceRef = null)

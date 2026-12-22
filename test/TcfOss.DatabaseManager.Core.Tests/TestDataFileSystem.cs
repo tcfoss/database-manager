@@ -14,6 +14,21 @@ public static class TestDataFileSystem
         "/fake/project/root/other_file.txt"
     ];
 
+    public static Dictionary<string, string> GetData()
+    {
+        return new Dictionary<string, string>
+        {
+            { "/fake/project/root/schema_1/file1.sql", GetText("/fake/project/root/schema_1/file1.sql") },
+            { "/fake/project/root/schema_1/file2.sql", GetText("/fake/project/root/schema_1/file2.sql") },
+            { "/fake/project/root/schema_1/subdir/file3.sql", GetText("/fake/project/root/schema_1/subdir/file3.sql") },
+            { "/fake/project/root/schema_1/subdir/mybadfile.sql", GetText("/fake/project/root/schema_1/subdir/mybadfile.sql") },
+            { "/fake/project/root/schema_1/subdir/another/subdir/other_badfile.sql", GetText("/fake/project/root/schema_1/subdir/another/subdir/other_badfile.sql") },
+            { "/fake/project/root/subdir/schema_2/subdir/file4.sql", GetText("/fake/project/root/subdir/schema_2/subdir/file4.sql") },
+            { "/fake/project/root/subdir/schema_2/file5.sql", GetText("/fake/project/root/subdir/schema_2/file5.sql") },
+            { "/fake/project/root/other_file.txt", GetText("/fake/project/root/other_file.txt") }
+        };
+    }
+
     public static string GetText(string filePath)
     {
         return filePath switch
