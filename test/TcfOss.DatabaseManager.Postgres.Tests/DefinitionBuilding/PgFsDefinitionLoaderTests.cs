@@ -1,8 +1,9 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Parsing;
-using TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -98,7 +99,9 @@ public class PgFsDefinitionLoaderTests
         var loggerFactory = new LoggerFactory();
         var fileLoaderLogger = loggerFactory.CreateLogger<DefinitionFileLoader<PgSchemaMapping>>();
         var config = PgTestConfig.GetTestConfig();
-        var fileLoader = new FakeFileLoader<PgSchemaMapping>(config, fileLoaderLogger, PgSimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
+        var fs = new MockFileSystem();
+        fs.Initialize(PgSimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
+        var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, fs, fileLoaderLogger);
         var textParser = new TextParser(new PgLexer(), new PgParser());
 
         return new PgFsDefinitionLoader(config, fileLoader, textParser, new SourceManager(), new PgFunctionNameProvider(), loggerFactory);

@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions;
+using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 
@@ -13,7 +14,7 @@ public class FileWriterTests : IClassFixture<FsProjectFixture>
     {
         RootDirectory = new DirectoryInfo(fixture.CombinePath(Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(RootDirectory.FullName);
-        FileWriter = new FileWriter(new LoggerFactory().CreateLogger<FileWriter>());
+        FileWriter = new FileWriter(new FileSystem(), new LoggerFactory().CreateLogger<FileWriter>());
     }
 
     [Fact]

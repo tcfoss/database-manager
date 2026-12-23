@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.Logging;
 
@@ -9,13 +10,15 @@ namespace TcfOss.DatabaseManager.Core.DefinitionBuilding;
 public partial class DefinitionFileLoader<TSchemaMapping> : IReadSchemaMapFiles
     where TSchemaMapping : ISchemaMapping
 {
-    private readonly ILogger _logger;
     private readonly ConfigWithSchemaMapsBase<TSchemaMapping> _config;
     private readonly HashSet<string> _deployScripts;
+    private readonly IFileSystem _fileSystem;
+    private readonly ILogger _logger;
 
-    public DefinitionFileLoader(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger)
+    public DefinitionFileLoader(ConfigWithSchemaMapsBase<TSchemaMapping> config, IFileSystem fileSystem, ILogger<DefinitionFileLoader<TSchemaMapping>> logger)
     {
         _config = config;
+        _fileSystem = fileSystem;
         _logger = logger;
         _deployScripts = [.. _config.Schemas.Values
                 .SelectMany(s => s.DeployScripts)
@@ -24,12 +27,12 @@ public partial class DefinitionFileLoader<TSchemaMapping> : IReadSchemaMapFiles
 
     protected virtual IEnumerable<string> GetPathList(string rootDir)
     {
-        return Directory.EnumerateFiles(rootDir, "*.*", SearchOption.AllDirectories);
+        return _fileSystem.Directory.EnumerateFiles(rootDir, "*.*", SearchOption.AllDirectories);
     }
 
     protected virtual string LoadText(string filePath)
     {
-        return File.ReadAllText(filePath);
+        return _fileSystem.File.ReadAllText(filePath);
     }
 
     private IEnumerable<DefinitionFileInfo> GetSchemaFiles(ISchemaMapping schemaMap)
@@ -50,14 +53,14 @@ public partial class DefinitionFileLoader<TSchemaMapping> : IReadSchemaMapFiles
 
         foreach (string filePath in GetPathList(schemaRoot))
         {
-            string filePathAbs = Path.GetFullPath(filePath);
+            string filePathAbs = _fileSystem.Path.GetFullPath(filePath);
             if (_deployScripts.Contains(filePathAbs))
             {
                 s_logSkippedDeployScriptFile(_logger, filePathAbs, null);
                 continue;
             }
 
-            string filePathRel = Path.GetRelativePath(schemaRoot, filePath);
+            string filePathRel = _fileSystem.Path.GetRelativePath(schemaRoot, filePath);
             if (matcher.Match(filePathRel).HasMatches)
             {
                 s_logReadingFile(_logger, filePath, null);

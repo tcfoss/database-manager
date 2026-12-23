@@ -1,5 +1,3 @@
-
-
 using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,8 +5,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
-using TcfOss.DatabaseManager.Core.Tests;
-using TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 using TcfOss.DatabaseManager.Postgres.App;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
@@ -27,7 +24,7 @@ public class PgSqlFormatterTests
     [Fact]
     public void FormatFileWorks()
     {
-        var (formatter, writer, _) = GetFormatter(null);
+        var (formatter, _, fs) = GetFormatter(null);
         string booksPath = "/fake/path/to/schema1/books.sql";
         formatter.FormatSql([booksPath], null);
 
@@ -42,8 +39,8 @@ public class PgSqlFormatterTests
         );
         """;
 
-        Assert.Equal(formatted, writer.Files[booksPath]);
-        Assert.NotNull(writer.Files);
+        Assert.NotNull(fs.GetFile(booksPath));
+        Assert.Equal(formatted, fs.GetFile(booksPath).TextContents);
     }
 
     [Fact]
@@ -54,9 +51,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null, loadDefinition: false);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -67,7 +63,7 @@ public class PgSqlFormatterTests
         FROM "books";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
     [Fact]
@@ -78,9 +74,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null, loadDefinition: false);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -91,7 +86,7 @@ public class PgSqlFormatterTests
         FROM "books_with_authors";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
     [Fact]
@@ -102,9 +97,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null, loadDefinition: false);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -115,7 +109,7 @@ public class PgSqlFormatterTests
         FROM "books_with_rentals";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
     [Fact]
@@ -126,9 +120,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -139,7 +132,7 @@ public class PgSqlFormatterTests
         FROM "books";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
     [Fact]
@@ -150,9 +143,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -163,7 +155,7 @@ public class PgSqlFormatterTests
         FROM "books_with_authors";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
     [Fact]
@@ -174,9 +166,8 @@ public class PgSqlFormatterTests
         """;
 
         var (formatter, writer, fs) = GetFormatter(null);
-        string selectPath = "/fake/path/to/schema1/select.sql";
+        string selectPath = "/select.sql";
         writer.WriteTextToFile(selectPath, sql, FileExistsAction.Overwrite);
-        fs.AddFile(selectPath, sql);
 
         formatter.FormatSql([selectPath], null, relaxed: false);
 
@@ -187,27 +178,26 @@ public class PgSqlFormatterTests
         FROM "books_with_rentals";
         """;
 
-        Assert.Equal(formattedSelect, writer.Files[selectPath]);
+        Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
-    private static (PgSqlFormatter Formatter, TestFileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
+    private static (PgSqlFormatter Formatter, FileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
     {
         config ??= PgTestConfig.GetTestConfig();
-        var writer = new TestFileWriter();
 
-        var data = PgSimpleLibraryFsData.GetData();
-        writer.Initialize(data);
-        var fileLoader = new FakeFileLoader<PgSchemaMapping>(config, NullLogger<DefinitionFileLoader<PgSchemaMapping>>.Instance, loadDefinition ? data : []);
         var fs = new MockFileSystem();
-        foreach ((string path, string content) in data)
+        if (loadDefinition)
         {
-            fs.AddFile(path, new MockFileData(content));
+            fs.Initialize(PgSimpleLibraryFsData.GetData());
         }
-
         if (definitionText != null)
         {
             fs.AddFile("definition.json", new MockFileData(definitionText));
         }
+
+        var writer = new FileWriter(fs, NullLogger<FileWriter>.Instance);
+
+        var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, fs, NullLogger<DefinitionFileLoader<PgSchemaMapping>>.Instance);
 
         return (new PgSqlFormatter(
             config,

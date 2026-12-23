@@ -68,13 +68,14 @@ public class CommandRunnerTests
 
     private static (FileWriter writer, SqlFormatter<ConfigBase> formatter) GetFileWriterAndFormatter(ConfigBase config)
     {
-        var writer = new FileWriter(new LoggerFactory().CreateLogger<FileWriter>());
+        var fs = new MockFileSystem();
+        var writer = new FileWriter(fs, new LoggerFactory().CreateLogger<FileWriter>());
         var formatter = new SqlFormatter<ConfigBase>(
             config,
             writer,
             new TextParser(new Lexer<RunState>(), new Parser()),
             new FunctionNameProvider(),
-            new MockFileSystem(),
+            fs,
             new LoggerFactory().CreateLogger<SqlFormatter<ConfigBase>>());
         return (writer, formatter);
     }

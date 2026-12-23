@@ -1,3 +1,4 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
@@ -109,7 +110,7 @@ public class MyChangeComputerTests
     {
         return new MyChangeComputer(
             TestConfig.GetMyTestConfig(),
-            new FileWriter(NullLogger<FileWriter>.Instance),
+            new FileWriter(new MockFileSystem(), NullLogger<FileWriter>.Instance),
             dbLoader,
             fsLoader,
             metadata,

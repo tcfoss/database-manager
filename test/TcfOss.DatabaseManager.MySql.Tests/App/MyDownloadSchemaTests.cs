@@ -1,4 +1,6 @@
+using System.IO.Abstractions.TestingHelpers;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MySql.App;
@@ -21,7 +23,7 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
     {
         // TODO: Clean up downloader to improve formatting.
 
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (_, fs) = await DownloadAsync(GetLibraryConfig());
 
         const string bookText = """
             CREATE TABLE `book`
@@ -42,8 +44,8 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
             ;
             """;
 
-        Assert.NotNull(writer.Directories);
-        Assert.Equal(bookText, writer.Files["LibraryCatalog/Tables/book.sql"].TrimEnd());
+        Assert.NotNull(fs.AllDirectories);
+        Assert.Equal(bookText, fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents.TrimEnd());
     }
 
     private static MyConfig GetLibraryConfig()
@@ -70,14 +72,15 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
         };
     }
 
-    private async Task<TestFileWriter> DownloadAsync(MyConfig config)
+    private async Task<(FileWriter writer, MockFileSystem fs)> DownloadAsync(MyConfig config)
     {
-        var writer = new TestFileWriter();
+        var fs = new MockFileSystem();
+        var writer = new FileWriter(fs, new TestLogger<FileWriter>());
         var repo = new InfoSchemaRepo(config, _fixture.CreateFactory(), new FakeRawEntityRetriever());
         var loader = new MyDbDefinitionLoader(config, repo, new TextParser(new MyLexer(), new MyParser()), new MyFunctionNameProvider(), new TestLogger<MyDbDefinitionLoader>());
         var downloader = new MyDownloadSchema(config, new TestLogger<MyDownloadSchema>(), loader, writer);
 
         await downloader.ExecuteAsync();
-        return writer;
+        return (writer, fs);
     }
 }

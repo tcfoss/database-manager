@@ -1,3 +1,4 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.Common;
@@ -5,6 +6,7 @@ using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.Expressions.Components;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Postgres.App;
@@ -26,99 +28,106 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task WritesEachObjectKindToItsOwnDirectory()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
         Assert.Equal(
             [
-                Path.Combine("LibraryActivity", "Functions"), Path.Combine("LibraryActivity", "MaterializedViews"),
-                Path.Combine("LibraryActivity", "Procedures"), Path.Combine("LibraryActivity", "Tables"),
-                Path.Combine("LibraryActivity", "Types"), Path.Combine("LibraryActivity", "Views"),
-                Path.Combine("LibraryCatalog", "Collations"), Path.Combine("LibraryCatalog", "Domains"),
-                Path.Combine("LibraryCatalog", "Functions"), Path.Combine("LibraryCatalog", "Sequences"),
-                Path.Combine("LibraryCatalog", "Tables"), Path.Combine("LibraryCatalog", "Types"),
-                Path.Combine("LibraryIdentity", "Functions"), Path.Combine("LibraryIdentity", "Tables")
+                Path.Combine("LibraryActivity", "Functions"),
+                Path.Combine("LibraryActivity", "MaterializedViews"),
+                Path.Combine("LibraryActivity", "Procedures"),
+                Path.Combine("LibraryActivity", "Tables"),
+                Path.Combine("LibraryActivity", "Types"),
+                Path.Combine("LibraryActivity", "Views"),
+                Path.Combine("LibraryCatalog", "Collations"),
+                Path.Combine("LibraryCatalog", "Domains"),
+                Path.Combine("LibraryCatalog", "Functions"),
+                Path.Combine("LibraryCatalog", "Sequences"),
+                Path.Combine("LibraryCatalog", "Tables"),
+                Path.Combine("LibraryCatalog", "Types"),
+                Path.Combine("LibraryIdentity", "Functions"),
+                Path.Combine("LibraryIdentity", "Tables")
             ],
-            writer.Directories.Order(StringComparer.Ordinal));
-        GetExpectations(writer).AssertFileSet(writer.Files.Keys);
-        Assert.DoesNotContain(writer.Files.Keys, path => Path.GetFileNameWithoutExtension(path) == StoredMetadataConstants.TableName);
+            fs.AllDirectories.Where(d => d.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries).Length >= 2).Select(d => d.TrimStart(Path.DirectorySeparatorChar)).Order(StringComparer.Ordinal));
+        GetExpectations(fs).AssertFileSet(fs.AllFiles.Select(f => f.TrimStart(Path.DirectorySeparatorChar)));
+        Assert.DoesNotContain(fs.AllFiles, path => Path.GetFileNameWithoutExtension(path) == StoredMetadataConstants.TableName);
     }
 
     [Fact]
     public async Task WritesTableWithGeneratedColumnAndTriggers()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertTableWithGeneratedColumnAndTriggers();
+        GetExpectations(fs).AssertTableWithGeneratedColumnAndTriggers();
     }
 
     [Fact]
     public async Task WritesTableWithConstraintsIndexesTriggersAndComments()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertTableWithConstraintsIndexesTriggersAndComments();
+        GetExpectations(fs).AssertTableWithConstraintsIndexesTriggersAndComments();
     }
 
     [Fact]
     public async Task WritesTableWithRowLevelSecurityAndPolicies()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertTableWithRowLevelSecurityAndPolicies();
+        GetExpectations(fs).AssertTableWithRowLevelSecurityAndPolicies();
     }
 
     [Fact]
     public async Task WritesPartitionedTableAndPartition()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertPartitionedTableAndPartition();
+        GetExpectations(fs).AssertPartitionedTableAndPartition();
     }
 
     [Fact]
     public async Task WritesView()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertView();
+        GetExpectations(fs).AssertView();
     }
 
     [Fact]
     public async Task WritesMaterializedViewWithIndex()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertMaterializedViewWithIndex();
+        GetExpectations(fs).AssertMaterializedViewWithIndex();
     }
 
     [Fact]
     public async Task WritesRoutinesWithOwners()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertRoutinesWithOwners();
+        GetExpectations(fs).AssertRoutinesWithOwners();
     }
 
     [Fact]
     public async Task WritesTypesWithOwnersAndComments()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertTypesWithOwnersAndComments();
+        GetExpectations(fs).AssertTypesWithOwnersAndComments();
     }
 
     [Fact]
     public async Task WritesDomainSequenceAndCollationWithOwners()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        GetExpectations(writer).AssertDomainSequenceAndCollationWithOwners();
+        GetExpectations(fs).AssertDomainSequenceAndCollationWithOwners();
     }
 
     [Fact]
     public async Task WritesOverloadsToOneFileInSignatureOrder()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             PgStoredFunction function = definition.Functions.Values.Single(item => item.Name.Name == "get_late_charge");
             PgStoredFunction overload = function with { Parameters = [function.Parameters[0]] };
@@ -126,7 +135,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
             return definition;
         });
 
-        string functions = writer.Files[Path.Combine("LibraryActivity", "Functions", "get_late_charge.sql")];
+        string functions = fs.GetFile("LibraryActivity/Functions/get_late_charge.sql").TextContents;
         PgLibraryDownloadExpectations.AssertInOrder(functions, "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT)",
             "ALTER FUNCTION \"library_activity\".\"get_late_charge\"(INT, NUMERIC)");
     }
@@ -134,12 +143,12 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     [Fact]
     public async Task OmitsDefaultModifiersAndStorageWhenConfigured()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig());
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig());
 
-        string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
+        string book = fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents;
         Assert.DoesNotContain("STORAGE", book, StringComparison.Ordinal);
         Assert.DoesNotContain("\"default\"", book, StringComparison.Ordinal);
-        Assert.All(writer.Files.Values, text =>
+        Assert.All(fs.AllFiles.Select(path => fs.GetFile(path).TextContents), text =>
         {
             Assert.DoesNotContain("TABLESPACE", text, StringComparison.Ordinal);
             Assert.DoesNotContain("USING \"heap\"", text, StringComparison.Ordinal);
@@ -152,59 +161,59 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         PgConfig config = GetLibraryConfig();
         config = config with { DifferFormatting = config.DifferFormatting with { OmitModifiersIfDefault = false } };
 
-        TestFileWriter writer = await DownloadAsync(config);
+        var (writer, fs) = await DownloadAsync(config);
 
-        string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
+        string book = fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents;
         Assert.Contains("STORAGE PLAIN", book, StringComparison.Ordinal);
         Assert.Contains("STORAGE EXTENDED", book, StringComparison.Ordinal);
         Assert.Contains("COLLATE \"pg_catalog\".\"default\"", book, StringComparison.Ordinal);
         Assert.Contains("USING \"heap\" TABLESPACE \"pg_default\"", book, StringComparison.Ordinal);
-        string totals = writer.Files[Path.Combine("LibraryActivity", "MaterializedViews", "book_rental_totals.sql")];
+        string totals = fs.GetFile("LibraryActivity/MaterializedViews/book_rental_totals.sql").TextContents;
         Assert.Contains("USING \"heap\"", totals, StringComparison.Ordinal);
         Assert.Contains("(\"book_id\") TABLESPACE \"pg_default\"", totals, StringComparison.Ordinal);
-        string partitioned = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure.sql")];
+        string partitioned = fs.GetFile("LibraryActivity/Tables/branch_closure.sql").TextContents;
         Assert.DoesNotContain("TABLESPACE", partitioned, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task KeepsExplicitStorageOnPartitionedTable()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             ObjectHandle handle = definition.Tables.Keys.Single(key => key.Name == "branch_closure");
             definition.Tables[handle] = definition.Tables[handle] with { Tablespace = new Identifier("archive_space") };
             return definition;
         });
 
-        string partitioned = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure.sql")];
+        string partitioned = fs.GetFile("LibraryActivity/Tables/branch_closure.sql").TextContents;
         Assert.Contains("TABLESPACE \"archive_space\"", partitioned, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task OmitsDefaultStorageOnPartitionWhoseParentIsNotDownloaded()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             definition.Tables.Remove(definition.Tables.Keys.Single(key => key.Name == "branch_closure"));
             return definition;
         });
 
-        Assert.DoesNotContain(Path.Combine("LibraryActivity", "Tables", "branch_closure.sql"), writer.Files.Keys);
-        string partition = writer.Files[Path.Combine("LibraryActivity", "Tables", "branch_closure_2026.sql")];
+        Assert.DoesNotContain("LibraryActivity/Tables/branch_closure.sql", fs.AllFiles);
+        string partition = fs.GetFile("LibraryActivity/Tables/branch_closure_2026.sql").TextContents;
         Assert.DoesNotContain("TABLESPACE", partition, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task OmitsOwnerStatementForUnownedSequence()
     {
-        TestFileWriter writer = await DownloadAsync(GetLibraryConfig(), definition =>
+        var (writer, fs) = await DownloadAsync(GetLibraryConfig(), definition =>
         {
             ObjectHandle handle = definition.Sequences.Keys.Single(key => key.Name == "accession_number");
             definition.Sequences[handle] = definition.Sequences[handle] with { Owner = null };
             return definition;
         });
 
-        string sequence = writer.Files[Path.Combine("LibraryCatalog", "Sequences", "accession_number.sql")];
+        string sequence = fs.GetFile("LibraryCatalog/Sequences/accession_number.sql").TextContents;
         Assert.DoesNotContain("OWNER TO", sequence, StringComparison.Ordinal);
     }
 
@@ -214,7 +223,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     public async Task WritesExclusionBackingIndexComment(string? backingIndexName, string commentedIndex)
     {
         PgConfig config = GetLibraryConfig();
-        TestFileWriter writer = await DownloadAsync(config, definition =>
+        var (writer, fs) = await DownloadAsync(config, definition =>
         {
             PgTable book = definition.Tables.Values.Single(table => table.Name.Name == "book");
             var exclusion = new PgTableConstraint.Exclusion(
@@ -229,8 +238,9 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
             return definition;
         });
 
-        string book = writer.Files[Path.Combine("LibraryCatalog", "Tables", "book.sql")];
-        PgLibraryDownloadExpectations.AssertInOrder(book, "EXCLUDE",
+        string book = fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents;
+        PgLibraryDownloadExpectations.AssertInOrder(book,
+        "EXCLUDE",
             $"COMMENT ON INDEX \"library_catalog\".\"{commentedIndex}\" IS 'No overlaps'");
     }
 
@@ -240,27 +250,28 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
         PgConfig config = GetLibraryConfig();
         var logger = new TestLogger<PgDownloadSchema>();
 
-        TestFileWriter writer = await DownloadAsync(config, definition =>
+        var (writer, fs) = await DownloadAsync(config, definition =>
         {
             definition.Comments.Add(new PgCommentTarget.DatabaseObject(PgCommentObjectType.Table,
                 ObjectIdentifier.FromStrings(config.CatalogName, "library_catalog", "missing_table", config.QuoteStyle)), "Gone");
             return definition;
         }, logger);
 
-        Assert.DoesNotContain(writer.Files.Values, text => text.Contains("Gone", StringComparison.Ordinal));
+        Assert.DoesNotContain(fs.AllFiles.Select(path => fs.GetFile(path).TextContents), text => text.Contains("Gone", StringComparison.Ordinal));
         TestLogger.LogEntry warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Contains("missing_table", warning.Message, StringComparison.Ordinal);
     }
 
-    private static PgLibraryDownloadExpectations GetExpectations(TestFileWriter writer)
+    private static PgLibraryDownloadExpectations GetExpectations(MockFileSystem fs)
     {
-        return new PgLibraryDownloadExpectations(path => writer.Files[path], PgLibraryDownloadVariant.ForMajorVersion(18));
+        return new PgLibraryDownloadExpectations(path => fs.GetFile(path).TextContents, PgLibraryDownloadVariant.ForMajorVersion(18));
     }
 
-    private async Task<TestFileWriter> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null,
+    private async Task<(FileWriter writer, MockFileSystem fs)> DownloadAsync(PgConfig config, Func<PgDefinition, PgDefinition>? transform = null,
         ILogger<PgDownloadSchema>? logger = null)
     {
-        var writer = new TestFileWriter();
+        var fs = new MockFileSystem();
+        var writer = new FileWriter(fs, new TestLogger<FileWriter>());
         var loader = new PgDbDefinitionLoader(
             config,
             new PgObjectRepo(_fixture.CreateFactory(), new RecordedDeparsedTextRetriever()),
@@ -274,7 +285,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
             new PgFunctionNameProvider());
 
         await download.ExecuteAsync();
-        return writer;
+        return (writer, fs);
     }
 
     private static PgConfig GetLibraryConfig()

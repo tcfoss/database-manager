@@ -4,7 +4,6 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
-using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MySql.App;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
@@ -68,9 +67,10 @@ public class MyCommandRunnerTests
 
         var parser = new MyParser();
         var lexer = new MyLexer();
+        var fs = new MockFileSystem();
         var textParser = new TextParser(lexer, parser);
-        var reader = new DefinitionFileLoader<MySchemaMapping>(config, factory.CreateLogger<DefinitionFileLoader<MySchemaMapping>>());
-        var writer = new FileWriter(factory.CreateLogger<FileWriter>());
+        var reader = new DefinitionFileLoader<MySchemaMapping>(config, fs, factory.CreateLogger<DefinitionFileLoader<MySchemaMapping>>());
+        var writer = new FileWriter(fs, factory.CreateLogger<FileWriter>());
         var contextFixture = new MyInfoSchemaContextFixture();
         var contextFactory = contextFixture.CreateFactory();
 
@@ -95,10 +95,10 @@ public class MyCommandRunnerTests
             textParser,
             new MyFunctionNameProvider(),
             fsLoader,
-            new MockFileSystem(),
+            fs,
             factory.CreateLogger<MySqlFormatter>());
 
-        var fileWriter = new TestFileWriter();
+        var fileWriter = new FileWriter(fs, factory.CreateLogger<FileWriter>());
 
         return new MyCommandRunner(
             configForRunner!,

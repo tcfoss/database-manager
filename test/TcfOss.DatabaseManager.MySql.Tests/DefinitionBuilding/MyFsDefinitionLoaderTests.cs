@@ -1,8 +1,9 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
+using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Parsing;
-using TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
@@ -90,8 +91,10 @@ public class MyFsDefinitionLoaderTests
     {
         var loggerFactory = new LoggerFactory();
         var fileLoaderLogger = loggerFactory.CreateLogger<DefinitionFileLoader<MySchemaMapping>>();
+        var fs = new MockFileSystem();
+        fs.Initialize(MySimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
         var config = TestConfig.GetMyTestConfig();
-        var fileLoader = new FakeFileLoader<MySchemaMapping>(config, fileLoaderLogger, MySimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
+        var fileLoader = new DefinitionFileLoader<MySchemaMapping>(config, fs, fileLoaderLogger);
         var textParser = new TextParser(new MyLexer(), new MyParser());
 
         return new MyFsDefinitionLoader(config, fileLoader, textParser, new SourceManager(), new MyFunctionNameProvider(), loggerFactory);
