@@ -17,6 +17,7 @@ using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 using Xunit.Sdk;
 
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
@@ -44,9 +45,8 @@ public class MyDefinitionBuilderTests : MyDefinitionBuilderTestsBase
             dialect: SqlDialect.MySql,
             projectDirectory: "/fake/project/root",
             differFormattingSettings: differFormatSettings);
-        var logger = new LoggerFactory().CreateLogger<MyDefinitionBuilder>();
         var otherInfo = MyGetOtherData.GetData(rawConfig);
-        MyConfig = new MyConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
+        MyConfig = MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
         DefinitionBuilder = GetDefinitionBuilder();
         // ReSharper restore VirtualMemberCallInConstructor
     }
@@ -67,7 +67,7 @@ public class MyDefinitionBuilderTests : MyDefinitionBuilderTestsBase
 
         var logger = new LoggerFactory().CreateLogger<MyDefinitionBuilder>();
         var otherInfo = MyGetOtherData.GetData(rawConfig);
-        var config = new MyConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
+        var config = MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
 
         var builder = DefinitionBuilderFactory(config, logger, new SourceManager());
         var parser = new TextParser(new MyLexer(), new MyParser());

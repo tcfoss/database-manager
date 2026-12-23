@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -42,7 +43,7 @@ public class ProviderSpecificConstructionTests
         var startup = new GenericStartup();
         var rawConfig = startup.GetDefaultConfig(workingDirectory);
         var config = startup.BuildConfiguration(
-            workingDirectory, rawConfig, new EnvironmentVariableReader(),
+            workingDirectory, rawConfig, new EnvironmentVariableReader(), new FileSystem(),
             relaxed: false, logger: NullLogger.Instance);
 
         var parser = new TextParser(new GenericLexer(), new Parser());

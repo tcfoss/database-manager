@@ -11,8 +11,8 @@ using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.MySql.Configuration;
 
-public class MyConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
-    : ConfigLoaderBase<MyConfig, MySchemaMapping>(logger, fileSystem), IConfigLoader<MyConfig, MySchemaMapping>
+public class MyConfigLoader(IFileSystem fileSystem, ILogger logger)
+    : ConfigLoaderBase<MyConfig, MySchemaMapping>(fileSystem, logger), IConfigLoader<MyConfig, MySchemaMapping>
 {
     public virtual Version DefaultVersion { get; } = new(8, 4, 6);
 

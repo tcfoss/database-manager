@@ -151,7 +151,7 @@ public class ConfigLoaderFileSystemTests
             ]
         };
 
-        var loader = new GenericConfigLoader(NullLogger<GenericConfigLoader>.Instance, fileSystem);
+        var loader = new GenericConfigLoader(fileSystem, NullLogger<GenericConfigLoader>.Instance);
         var config = loader.LoadConfig(projectRoot, rawConfig, []);
 
         var refactor = Assert.IsType<Refactor.TableRename>(Assert.Single(Assert.Single(config.Schemas.Values).Refactors));
@@ -179,7 +179,7 @@ public class ConfigLoaderFileSystemTests
             ]
         };
 
-        var loader = new GenericConfigLoader(NullLogger<GenericConfigLoader>.Instance, fileSystem);
+        var loader = new GenericConfigLoader(fileSystem, NullLogger<GenericConfigLoader>.Instance);
         return loader.LoadConfig(projectRoot, rawConfig, []);
     }
 

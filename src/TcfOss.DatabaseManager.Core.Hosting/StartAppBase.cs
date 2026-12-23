@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
@@ -53,6 +54,7 @@ public abstract partial class StartAppBase<TStartResult>
             rawConfig: rawConfig,
             builder: builder,
             environmentVariableReader: new EnvironmentVariableReader(),
+            fileSystem: new FileSystem(),
             loggingSetupFunc: LoggingRegistration.AddLogging,
             configSetupAction: c => config = c,
             logSetupAction: (l, _) => logger = l,

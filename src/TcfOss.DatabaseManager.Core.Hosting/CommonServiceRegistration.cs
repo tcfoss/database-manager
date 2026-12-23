@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using TcfOss.DatabaseManager.Core.App;
@@ -10,9 +11,10 @@ namespace TcfOss.DatabaseManager.Core.Hosting;
 
 public static class CommonServiceRegistration
 {
-    public static void RegisterCommonServices(this IHostApplicationBuilder builder, ConfigBase config)
+    public static void RegisterCommonServices(this IHostApplicationBuilder builder, ConfigBase config, IFileSystem fileSystem)
     {
         builder.Services.AddScoped<ConfigBase>(_ => config);
+        builder.Services.AddSingleton(_ => fileSystem);
         builder.Services.AddScoped<IParseText, TextParser>();
         builder.Services.AddSingleton<IWriteFiles, FileWriter>();
         builder.Services.AddSingleton<EnvironmentVariableReaderBase, EnvironmentVariableReader>();

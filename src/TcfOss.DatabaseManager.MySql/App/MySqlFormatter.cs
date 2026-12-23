@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -10,8 +11,21 @@ using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.MySql.App;
 
-public partial class MySqlFormatter(MyConfig config, IWriteFiles fileWriter, IParseText textParser, IFunctionNameProvider functionNameProvider, ILoadFsDefinition<MyDefinition> fsDefinitionLoader, ILogger<MySqlFormatter> logger)
-    : SqlFormatter<MyConfig>(config, fileWriter, textParser, functionNameProvider, logger)
+public partial class MySqlFormatter(
+    MyConfig config,
+    IWriteFiles fileWriter,
+    IParseText textParser,
+    IFunctionNameProvider functionNameProvider,
+    ILoadFsDefinition<MyDefinition> fsDefinitionLoader,
+    IFileSystem fileSystem,
+    ILogger<MySqlFormatter> logger)
+    : SqlFormatter<MyConfig>(
+        config,
+        fileWriter,
+        textParser,
+        functionNameProvider,
+        fileSystem,
+        logger)
 {
     private readonly ILoadFsDefinition<MyDefinition> _fsDefinitionLoader = fsDefinitionLoader;
     private readonly ILogger<MySqlFormatter> _logger = logger;

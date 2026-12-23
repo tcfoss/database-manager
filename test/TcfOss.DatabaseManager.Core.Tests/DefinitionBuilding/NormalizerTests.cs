@@ -1,7 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
-using TcfOss.DatabaseManager.Core.BuiltIn;
+﻿using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -15,6 +13,7 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests.Configuration;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 
 namespace TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
 
@@ -89,7 +88,7 @@ public class NormalizerTests
             CteDeclarationNameQuotationHandling = cteDeclarationNameQuotationHandling ?? IdentifierQuotationHandling.Always,
         };
 
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(normalizationSettings), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(normalizationSettings), []);
         var name = new ObjectIdentifier("MyView", new SchemaIdentifier("my_schema", new CatalogIdentifier("my_catalog")));
         var componentNormalizer = new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider());
         var normalizer = new Normalizer(config, componentNormalizer);
@@ -570,7 +569,7 @@ public class NormalizerTests
     [InlineData(true)]
     public void FunctionCall_NullArguments_ArePreserved(bool withoutList)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var expression = new FunctionCall(new ObjectName([new Identifier("schema"), new Identifier("NOW")]))
         {
@@ -665,7 +664,7 @@ public class NormalizerTests
     [InlineData(false, false)]
     public void NormalizeExpression_TraversesArrayRowAndCompositeExpressions(bool hasLowerBound, bool hasUpperBound)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         Expression expression = new CompositeAccess.Field(
             new ArraySubscript(
@@ -689,7 +688,7 @@ public class NormalizerTests
     [InlineData(true)]
     public void NormalizeExpression_PreservesNonRecursiveNodes(bool typedString)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         Expression expression = typedString ? new TypedString("1", new DataType.Int()) : new Wildcard();
 
@@ -750,7 +749,7 @@ public class NormalizerTests
 
     private static string GetNormalizedExpressionText(string sqlText, bool flatten)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var parser = new Parser();
         var expression = parser.ExpressionParser.ParseExpr(new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sqlText)]));
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
@@ -926,7 +925,7 @@ public class NormalizerTests
     public void ParenthesizedSetOperation_InsideDerivedTableFollowsRequestedFlattening(bool flatten)
     {
         const string sql = "SELECT d.book_id FROM ((SELECT book_id FROM book UNION SELECT book_id FROM book_author) INTERSECT SELECT book_id FROM book) AS d";
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var query = Assert.IsType<Select>(new Parser().ParseStatement(new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sql)])));
 
@@ -1084,7 +1083,7 @@ public class NormalizerTests
         {
             IdentifierQuotationHandling = IdentifierQuotationHandling.Always
         };
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(normalizationSettings), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(normalizationSettings), []);
         var componentNormalizer = new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider());
         var normalizer = new Normalizer(config, componentNormalizer);
 
@@ -1116,7 +1115,7 @@ public class NormalizerTests
         var parser = new Parser();
         var state = new ParserState(Grammar.All, [.. new GenericLexer().Tokenize("($001 + $2)")]);
         Expression expression = parser.ExpressionParser.ParseExpr(state);
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
 
         Expression actual = flatten ? normalizer.NormalizeExpression(expression) : normalizer.NormalizeExpressionNoFlatten(expression);
@@ -1128,7 +1127,7 @@ public class NormalizerTests
     [Fact]
     public void ArraySubscripts_NormalizationPreservesOperationBoundaries()
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var array = new SingleIdentifier(new Identifier("arr"));
         var first = new ArraySubscriptDimension.Index(new LiteralValue(new Value.Number("1", false)));
@@ -1144,7 +1143,7 @@ public class NormalizerTests
     [Fact]
     public void NestedArrayConstructors_NormalizationCanonicalizesOptionalKeywords()
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var inner = new ArrayConstructor.Elements([new SingleIdentifier(new Identifier("value"))]);
         var explicitKeyword = new ArrayConstructor.Elements([inner]);
@@ -1161,7 +1160,7 @@ public class NormalizerTests
     [InlineData("TRIM(LEADING (characters) FROM (value))", "TRIM(LEADING characters FROM value)", "TRIM(LEADING (`characters`) FROM (`value`))")]
     public void Trim_NormalizesOperandsAndCanonicalizesSyntax(string sourceSql, string deparsedSql, string expectedPrintable)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var parser = new Parser();
         Expression source = Parse(sourceSql);
@@ -1190,7 +1189,7 @@ public class NormalizerTests
     [InlineData("SELECT items.id FROM (items JOIN other ON items.id = (1 + 2))")]
     public void QueryNormalization_PropagatesFlatteningToNestedPaths(string sql)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var query = Assert.IsType<Select>(new Parser().ParseStatement(new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sql)])));
         Expression[] expressions = [new Subquery(query), new Exists(query, false), new ArrayConstructor.Subquery(query)];
@@ -1210,7 +1209,7 @@ public class NormalizerTests
     public void NormalizeSelect_FollowsRequestedFlatteningForNestedJoins(bool flatten)
     {
         const string sql = "SELECT (1 + 2) AS id FROM (items LEFT JOIN other ON items.id = other.id) RIGHT JOIN last ON items.id = last.id";
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         Normalizer normalizer = new(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var query = Assert.IsType<Select>(new Parser().ParseStatement(new ParserState(Grammar.All, [.. new GenericLexer().Tokenize(sql)])));
 
@@ -1245,7 +1244,7 @@ public class NormalizerTests
     [InlineData(true, "`left` OPERATOR(`ops`.@>) ANY(`right`)", "OPERATOR(`ops`.@) `value`")]
     public void PostgresOperators_NormalizationTraversesOperandsAndSchema(bool flatten, string expectedBinary, string expectedUnary)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database", TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
         var binary = new PgBinaryOperator(new Nested(new SingleIdentifier(new Identifier("left"))), new PgOperatorReference("@>") { Schema = new Identifier("ops") }, new Nested(new SingleIdentifier(new Identifier("right")))) { Quantifier = AggregateQuantifier.Any };
         var unary = new PgUnaryOperator(new PgOperatorReference("@") { Schema = new Identifier("ops") }, new Nested(new SingleIdentifier(new Identifier("value"))));
@@ -1412,7 +1411,7 @@ public class NormalizerTests
             ? new QualifiedWildcard(new ObjectName([new Identifier("book")]))
             : new Wildcard();
         body.Query.Selections[0] = new SimpleSelectItem.UnnamedExpression(wildcard);
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database",
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database",
             TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(new Core.Configuration.Parsing.NormalizationSettings()), []);
         var normalizer = new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));
 
@@ -1569,7 +1568,7 @@ public class NormalizerTests
             IdentifierQuotationHandling = IdentifierQuotationHandling.Always,
             CteDeclarationNameQuotationHandling = IdentifierQuotationHandling.Always,
         };
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("database",
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("database",
             TestDataRawConfig.GetMyTestRawConfigLibrarySchemas(settings), []);
         schema = config.Schemas.Keys.Single(schema => schema.Name == "library_catalog");
         return new Normalizer(config, new ComponentNormalizer(config.QuoteStyle, new FunctionNameProvider()));

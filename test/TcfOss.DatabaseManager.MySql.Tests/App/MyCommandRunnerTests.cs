@@ -1,3 +1,4 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -94,6 +95,7 @@ public class MyCommandRunnerTests
             textParser,
             new MyFunctionNameProvider(),
             fsLoader,
+            new MockFileSystem(),
             factory.CreateLogger<MySqlFormatter>());
 
         var fileWriter = new TestFileWriter();

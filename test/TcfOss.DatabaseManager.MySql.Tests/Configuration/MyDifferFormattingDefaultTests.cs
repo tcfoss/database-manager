@@ -1,7 +1,6 @@
-using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Tests.Configuration;
-using TcfOss.DatabaseManager.MySql.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.MySql.Tests.Configuration;
@@ -18,7 +17,6 @@ public class MyDifferFormattingDefaultTests : DifferFormattingDefaultsTests
 
     public override ConfigBase GetConfig(ConfigParsing.Config rawConfig)
     {
-        return new MyConfigLoader(new LoggerFactory().CreateLogger<MyConfigLoader>())
-            .LoadConfig("/home/username/database", rawConfig, MyGetOtherData.GetData(rawConfig));
+        return MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, MyGetOtherData.GetData(rawConfig));
     }
 }

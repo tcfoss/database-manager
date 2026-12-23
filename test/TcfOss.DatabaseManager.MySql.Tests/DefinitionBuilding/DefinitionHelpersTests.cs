@@ -3,12 +3,12 @@ using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
-using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 
 namespace TcfOss.DatabaseManager.MySql.Tests.DefinitionBuilding;
 
@@ -21,7 +21,7 @@ public class DefinitionHelpersTests
             projectDirectory: "/fake/project/root");
         var logger = new LoggerFactory().CreateLogger<MyDefinitionBuilder>();
         var otherInfo = MyGetOtherData.GetData(rawConfig);
-        var config = new MyConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherInfo, relaxed: false);
+        var config = MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo, relaxed: false);
         var definitionBuilder = new MyDefinitionBuilder(config, new SourceManager(), new MyFunctionNameProvider(), logger);
         var textParser = new TextParser(new MyLexer(), new MyParser());
 

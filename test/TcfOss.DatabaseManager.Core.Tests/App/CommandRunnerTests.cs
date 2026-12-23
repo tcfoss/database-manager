@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
+using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
@@ -73,6 +74,7 @@ public class CommandRunnerTests
             writer,
             new TextParser(new Lexer<RunState>(), new Parser()),
             new FunctionNameProvider(),
+            new MockFileSystem(),
             new LoggerFactory().CreateLogger<SqlFormatter<ConfigBase>>());
         return (writer, formatter);
     }

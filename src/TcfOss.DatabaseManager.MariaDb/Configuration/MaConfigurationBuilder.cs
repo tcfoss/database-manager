@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
@@ -15,9 +16,9 @@ public partial class MaConfigurationBuilder : MyConfigurationBuilder
 {
     protected override SqlDialect DefaultDialect => SqlDialect.MariaDb;
 
-    public override MyConfig BuildConfiguration(string rootDirectory, Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, bool relaxed, ILogger logger)
+    public override MyConfig BuildConfiguration(string rootDirectory, Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, IFileSystem fileSystem, bool relaxed, ILogger logger)
     {
-        var loader = new MaConfigLoader(logger);
+        var loader = new MaConfigLoader(fileSystem, logger);
 
         DatabaseCredentials credentials = ExtractDatabaseCredentials(rawConfig, environmentVariableReader);
 

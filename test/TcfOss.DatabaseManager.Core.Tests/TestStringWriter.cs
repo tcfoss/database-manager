@@ -1,6 +1,6 @@
 namespace TcfOss.DatabaseManager.Core.Tests;
 
-public class TestStringWriter(Action<string> finalize) : StringWriter
+public sealed class TestStringWriter(Action<string> finalize) : StringWriter
 {
     public override void Flush()
     {
@@ -25,7 +25,6 @@ public class TestStringWriter(Action<string> finalize) : StringWriter
 
     public override async ValueTask DisposeAsync()
     {
-        finalize(ToString());
         await base.DisposeAsync();
     }
 }

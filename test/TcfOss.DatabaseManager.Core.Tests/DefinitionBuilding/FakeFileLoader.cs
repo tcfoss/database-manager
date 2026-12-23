@@ -9,12 +9,6 @@ public class FakeFileLoader<TSchemaMapping>(ConfigWithSchemaMapsBase<TSchemaMapp
     where TSchemaMapping : ISchemaMapping
 {
     private readonly Dictionary<string, string> _files = files;
-    // private readonly List<string> _files = files;
-    // private readonly Func<string, string> _getTextFunc = getTextFunc;
-
-    // public FakeFileLoader(ConfigWithSchemaMapsBase<TSchemaMapping> config, ILogger<DefinitionFileLoader<TSchemaMapping>> logger)
-    //     : this(config, logger, TestDataFileSystem.Files, TestDataFileSystem.GetText)
-    // { }
 
     protected override IEnumerable<string> GetPathList(string rootDir)
     {

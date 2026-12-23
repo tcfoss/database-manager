@@ -17,7 +17,7 @@ public abstract partial class FsDefinitionLoaderBase<TDefinitionBuilder, TDefini
     IFunctionNameProvider functionNameProvider,
     ILoggerFactory loggerFactory) : ILoadFsDefinition<TDefinition>
     where TDefinitionBuilder : DefinitionBuilder<TDefinition, TConfig, TSchemaMapping>
-    where TConfig: ConfigWithSchemaMapsBase<TSchemaMapping>
+    where TConfig : ConfigWithSchemaMapsBase<TSchemaMapping>
     where TSchemaMapping : ISchemaMapping
 {
     protected TConfig Config { get; } = config;

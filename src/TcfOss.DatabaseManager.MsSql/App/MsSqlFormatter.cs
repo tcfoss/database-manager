@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -12,5 +13,6 @@ public class MsSqlFormatter(
     IWriteFiles fileWriter,
     IParseText textParser,
     IFunctionNameProvider functionNameProvider,
+    IFileSystem fileSystem,
     ILogger<MsSqlFormatter> logger
-) : SqlFormatter<MsConfig>(config, fileWriter, textParser, functionNameProvider, logger);
+) : SqlFormatter<MsConfig>(config, fileWriter, textParser, functionNameProvider, fileSystem, logger);

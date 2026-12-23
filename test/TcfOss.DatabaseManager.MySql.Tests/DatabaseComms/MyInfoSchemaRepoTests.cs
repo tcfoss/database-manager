@@ -1,5 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
-using TcfOss.DatabaseManager.Core.Configuration.Attributes;
+﻿using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.MySql.Configuration;
@@ -7,6 +6,7 @@ using TcfOss.DatabaseManager.MySql.DatabaseComms;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 
 namespace TcfOss.DatabaseManager.MySql.Tests.DatabaseComms;
 
@@ -32,7 +32,7 @@ public class MyInfoSchemaRepoTests : BaseInfoSchemaRepoTests, IClassFixture<MyIn
         rawConfig.Catalog = "def";
         rawConfig.ProjectDirectory = "/fake/project/root";
         var otherData = MyGetOtherData.GetData(rawConfig);
-        MyConfig = new MyConfigLoader(new LoggerFactory().CreateLogger<MyConfigLoader>()).LoadConfig("/home/username/database", rawConfig, otherData);
+        MyConfig = MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, otherData);
         Repo = new InfoSchemaRepo(MyConfig, contextFactory, _rawEntityRetriever);
         // ReSharper restore VirtualMemberCallInConstructor
     }

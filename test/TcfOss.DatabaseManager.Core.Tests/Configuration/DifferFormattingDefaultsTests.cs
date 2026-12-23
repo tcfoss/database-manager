@@ -1,4 +1,5 @@
 
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Configuration;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
@@ -221,7 +222,7 @@ public class DifferFormattingDefaultsTests
 
     public virtual ConfigBase GetConfig(ConfigParsing.Config rawConfig)
     {
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>())
+        var config = new GenericConfigLoader(new MockFileSystem(), new LoggerFactory().CreateLogger<GenericConfigLoader>())
             .LoadConfig("/home/username/database", rawConfig, []);
         return config;
     }

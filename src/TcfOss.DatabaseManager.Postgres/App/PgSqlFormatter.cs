@@ -18,9 +18,9 @@ public partial class PgSqlFormatter(
     IParseText textParser,
     IFunctionNameProvider functionNameProvider,
     ILoadFsDefinition<PgDefinition> fsDefinitionLoader,
-    ILogger<PgSqlFormatter> logger,
-    IFileSystem? fileSystem = null)
-    : SqlFormatter<PgConfig>(config, fileWriter, textParser, functionNameProvider, logger, fileSystem)
+    IFileSystem fileSystem,
+    ILogger<PgSqlFormatter> logger)
+    : SqlFormatter<PgConfig>(config, fileWriter, textParser, functionNameProvider, fileSystem, logger)
 {
     private readonly ILoadFsDefinition<PgDefinition> _fsDefinitionLoader = fsDefinitionLoader;
     private readonly ILogger<PgSqlFormatter> _logger = logger;

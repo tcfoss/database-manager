@@ -14,8 +14,8 @@ public partial class SqlFormatter<T>(
     IWriteFiles fileWriter,
     IParseText textParser,
     IFunctionNameProvider functionNameProvider,
-    ILogger<SqlFormatter<T>> logger,
-    IFileSystem? fileSystem = null) : IFormatSqlFiles
+    IFileSystem fileSystem,
+    ILogger<SqlFormatter<T>> logger) : IFormatSqlFiles
     where T : ConfigBase
 {
     protected T Config { get; } = config;
@@ -23,7 +23,7 @@ public partial class SqlFormatter<T>(
     private IParseText TextParser { get; } = textParser;
     private IFunctionNameProvider FunctionNameProvider { get; } = functionNameProvider;
     private readonly ILogger<SqlFormatter<T>> _logger = logger;
-    protected IFileSystem FileSystem { get; } = fileSystem ?? new FileSystem();
+    protected IFileSystem FileSystem { get; } = fileSystem;
 
     /// <summary>
     /// Format the specified files. Warning: the existance of paths should be verified prior to

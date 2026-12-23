@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Abstractions.TestingHelpers;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
@@ -9,7 +10,7 @@ using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MsSql.Configuration;
-
+using TcfOss.DatabaseManager.MsSql.Tests.Fixtures;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.MsSql.Tests.Configuration;
@@ -40,7 +41,7 @@ public class MsConfigLoaderTests
         var logger = new TestLogger();
         var stopwatch = Stopwatch.StartNew();
 
-        Task<MsConfig> buildTask = Task.Run(() => builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, logger), TestContext.Current.CancellationToken);
+        Task<MsConfig> buildTask = Task.Run(() => builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, logger), TestContext.Current.CancellationToken);
         using TcpClient client = await listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken).AsTask()
             .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         MsConfig config = await buildTask.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
@@ -77,7 +78,7 @@ public class MsConfigLoaderTests
             ConnectionTimeout = 1,
         };
 
-        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, NullLogger.Instance);
+        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal(SqlDialect.MsSql, config.Dialect);
         Assert.Equal(rootDirectory, config.ProjectDirectory);
@@ -411,7 +412,7 @@ public class MsConfigLoaderTests
     private static MsConfig LoadConfig(ConfigParsing.Config rawConfig, Dictionary<string, object>? otherInfo = null)
     {
         otherInfo ??= MsGetOtherData.GetData(rawConfig);
-        return new MsConfigLoader(new LoggerFactory().CreateLogger<MsConfigLoader>()).LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
+        return MsConfigHelpers.GetMsConfigLoader().LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
     }
 
     private static MsConfig BuildConfig(ConfigParsing.Config rawConfig)
@@ -421,7 +422,7 @@ public class MsConfigLoaderTests
 
         var builder = new MsConfigurationBuilder();
 
-        return builder.BuildConfiguration(rootPath, rawConfig, new EnvironmentVariableReader(), false, testLogger);
+        return builder.BuildConfiguration(rootPath, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, testLogger);
     }
 
     private static MsConfig BuildConfig(ConfigParsing.Credentials credentials, Dictionary<string, string> variables)
@@ -430,6 +431,6 @@ public class MsConfigLoaderTests
         var builder = new MsConfigurationBuilder();
         ConfigParsing.Config rawConfig = builder.GetDefaultConfig(rootDirectory);
         rawConfig.Credentials = credentials;
-        return builder.BuildConfiguration(rootDirectory, rawConfig, new TestEnvironmentReader(variables), false, NullLogger.Instance);
+        return builder.BuildConfiguration(rootDirectory, rawConfig, new TestEnvironmentReader(variables), new MockFileSystem(), false, NullLogger.Instance);
     }
 }

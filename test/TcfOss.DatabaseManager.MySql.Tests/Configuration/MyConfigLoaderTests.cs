@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -9,6 +9,7 @@ using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Resources;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MySql.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 using Xunit.Sdk;
 
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
@@ -53,7 +54,7 @@ public class MyConfigLoaderTests
             ConnectionTimeout = 1,
         };
 
-        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, NullLogger.Instance);
+        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal(new Version(expectedVersion), config.Version);
         Assert.False(config.DatabaseAvailable);
@@ -1004,7 +1005,7 @@ public class MyConfigLoaderTests
     private static MyConfig LoadConfig(ConfigParsing.Config rawConfig, Dictionary<string, object>? otherInfo = null)
     {
         otherInfo ??= MyGetOtherData.GetData(rawConfig);
-        return new MyConfigLoader(new LoggerFactory().CreateLogger<MyConfigLoader>()).LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
+        return MyConfigHelpers.GetMyConfigLoader().LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
     }
 
     private static MyConfig BuildConfig(ConfigParsing.Config rawConfig)
@@ -1012,7 +1013,7 @@ public class MyConfigLoaderTests
         var testLogger = NullLogger.Instance;
         var rootPath = rawConfig.ProjectDirectory ?? "/default/path/";
         var builder = new MyConfigurationBuilder();
-        return builder.BuildConfiguration(rootPath, rawConfig, new EnvironmentVariableReader(), false, testLogger);
+        return builder.BuildConfiguration(rootPath, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, testLogger);
     }
 
     private static MyConfig BuildConfig(ConfigParsing.Credentials credentials, Dictionary<string, string> variables)
@@ -1021,7 +1022,7 @@ public class MyConfigLoaderTests
         var builder = new MyConfigurationBuilder();
         ConfigParsing.Config rawConfig = builder.GetDefaultConfig(rootDirectory);
         rawConfig.Credentials = credentials;
-        return builder.BuildConfiguration(rootDirectory, rawConfig, new TestEnvironmentReader(variables), false, NullLogger.Instance);
+        return builder.BuildConfiguration(rootDirectory, rawConfig, new TestEnvironmentReader(variables), new MockFileSystem(), false, NullLogger.Instance);
     }
 
 

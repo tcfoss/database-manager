@@ -1,10 +1,11 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.MariaDb.Configuration;
+using TcfOss.DatabaseManager.MariaDb.Tests.Fixtures;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
 
@@ -29,7 +30,7 @@ public class MaConfigLoaderTests
     private static MyConfig LoadConfig(ConfigParsing.Config rawConfig, Dictionary<string, object>? otherInfo = null)
     {
         otherInfo ??= MaGetOtherData.GetData(rawConfig);
-        return new MaConfigLoader(new LoggerFactory().CreateLogger<MaConfigLoader>()).LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
+        return MaConfigHelpers.GetMaConfigLoader().LoadConfig(Path.GetFullPath("/home/username/database"), rawConfig, otherInfo);
     }
 
     [Theory]
@@ -54,7 +55,7 @@ public class MaConfigLoaderTests
             ConnectionTimeout = 1,
         };
 
-        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, NullLogger.Instance);
+        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal(new Version(expectedVersion), config.Version);
         Assert.False(config.DatabaseAvailable);
@@ -119,7 +120,7 @@ public class MaConfigLoaderTests
     {
         var rawConfig = TestDataRawConfig.MyTestRawConfigSillyDefaults;
         rawConfig.Dialect = SqlDialect.MariaDb;
-        var config = new MaConfigLoader(new LoggerFactory().CreateLogger<MaConfigLoader>()).LoadConfig("/home/username/database", rawConfig, MaGetOtherData.GetData(rawConfig));
+        var config = MaConfigHelpers.GetMaConfigLoader().LoadConfig("/home/username/database", rawConfig, MaGetOtherData.GetData(rawConfig));
 
         Assert.Equal<uint?>(3, config.AttributeDefaults.SignedIntWidth);
         Assert.Equal<uint?>(10, config.AttributeDefaults.UnsignedIntWidth);
@@ -148,7 +149,7 @@ public class MaConfigLoaderTests
             UnsignedIntWidth = 4,
         };
 
-        var config = new MaConfigLoader(new LoggerFactory().CreateLogger<MaConfigLoader>()).LoadConfig("/home/username/database", rawConfig, MaGetOtherData.GetData(rawConfig));
+        var config = MaConfigHelpers.GetMaConfigLoader().LoadConfig("/home/username/database", rawConfig, MaGetOtherData.GetData(rawConfig));
 
         Assert.Null(config.AttributeDefaults.SignedIntWidth);
         Assert.Equal<uint?>(4, config.AttributeDefaults.UnsignedIntWidth);

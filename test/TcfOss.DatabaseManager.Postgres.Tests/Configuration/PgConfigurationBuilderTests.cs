@@ -1,3 +1,4 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using TcfOss.DatabaseManager.Core.Common;
@@ -59,6 +60,7 @@ public class PgConfigurationBuilderTests
             Path.GetTempPath(),
             rawConfig,
             new TestEnvironmentReader(new Dictionary<string, string> { ["PG_PASSWORD"] = "secret" }),
+            new MockFileSystem(),
             false,
             NullLogger.Instance);
 
@@ -89,7 +91,7 @@ public class PgConfigurationBuilderTests
         };
 
         PgConfig config = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance);
 
         PgAttributeDefaults expectedDefaults = DefaultSettings.GetAttributeDefaults() with
         {
@@ -108,7 +110,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials.Username = "test_user";
 
         PgConfig config = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal(["pg_catalog", "test_user", "public"], config.SearchPath.Select(schema => schema.Name));
     }
@@ -121,7 +123,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials = new ConfigParsing.Credentials { Hostname = "127.0.0.1", ConnectionTimeout = 1 };
 
         PgDatabaseCredentials credentials = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance).DatabaseCredentials;
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance).DatabaseCredentials;
 
         Assert.Equal(5432, credentials.Port);
         Assert.Equal(Environment.UserName, credentials.Username);
@@ -146,7 +148,7 @@ public class PgConfigurationBuilderTests
         };
 
         PgServerDefaults defaults = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance).ServerDefaults;
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance).ServerDefaults;
 
         Assert.False(defaults.Float8PassByValue);
         Assert.Equal(new Identifier("pg_global_custom"), defaults.CatalogTablespace);
@@ -163,11 +165,11 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.Port = "1";
         rawConfig.Credentials.ConnectionTimeout = 1;
         PgConfig baseline = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance);
         rawConfig.ServerDefaults = new ConfigParsing.PgServerDefaults();
 
         PgConfig config = builder.BuildConfiguration(
-            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+            Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal(baseline.ServerDefaults, config.ServerDefaults);
     }
@@ -195,7 +197,7 @@ public class PgConfigurationBuilderTests
             ["PG_SSL_MODE"] = "Require"
         });
 
-        PgConfig config = builder.BuildConfiguration(Path.GetTempPath(), rawConfig, environment, false, NullLogger.Instance);
+        PgConfig config = builder.BuildConfiguration(Path.GetTempPath(), rawConfig, environment, new MockFileSystem(), false, NullLogger.Instance);
 
         Assert.Equal("127.0.0.1", config.DatabaseCredentials.Hostname);
         Assert.Equal("pg_user", config.DatabaseCredentials.Username);
@@ -212,7 +214,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.Password = "${ENV:PG_MISSING}";
 
         Assert.Throws<ConfigurationException.EnvironmentVariableNotSet>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
     }
 
     [Theory]
@@ -226,7 +228,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.Port = port;
 
         Assert.Throws<ConfigurationException.InvalidPortException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
     }
 
     [Fact]
@@ -237,7 +239,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.SslMode = "not-a-mode";
 
         Assert.Throws<ConfigurationException.InvalidFieldOneOfException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
     }
 
     [Theory]
@@ -250,7 +252,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Catalog = catalog;
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
 
         Assert.Contains(fieldName, error.Message);
     }
@@ -263,7 +265,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials = null;
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
 
         Assert.Contains("Credentials", error.Message);
     }
@@ -281,7 +283,7 @@ public class PgConfigurationBuilderTests
         var environment = new TestEnvironmentReader(new Dictionary<string, string> { ["PG_BLANK"] = " " });
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, environment, false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, environment, new MockFileSystem(), false, NullLogger.Instance));
 
         Assert.Contains(fieldName, error.Message);
     }
@@ -296,7 +298,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.ConnectionTimeout = timeout;
 
         var error = Assert.Throws<ConfigurationException.InvalidFieldOneOfException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
 
         Assert.Contains("Credentials.ConnectionTimeout", error.Message);
     }
@@ -322,7 +324,7 @@ public class PgConfigurationBuilderTests
         rawConfig.ServerDefaults = overrides;
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance));
+            builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance));
 
         Assert.Contains($"ServerDefaults.{fieldName}", error.Message);
     }
@@ -373,6 +375,7 @@ public class PgConfigurationBuilderTests
             Path.GetDirectoryName(yamlPath)!,
             rawConfig,
             new TestEnvironmentReader([]),
+            new MockFileSystem(),
             false,
             NullLogger.Instance);
 
@@ -416,7 +419,7 @@ public class PgConfigurationBuilderTests
         rawConfig.Credentials!.Port = "1";
         rawConfig.Credentials.ConnectionTimeout = 1;
         rawConfig.DefaultOwner = rawOwner;
-        return builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), false, NullLogger.Instance);
+        return builder.BuildConfiguration(Path.GetTempPath(), rawConfig, new TestEnvironmentReader([]), new MockFileSystem(), false, NullLogger.Instance);
     }
 
     private static string FindRepositoryResource(string relativePath)

@@ -1,10 +1,11 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Core.Tests.Configuration;
@@ -17,8 +18,8 @@ public class ConfigLoaderTests
         string rootDirectory = Path.GetFullPath(Path.GetTempPath());
         var builder = new GenericConfigurationBuilder();
         var rawConfig = builder.GetDefaultConfig(rootDirectory);
-
-        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, NullLogger.Instance);
+        var fs = new MockFileSystem();
+        var config = builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), fs, false, NullLogger.Instance);
 
         Assert.Equal(SqlDialect.Generic, config.Dialect);
         Assert.Equal(rootDirectory, config.ProjectDirectory);
@@ -32,7 +33,7 @@ public class ConfigLoaderTests
     public void Test_Basic_Config_Loads()
     {
         var rawConfig = TestDataRawConfig.MyTestRawConfig;
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []);
 
         // Validate the loaded config
         Assert.NotNull(config);
@@ -63,7 +64,7 @@ public class ConfigLoaderTests
     {
         var rawConfig = TestDataRawConfig.MyTestRawConfigNoOptionalStuff;
         var configPath = Path.GetFullPath("/home/username/database");
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig(configPath, rawConfig, []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig(configPath, rawConfig, []);
 
         // Validate defaults
         Assert.Equal(QuoteStyle.Ansi, config.QuoteStyle);
@@ -90,7 +91,7 @@ public class ConfigLoaderTests
                 }
             ]
         };
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []);
 
         Assert.Equal(Path.GetFullPath("/home/username/database/relative/path/to/project"), config.ProjectDirectory);
         Assert.StartsWith(Path.GetFullPath("/home/username/database/relative/path/to/project/test_schema_path"), config.Schemas.Values.First().RootPath);
@@ -111,7 +112,7 @@ public class ConfigLoaderTests
                 }
             ]
         };
-        Assert.Throws<ConfigurationException.MissingFieldException>(() => new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []));
+        Assert.Throws<ConfigurationException.MissingFieldException>(() => ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []));
     }
 
     [Fact]
@@ -129,7 +130,7 @@ public class ConfigLoaderTests
                 }
             ]
         };
-        Assert.Throws<ConfigurationException.MissingFieldException>(() => new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []));
+        Assert.Throws<ConfigurationException.MissingFieldException>(() => ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []));
     }
 
     [Fact]
@@ -138,7 +139,7 @@ public class ConfigLoaderTests
         var rawConfig = TestDataRawConfig.MyTestRawConfig;
         rawConfig.Formatting = new FormattingSettings() { JoinConditionIndent = 80 };
 
-        var config = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>()).LoadConfig("/home/username/database", rawConfig, []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []);
         Assert.Equal(80, config.Formatting.JoinConditionIndent);
         // Confirm a default remains
         Assert.True(config.Formatting.SelectItemPrefixWithObject);
@@ -153,7 +154,7 @@ public class ConfigLoaderTests
             ForeignKeyOnUpdate = ConfigParsing.Attributes.ReferentialAction.Cascade
         };
 
-        var config = new GenericConfigLoader(NullLogger.Instance).LoadConfig("/home/username/database", rawConfig, []);
+        var config = ConfigHelpers.GetGenericConfigLoader().LoadConfig("/home/username/database", rawConfig, []);
 
         Assert.IsType<GenericAttributeDefaults>(config.AttributeDefaults);
     }

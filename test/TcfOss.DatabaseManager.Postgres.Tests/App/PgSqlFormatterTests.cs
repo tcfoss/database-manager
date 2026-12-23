@@ -190,7 +190,7 @@ public class PgSqlFormatterTests
         Assert.Equal(formattedSelect, writer.Files[selectPath]);
     }
 
-    private (PgSqlFormatter Formatter, TestFileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
+    private static (PgSqlFormatter Formatter, TestFileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
     {
         config ??= PgTestConfig.GetTestConfig();
         var writer = new TestFileWriter();
@@ -215,8 +215,8 @@ public class PgSqlFormatterTests
             s_textParser,
             s_functionProvider,
             new PgFsDefinitionLoader(config, fileLoader, s_textParser, new SourceManager(), s_functionProvider, new LoggerFactory()),
-            NullLogger<PgSqlFormatter>.Instance,
-            fs
+            fs,
+            NullLogger<PgSqlFormatter>.Instance
         ), writer, fs);
     }
 }

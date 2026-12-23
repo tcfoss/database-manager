@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using TcfOss.DatabaseManager.Core;
@@ -38,12 +39,13 @@ public sealed partial class PgConfigurationBuilder : ConfigurationBuilder<PgConf
         string rootDirectory,
         ConfigParsing.Config rawConfig,
         EnvironmentVariableReaderBase environmentVariableReader,
+        IFileSystem fileSystem,
         bool relaxed,
         ILogger logger)
     {
         PgDatabaseCredentials credentials = ExtractDatabaseCredentials(rawConfig, environmentVariableReader);
         Dictionary<string, object> otherInformation = GetOtherInformation(rawConfig, credentials, logger);
-        return new PgConfigLoader(logger).LoadConfig(rootDirectory, rawConfig, otherInformation, relaxed);
+        return new PgConfigLoader(fileSystem, logger).LoadConfig(rootDirectory, rawConfig, otherInformation, relaxed);
     }
 
     private static PgDatabaseCredentials ExtractDatabaseCredentials(

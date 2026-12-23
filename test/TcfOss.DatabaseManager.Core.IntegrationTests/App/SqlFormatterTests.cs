@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
@@ -101,6 +102,7 @@ public sealed class SqlFormatterTests(FsProjectFixture fixture) : IClassFixture<
             new FileWriter(NullLogger<FileWriter>.Instance),
             new TextParser(new Lexer<RunState>(), new Parser()),
             new FunctionNameProvider(),
+            new FileSystem(),
             NullLogger<SqlFormatter<ConfigBase>>.Instance);
     }
 }

@@ -7,6 +7,7 @@ using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
+using TcfOss.DatabaseManager.Postgres.Tests.Fixtures;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.Tests.Configuration;
@@ -21,7 +22,7 @@ public class PgConfigLoaderTests
         rawConfig.ProjectDirectory = null;
         string configDirectory = Path.GetFullPath(Path.GetTempPath());
 
-        PgConfig config = new PgConfigLoader(NullLogger.Instance).LoadConfig(
+        PgConfig config = PgConfigHelpers.GetPgConfigLoader().LoadConfig(
             configDirectory, rawConfig, CreateOtherInformation());
 
         Assert.Equal(QuoteStyle.Ansi, config.QuoteStyle);
@@ -38,7 +39,7 @@ public class PgConfigLoaderTests
         };
         rawConfig.DifferFormatting = new ConfigParsing.DifferFormattingSettings { TerminateStatements = false };
 
-        PgConfig config = new PgConfigLoader(NullLogger.Instance).LoadConfig(
+        PgConfig config = PgConfigHelpers.GetPgConfigLoader().LoadConfig(
             Path.GetTempPath(), rawConfig, CreateOtherInformation());
 
         Assert.Equal(IdentifierQuotationHandling.Always, config.NormalizationSettings.IdentifierQuotationHandling);
@@ -55,7 +56,7 @@ public class PgConfigLoaderTests
         rawConfig.Formatting = formatting;
         rawConfig.ParseSettings = parseSettings;
 
-        PgConfig config = new PgConfigLoader(NullLogger.Instance).LoadConfig(
+        PgConfig config = PgConfigHelpers.GetPgConfigLoader().LoadConfig(
             Path.GetTempPath(), rawConfig, CreateOtherInformation());
 
         Assert.Same(formatting, config.Formatting);
@@ -72,7 +73,7 @@ public class PgConfigLoaderTests
         rawConfig.QuoteStyle = QuoteStyle.None;
         rawConfig.DefaultOwner = $"\"{rawOwner}\"";
 
-        PgConfig config = new PgConfigLoader(NullLogger.Instance).LoadConfig(
+        PgConfig config = PgConfigHelpers.GetPgConfigLoader().LoadConfig(
             Path.GetTempPath(), rawConfig, CreateOtherInformation());
 
         Assert.Equal(new Identifier(expectedName, expectedQuoteStyle), config.DefaultOwner);
@@ -87,7 +88,7 @@ public class PgConfigLoaderTests
         rawConfig.Catalog = catalog;
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            new PgConfigLoader(NullLogger.Instance).LoadConfig(Path.GetTempPath(), rawConfig, CreateOtherInformation()));
+            PgConfigHelpers.GetPgConfigLoader().LoadConfig(Path.GetTempPath(), rawConfig, CreateOtherInformation()));
 
         Assert.Contains("Catalog", error.Message);
     }
@@ -101,7 +102,7 @@ public class PgConfigLoaderTests
         rawConfig.Schemas = [new ConfigParsing.SchemaMapping { SchemaName = schemaName, RootPath = rootPath }];
 
         var error = Assert.Throws<ConfigurationException.MissingFieldException>(() =>
-            new PgConfigLoader(NullLogger.Instance).LoadConfig(Path.GetTempPath(), rawConfig, CreateOtherInformation()));
+            PgConfigHelpers.GetPgConfigLoader().LoadConfig(Path.GetTempPath(), rawConfig, CreateOtherInformation()));
 
         Assert.Contains(fieldName, error.Message);
     }
