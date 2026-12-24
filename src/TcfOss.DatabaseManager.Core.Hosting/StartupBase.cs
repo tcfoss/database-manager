@@ -69,7 +69,7 @@ public abstract class StartupBase<TConfig> : StartupBase
         TConfig config = BuildConfiguration(rootDirectory, rawConfig, environmentVariableReader, fileSystem, relaxed, logger);
         configSetupAction?.Invoke(config);
 
-        builder.RegisterCommonServices(config, fileSystem);
+        builder.Services.RegisterCommonServices(config, fileSystem);
 
         RegisterServices(builder, config);
     }

@@ -80,7 +80,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     DisableDefaults = true
 });
 builder.Services.AddLogging();
-builder.RegisterCommonServices(config);
+builder.Services.RegisterCommonServices(config);
 builder.Services.RegisterGenericServices(config);
 
 using var host = builder.Build();

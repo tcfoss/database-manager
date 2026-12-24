@@ -62,7 +62,7 @@ public class MyCommandRunnerTests
     //     var f = await runner.FormatSql()
     // }
 
-    private static MyCommandRunner GetRunner(MyConfig? config = null, MyConfig? configForRunner = null)
+    private static CommandRunner<MyConfig, MyDefinition> GetRunner(MyConfig? config = null, MyConfig? configForRunner = null)
     {
         var factory = new LoggerFactory();
         config ??= GetConfig();
@@ -102,7 +102,7 @@ public class MyCommandRunnerTests
 
         var fileWriter = new FileWriter(fs, factory.CreateLogger<FileWriter>());
 
-        return new MyCommandRunner(
+        return new CommandRunner<MyConfig, MyDefinition>(
             configForRunner!,
             parser,
             lexer,
@@ -112,7 +112,7 @@ public class MyCommandRunnerTests
             writer,
             new MyChangeComputer(config, writer, dbLoader, fsLoader, dbLoader, dbLoader, factory.CreateLogger<MyChangeComputer>()),
             new SourceManager(),
-            factory.CreateLogger<MyCommandRunner>());
+            factory.CreateLogger<CommandRunner<MyConfig, MyDefinition>>());
     }
 
     private static MyConfig GetConfig()

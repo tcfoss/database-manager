@@ -68,7 +68,7 @@ public class GenericStartAppIntegrationTests(FsProjectFixture fixture) : IClassF
             DisableDefaults = true
         });
         builder.Services.AddLogging();
-        builder.RegisterCommonServices(config, fs);
+        builder.Services.RegisterCommonServices(config, fs);
         builder.Services.RegisterGenericServices(config);
 
         using var host = builder.Build();

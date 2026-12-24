@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.DefinitionMapping;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Postgres.App;
@@ -52,8 +53,8 @@ public static class PgServiceRegistration
         // services.AddScoped<IGetUnappliedRefactors, PgDbDefinitionLoader>();
         // services.AddScoped<IGetUnappliedDeployScripts, PgDbDefinitionLoader>();
         services.AddScoped<IDownloadSchema, PgDownloadSchema>();
-        // services.AddScoped<IComputeChanges, PgChangeComputer>();
-        // services.AddScoped<IRunCommands, PgCommandRunner>();
+        services.AddScoped<IComputeChanges, PgChangeComputer>();
+        services.AddScoped<IRunCommands, CommandRunner<PgConfig, PgDefinition>>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<PgSchemaMapping>>();
         services.AddScoped<IFormatSqlFiles, SqlFormatter<PgConfig, PgDefinition>>();
         services.AddSingleton<IFunctionNameProvider, PgFunctionNameProvider>();
