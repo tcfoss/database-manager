@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
@@ -13,19 +14,24 @@ namespace TcfOss.DatabaseManager.Core.App;
 
 public class CommandRunner<TConfig>(
     TConfig config,
+    ILexer lexer,
+    IParser parser,
     IWriteFiles fileWriter,
-    IFormatSqlFiles sqlFormatter)
-    : IRunCommands
+    IFormatSqlFiles sqlFormatter,
+    IFileSystem fileSystem
+) : IRunCommands
     where TConfig : ConfigBase
 {
     protected TConfig Config { get; } = config;
-
+    protected IParser Parser { get; } = parser;
+    protected ILexer Lexer { get; } = lexer;
+    protected IFileSystem FileSystem { get; } = fileSystem;
     protected IWriteFiles FileWriter { get; } = fileWriter;
     private IFormatSqlFiles SqlFormatter { get; } = sqlFormatter;
 
     public virtual void ParseFiles(string[] files, string outputPattern, bool includeMeta = false, FileExistsAction fileExistsAction = FileExistsAction.Skip)
     {
-        FileParser fileParser = CreateFileParser();
+        FileParser fileParser = new(Lexer, Parser, FileSystem);
         var serializationSettings = new SerializationSettings
         {
             OmitMetaData = !includeMeta,
@@ -75,30 +81,24 @@ public class CommandRunner<TConfig>(
             output.WriteLine($"Database connection available: {Config.DatabaseAvailable}");
         }
     }
-
-    protected virtual FileParser CreateFileParser()
-    {
-        return new FileParser();
-    }
 }
 
 public partial class CommandRunner<TConfig, TDefinition>(
     TConfig config,
-    IParser parser,
     ILexer lexer,
+    IParser parser,
     IFormatSqlFiles sqlFormatter,
     ILoadFsDefinition<TDefinition> fsLoader,
     IDownloadSchema schemaDownloader,
     IWriteFiles fileWriter,
     IComputeChanges changeComputer,
     SourceManager sourceManager,
+    IFileSystem fileSystem,
     ILogger<CommandRunner<TConfig, TDefinition>> logger)
-    : CommandRunner<TConfig>(config, fileWriter, sqlFormatter)
+    : CommandRunner<TConfig>(config, lexer, parser, fileWriter, sqlFormatter, fileSystem)
     where TConfig : ConfigBase
     where TDefinition : class
 {
-    private readonly IParser _parser = parser;
-    private readonly ILexer _lexer = lexer;
     private readonly ILoadFsDefinition<TDefinition> _fsLoader = fsLoader;
     private readonly IDownloadSchema _schemaDownloader = schemaDownloader;
     private readonly IComputeChanges _changeComputer = changeComputer;
@@ -157,11 +157,6 @@ public partial class CommandRunner<TConfig, TDefinition>(
         s_logBeginComputeChanges(_logger, Config.Dialect);
         await _changeComputer.ExecuteAsync(outputPath, fileExistsAction);
         s_logCompleteComputeChanges(_logger, Config.Dialect);
-    }
-
-    protected override FileParser CreateFileParser()
-    {
-        return new FileParser(_lexer, _parser);
     }
 
     [LoggerMessage(EventId = 1, Level = LogLevel.Information, Message = "Parsing {Dialect} definition from file system in '{RootDirectory}'.")]

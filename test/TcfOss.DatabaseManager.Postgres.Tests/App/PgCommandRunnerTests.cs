@@ -77,8 +77,8 @@ public class PgCommandRunnerTests
         var formatter = new SqlFormatter<PgConfig, PgDefinition>(config, writer, textParser, fsLoader,
             functions, fileSystem, NullLogger<SqlFormatter<PgConfig, PgDefinition>>.Instance);
         var downloader = new TestDownloader();
-        var runner = new CommandRunner<PgConfig, PgDefinition>(config, parser, lexer, formatter, fsLoader,
-            downloader, writer, new PgChangeComputer(), sourceManager,
+        var runner = new CommandRunner<PgConfig, PgDefinition>(config, lexer, parser, formatter, fsLoader,
+            downloader, writer, new PgChangeComputer(), sourceManager, fileSystem,
             NullLogger<CommandRunner<PgConfig, PgDefinition>>.Instance);
         return (runner, fileSystem, downloader);
     }

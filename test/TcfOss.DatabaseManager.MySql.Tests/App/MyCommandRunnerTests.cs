@@ -104,14 +104,15 @@ public class MyCommandRunnerTests
 
         return new CommandRunner<MyConfig, MyDefinition>(
             configForRunner!,
-            parser,
             lexer,
+            parser,
             formatter,
             fsLoader,
             new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader, fileWriter),
             writer,
             new MyChangeComputer(config, writer, dbLoader, fsLoader, dbLoader, dbLoader, factory.CreateLogger<MyChangeComputer>()),
             new SourceManager(),
+            fs,
             factory.CreateLogger<CommandRunner<MyConfig, MyDefinition>>());
     }
 

@@ -96,8 +96,8 @@ public class DefinitionCommandRunnerTests
         var loader = new TestDefinitionLoader();
         var downloader = new TestDownloader();
         var computer = new TestChangeComputer();
-        var runner = new CommandRunner<ConfigBase, TestDefinition>(config, parser, lexer, formatter, loader,
-            downloader, writer, computer, new SourceManager(), NullLogger<CommandRunner<ConfigBase, TestDefinition>>.Instance);
+        var runner = new CommandRunner<ConfigBase, TestDefinition>(config, lexer, parser, formatter, loader,
+            downloader, writer, computer, new SourceManager(), fileSystem, NullLogger<CommandRunner<ConfigBase, TestDefinition>>.Instance);
         return (runner, loader, downloader, computer, fileSystem);
     }
 
