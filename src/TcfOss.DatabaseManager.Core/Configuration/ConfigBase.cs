@@ -21,4 +21,6 @@ public record ConfigBase
 
     public uint MinPoolSize { get; init; }
     public uint MaxPoolSize { get; init; }
+
+    public virtual IEnumerable<SchemaIdentifier> SchemaNames => [];
 }

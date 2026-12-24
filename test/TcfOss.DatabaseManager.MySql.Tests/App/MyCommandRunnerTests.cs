@@ -1,5 +1,6 @@
 using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
+using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
@@ -8,6 +9,7 @@ using TcfOss.DatabaseManager.MySql.App;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseComms;
+using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
@@ -89,14 +91,14 @@ public class MyCommandRunnerTests
             new MyFunctionNameProvider(),
             factory.CreateLogger<MyDbDefinitionLoader>()
         );
-        var formatter = new MySqlFormatter(
+        var formatter = new SqlFormatter<MyConfig, MyDefinition>(
             config,
             writer,
             textParser,
-            new MyFunctionNameProvider(),
             fsLoader,
+            new MyFunctionNameProvider(),
             fs,
-            factory.CreateLogger<MySqlFormatter>());
+            factory.CreateLogger<SqlFormatter<MyConfig, MyDefinition>>());
 
         var fileWriter = new FileWriter(fs, factory.CreateLogger<FileWriter>());
 

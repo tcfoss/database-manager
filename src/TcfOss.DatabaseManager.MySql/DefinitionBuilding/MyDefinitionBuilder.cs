@@ -21,7 +21,7 @@ using TcfOss.DatabaseManager.MySql.StatementAnalysis;
 namespace TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 
 public partial class MyDefinitionBuilder
-    : DefinitionBuilder<MyDefinition, MyConfig, MySchemaMapping>
+    : DefinitionBuilder<MyDefinition, MyConfig>
 {
     private readonly Dictionary<ObjectHandle, MyTableBuilder> _tableBuilders = [];
     private readonly DatabaseObjectDict<MyStoredProcedure> _procedures;

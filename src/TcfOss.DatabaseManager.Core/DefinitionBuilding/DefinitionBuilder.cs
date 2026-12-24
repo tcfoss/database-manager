@@ -9,10 +9,12 @@ using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 
 namespace TcfOss.DatabaseManager.Core.DefinitionBuilding;
 
-public abstract class DefinitionBuilder<TDefinition, TConfig, TSchemaMapping>(TConfig config, SourceManager sourceManager,
-    ILogger logger, ComponentNormalizer componentNormalizer)
-    where TConfig : ConfigWithSchemaMapsBase<TSchemaMapping>
-    where TSchemaMapping : ISchemaMapping
+public abstract class DefinitionBuilder<TDefinition, TConfig>(
+    TConfig config,
+    SourceManager sourceManager,
+    ILogger logger,
+    ComponentNormalizer componentNormalizer)
+    where TConfig : ConfigBase
 {
     protected TConfig Config { get; } = config;
     protected QuoteStyle QuoteStyle { get; } = config.QuoteStyle;

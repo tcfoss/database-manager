@@ -58,7 +58,7 @@ public static class MariaDbServiceRegistration
         services.AddScoped<IComputeChanges, MyChangeComputer>();
         services.AddScoped<IRunCommands, MyCommandRunner>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<MySchemaMapping>>();
-        services.AddScoped<IFormatSqlFiles, MySqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, SqlFormatter<MyConfig, MyDefinition>>();
         services.AddSingleton<IFunctionNameProvider, MyFunctionNameProvider>();
     }
 }

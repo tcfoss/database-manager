@@ -1,11 +1,17 @@
 using System.IO.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
+using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.Hosting;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.MsSql.Configuration;
+using TcfOss.DatabaseManager.MsSql.Hosting;
 using TcfOss.DatabaseManager.MsSql.Lexing;
 using TcfOss.DatabaseManager.MsSql.Parsing;
 using TcfOss.DatabaseManager.MySql.Lexing;
@@ -54,5 +60,58 @@ public class ProviderSpecificConstructionTests
 
         Assert.Contains("CREATE TABLE", formatted);
         Assert.Single(parser.ParseText(formatted));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Formatter_WithoutDefinitionSupport_ResolvesFromServices(bool generic)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IFileSystem, FileSystem>();
+        services.AddSingleton<IWriteFiles, FileWriter>();
+        services.AddScoped<IParseText, TextParser>();
+        if (generic)
+        {
+            services.RegisterGenericServices(new GenericConfig
+            {
+                ProjectDirectory = "/project",
+                Catalog = new CatalogIdentifier("def"),
+                DatabaseAvailable = false,
+                ValidationSettings = new ValidationSettings()
+            });
+        }
+        else
+        {
+            services.RegisterMsSqlServices(new MsConfig
+            {
+                ProjectDirectory = "/project",
+                Catalog = new CatalogIdentifier("master"),
+                DatabaseAvailable = false,
+                ValidationSettings = new ValidationSettings(),
+                Version = new Version(16, 0),
+                DatabaseCredentials = new MsDatabaseCredentials
+                {
+                    Host = "localhost",
+                    Username = "test",
+                    Encrypt = false,
+                    ConnectionTimeout = 1
+                }
+            });
+        }
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var formatter = scope.ServiceProvider.GetRequiredService<IFormatSqlFiles>();
+
+        if (generic)
+        {
+            Assert.IsType<SqlFormatter<GenericConfig>>(formatter);
+        }
+        else
+        {
+            Assert.IsType<SqlFormatter<MsConfig>>(formatter);
+        }
     }
 }

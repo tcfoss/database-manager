@@ -9,7 +9,6 @@ using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Expressions;
 using TcfOss.DatabaseManager.Core.IO;
-using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Attributes;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -22,7 +21,7 @@ using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, ILogger<PgDefinitionBuilder> logger)
-    : DefinitionBuilder<PgDefinition, PgConfig, PgSchemaMapping>(config, sourceManager, logger, new PgComponentNormalizer(config))
+    : DefinitionBuilder<PgDefinition, PgConfig>(config, sourceManager, logger, new PgComponentNormalizer(config))
 {
     private readonly Dictionary<ObjectHandle, Declaration<CreateType>> _types = [];
     private readonly HashSet<ObjectHandle> _declaredShellTypes = [];

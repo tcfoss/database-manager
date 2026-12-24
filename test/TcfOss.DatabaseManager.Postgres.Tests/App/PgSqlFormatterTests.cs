@@ -1,14 +1,15 @@
 using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Tests.Fixtures;
-using TcfOss.DatabaseManager.Postgres.App;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
@@ -181,7 +182,37 @@ public class PgSqlFormatterTests
         Assert.Equal(formattedSelect, fs.GetFile(selectPath).TextContents);
     }
 
-    private static (PgSqlFormatter Formatter, FileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
+    [Fact]
+    public void Format_Select_Table_DefinitionFileUsesInjectedFileSystem()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var (_, _, sourceFileSystem) = GetFormatter(config);
+        var sourceManager = new SourceManager();
+        var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, sourceFileSystem, NullLogger<DefinitionFileLoader<PgSchemaMapping>>.Instance);
+        var definitionLoader = new PgFsDefinitionLoader(config, fileLoader, s_textParser, sourceManager, s_functionProvider, new LoggerFactory());
+        var parsedDefinition = new ParsedDefinition<PgDefinition>
+        {
+            Version = new Version(1, 0),
+            ParsedDate = DateTime.UtcNow,
+            Definition = definitionLoader.LoadDefinition(relaxed: false),
+            Sources = sourceManager
+        };
+        string definitionText = Serialization.ToJson(parsedDefinition);
+        var (formatter, writer, fileSystem) = GetFormatter(config, definitionText, loadDefinition: false);
+        writer.WriteTextToFile("/select.sql", "select book_id, title from books;", FileExistsAction.Overwrite);
+
+        formatter.FormatSql(["/select.sql"], null, definitionFile: "definition.json");
+
+        var formattedSelect = """
+        SELECT
+            "books"."book_id",
+            "books"."title"
+        FROM "books";
+        """;
+        Assert.Equal(formattedSelect, fileSystem.GetFile("/select.sql").TextContents);
+    }
+
+    private static (SqlFormatter<PgConfig, PgDefinition> Formatter, FileWriter Writer, MockFileSystem FileSystem) GetFormatter(PgConfig? config, string? definitionText = null, bool loadDefinition = true)
     {
         config ??= PgTestConfig.GetTestConfig();
 
@@ -199,14 +230,14 @@ public class PgSqlFormatterTests
 
         var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, fs, NullLogger<DefinitionFileLoader<PgSchemaMapping>>.Instance);
 
-        return (new PgSqlFormatter(
+        return (new SqlFormatter<PgConfig, PgDefinition>(
             config,
             writer,
             s_textParser,
-            s_functionProvider,
             new PgFsDefinitionLoader(config, fileLoader, s_textParser, new SourceManager(), s_functionProvider, new LoggerFactory()),
+            s_functionProvider,
             fs,
-            NullLogger<PgSqlFormatter>.Instance
+            NullLogger<SqlFormatter<PgConfig, PgDefinition>>.Instance
         ), writer, fs);
     }
 }
