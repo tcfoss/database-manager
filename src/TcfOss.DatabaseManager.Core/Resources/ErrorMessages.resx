@@ -9,6 +9,9 @@
     <data name="Err_Cmd_DialectRequired" xml:space="preserve">
         <value>The command '{0}' requires a specific SQL dialect.</value>
     </data>
+    <data name="Err_Cmd_NotImplementedForDialect" xml:space="preserve">
+        <value>The command '{0}' is not yet implemented for the {1} SQL dialect.</value>
+    </data>
     <data name="Err_Cmd_ConfigurationRequired" xml:space="preserve">
         <value>The command '{0}' requires a valid configuration file.</value>
     </data>

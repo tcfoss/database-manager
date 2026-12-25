@@ -1,6 +1,7 @@
 using System.Globalization;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
@@ -280,7 +281,7 @@ public class PgTriggerResolutionManager(
             }
             if (_sourceManager.GetSourceRef(candidate) != null)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres,
                     $"trigger {(tablesOnly ? "FROM" : "ON")} target {name}", name.Source ?? source);
             }
         }

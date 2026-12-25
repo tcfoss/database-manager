@@ -35,19 +35,19 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TriggerFunctionNotFound);
     }
 
-    public class UnsupportedDialectClause(string dialect, string clause, SourceRef? sourceRef = null)
-        : SqlSyntaxException(s_compositeFormat.Apply(dialect, clause), sourceRef)
+    public class UnsupportedDialectClause(DiagnosticDialect dialect, string clause, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(dialect.ToUserFriendlyName(), clause), sourceRef)
     {
-        public string Dialect { get; } = dialect;
+        public string Dialect { get; } = dialect.ToUserFriendlyName();
         public string Clause { get; } = clause;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_UnsupportedDialectClause);
     }
 
-    public class UnsupportedDialect(string dialect, string contents, SourceRef? sourceRef = null)
-        : SqlSyntaxException(s_compositeFormat.Apply(dialect, contents), sourceRef)
+    public class UnsupportedDialect(DiagnosticDialect dialect, string contents, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(dialect.ToUserFriendlyName(), contents), sourceRef)
     {
-        public string Dialect { get; } = dialect;
+        public string Dialect { get; } = dialect.ToUserFriendlyName();
         public string Contents { get; } = contents;
 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_UnsupportedDialectGeneral);
@@ -115,8 +115,8 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_MutuallyExclusive);
     }
 
-    public class ConstraintNameNotAllowedException(string constraintName, string objectType, string parentType, Identifier parentName, string? dialect = null, SourceRef? sourceRef = null)
-            : SqlSyntaxException(dialect != null ? s_compositeFormatDialect.Apply(constraintName, objectType, parentType, parentName, dialect) : s_compositeFormat.Apply(constraintName, objectType, parentType, parentName), sourceRef)
+    public class ConstraintNameNotAllowedException(string constraintName, string objectType, string parentType, Identifier parentName, DiagnosticDialect? dialect = null, SourceRef? sourceRef = null)
+            : SqlSyntaxException(dialect.HasValue ? s_compositeFormatDialect.Apply(constraintName, objectType, parentType, parentName, dialect.Value.ToUserFriendlyName()) : s_compositeFormat.Apply(constraintName, objectType, parentType, parentName), sourceRef)
     {
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_ConstraintNameNotAllowed);
         private static readonly CompositeFormat s_compositeFormatDialect = CompositeFormat.Parse(ErrorMessages.Err_Syntax_ConstraintNameNotAllowedDialect);
@@ -314,8 +314,8 @@ public class SqlSyntaxException(string message, SourceRef? sourceRef = null)
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_CreateIndexUnknownTable);
     }
 
-    public class TriggerSupportsOnlyOneEvent(string dialect, string triggerName, int eventCount, SourceRef? sourceRef = null)
-        : SqlSyntaxException(s_compositeFormat.Apply(dialect, triggerName, eventCount), sourceRef)
+    public class TriggerSupportsOnlyOneEvent(DiagnosticDialect dialect, string triggerName, int eventCount, SourceRef? sourceRef = null)
+        : SqlSyntaxException(s_compositeFormat.Apply(dialect.ToUserFriendlyName(), triggerName, eventCount), sourceRef)
     {
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Syntax_TriggerSupportsOnlyOneEvent);
     }

@@ -1,8 +1,11 @@
 using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
+using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
 using TcfOss.DatabaseManager.Postgres.Configuration;
@@ -34,6 +37,24 @@ public class PgFsDefinitionLoaderTests
         Assert.Equal(2, bookAuthorsTable.Columns.Count);
         Assert.NotNull(bookAuthorsTable.PrimaryKey);
         Assert.Equal(2, bookAuthorsTable.ForeignKeys.Count);
+    }
+
+    [Fact]
+    public void LoadDefinition_DebugLogSerializesDefinitionWithBaseSorting()
+    {
+        const string prefix = "Parsed definition from files: ";
+        var logger = new TestLogger();
+        using var loggerFactory = LoggerFactory.Create(builder =>
+            builder.SetMinimumLevel(LogLevel.Debug).AddProvider(new TestLoggerProvider(logger)));
+        var definitionLoader = GetLoader(loggerFactory: loggerFactory);
+
+        var definition = definitionLoader.LoadDefinition(relaxed: false);
+
+        var log = Assert.Single(logger.Entries, entry =>
+            entry.Level == LogLevel.Debug && entry.Message.StartsWith(prefix, StringComparison.Ordinal));
+        Assert.Contains(definition.Views.Values, view => view.Name.Name == "books_with_authors");
+        string expected = Serialization.ToJson(definition, new SerializationSettings { OmitRawText = true, OmitSourceRef = true });
+        Assert.Equal(expected, log.Message[prefix.Length..]);
     }
 
     [Fact]
@@ -89,21 +110,57 @@ public class PgFsDefinitionLoaderTests
         Assert.Equal(expectedMessage, exception.Message, ignoreLineEndingDifferences: true);
     }
 
+    [Fact]
+    public void OverlappingSchemaMappingsThrow()
+    {
+        var config = PgTestConfig.GetTestConfig();
+        var mappings = config.Schemas.ToArray();
+        config.Schemas[mappings[1].Key] = mappings[1].Value with { RootPath = mappings[0].Value.RootPath };
+        var fileSystem = new MockFileSystem();
+        string filePath = $"{mappings[0].Value.RootPath}/books.sql";
+        fileSystem.AddFile(filePath, new MockFileData("CREATE TABLE books (id INT);"));
+        var definitionLoader = GetLoader(config: config, fileSystem: fileSystem);
+
+        var exception = Assert.Throws<ConfigurationException.OverlappingSchemas>(() => definitionLoader.LoadDefinition(relaxed: false));
+
+        Assert.Contains(filePath, exception.Message);
+    }
+
     private static PgFsDefinitionLoader GetLoader(
         string? bookOverride = null,
         string? contributorOverride = null,
         string? bookAuthorsOverride = null,
         string? usersOverride = null,
-        string? rentalsOverride = null)
+        string? rentalsOverride = null,
+        PgConfig? config = null,
+        MockFileSystem? fileSystem = null,
+        ILoggerFactory? loggerFactory = null)
     {
-        var loggerFactory = new LoggerFactory();
+        loggerFactory ??= new LoggerFactory();
         var fileLoaderLogger = loggerFactory.CreateLogger<DefinitionFileLoader<PgSchemaMapping>>();
-        var config = PgTestConfig.GetTestConfig();
-        var fs = new MockFileSystem();
-        fs.Initialize(PgSimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
-        var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, fs, fileLoaderLogger);
+        config ??= PgTestConfig.GetTestConfig();
+        if (fileSystem == null)
+        {
+            fileSystem = new MockFileSystem();
+            fileSystem.Initialize(PgSimpleLibraryFsData.GetData(bookOverride, contributorOverride, bookAuthorsOverride, usersOverride, rentalsOverride));
+        }
+        var fileLoader = new DefinitionFileLoader<PgSchemaMapping>(config, fileSystem, fileLoaderLogger);
         var textParser = new TextParser(new PgLexer(), new PgParser());
 
         return new PgFsDefinitionLoader(config, fileLoader, textParser, new SourceManager(), new PgFunctionNameProvider(), loggerFactory);
+    }
+
+    private sealed class TestLoggerProvider(TestLogger logger) : ILoggerProvider
+    {
+        private readonly TestLogger _logger = logger;
+
+        public ILogger CreateLogger(string categoryName)
+        {
+            return _logger;
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

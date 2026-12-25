@@ -61,8 +61,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         sourceRef ??= SourceRef;
         if (column is not StatementColumn.Typed typedColumn)
         {
-            string dialect = config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL";
-            throw new SqlSyntaxException.UnsupportedDialect(dialect, $"column declaration {column.GetType().Name}", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialect(_dialect, $"column declaration {column.GetType().Name}", sourceRef);
         }
 
         var name = new ColumnIdentifier(column.Name.Name, Name, _quoteStyle);
@@ -205,7 +204,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (pkStatement.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(pkStatement.Name, "PRIMARY KEY", "table", Name, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(pkStatement.Name, "PRIMARY KEY", "table", Name, SqlDialect.MySql, sourceRef);
         }
 
         BuiltInIndexMethod indexMethod = pkStatement.IndexMethod ?? _attributeDefaults.IndexMethod;
@@ -247,7 +246,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         {
             null => _attributeDefaults.IndexMethod,
             IndexMethod.BuiltIn builtIn => builtIn.Method,
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("MySQL", "custom index method", sourceRef ?? SourceRef)
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.MySql, "custom index method", sourceRef ?? SourceRef)
         };
     }
 
@@ -409,7 +408,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         {
             StatementColumnOption.Generated.AsExpression gen => NormalizeExpression(gen),
             StatementColumnOption.Generated.PgIdentity identity => throw new SqlSyntaxException.UnsupportedDialectClause(
-                config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL", $"generated column option {identity.GetType().Name}", sourceRef)
+                _dialect, $"generated column option {identity.GetType().Name}", sourceRef)
         };
 
         ColumnOption.Generated.AsExpression NormalizeExpression(StatementColumnOption.Generated.AsExpression gen)
@@ -430,7 +429,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (primaryKey.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(primaryKey.Name, "PRIMARY KEY", "column", columnName, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(primaryKey.Name, "PRIMARY KEY", "column", columnName, SqlDialect.MySql, sourceRef);
         }
         SqlValueList<MyKeyPart> columnKeyPart = NormalizeKeyParts([new StatementKeyPart.Column(columnName.ToSimpleIdentifier())], _quoteStyle, _attributeDefaults.IndexMethod.ToString(), "PRIMARY");
         return new MyPrimaryKey(columnKeyPart)
@@ -452,7 +451,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (uniqueOption.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(uniqueOption.Name, "UNIQUE", "column", columnName, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(uniqueOption.Name, "UNIQUE", "column", columnName, SqlDialect.MySql, sourceRef);
         }
 
         return new ColumnOption.Unique(uniqueOption.Name?.ToSimpleIdentifier(_quoteStyle));
@@ -467,7 +466,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (nullabilityOption.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(nullabilityOption.Name, "nullability", "column", columnName, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(nullabilityOption.Name, "nullability", "column", columnName, SqlDialect.MySql, sourceRef);
         }
         if (nullabilityOption is StatementColumnOption.Nullability.Null)
         {
@@ -488,7 +487,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (defaultOption.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(defaultOption.Name, "DEFAULT", "column", columnName, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(defaultOption.Name, "DEFAULT", "column", columnName, SqlDialect.MySql, sourceRef);
         }
 
         if (_dialect == SqlDialect.MySql
@@ -524,7 +523,7 @@ public class MyTableBuilder(ObjectIdentifier name, MyConfig config, SchemaDefaul
         }
         if (checkOption.Name != null)
         {
-            throw new SqlSyntaxException.ConstraintNameNotAllowedException(checkOption.Name, "CHECK", "column", columnName, "MySQL", sourceRef);
+            throw new SqlSyntaxException.ConstraintNameNotAllowedException(checkOption.Name, "CHECK", "column", columnName, SqlDialect.MySql, sourceRef);
         }
 
         (Expression normalized, Expression flattened) = _helper.GetNormalizedExpressions(checkOption.Expression);

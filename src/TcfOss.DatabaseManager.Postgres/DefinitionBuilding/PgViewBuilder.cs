@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -27,7 +28,7 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
                 || (statement.Recursive
                     && (statement.Columns is not { Count: > 0 } || statement.ViewCheckOption != null)))
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CREATE VIEW options", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "CREATE VIEW options", source);
         }
 
         SqlValueList<Identifier>? declaredColumns = statement.Columns?.Map(componentNormalizer.NormalizeSingleIdentifier);
@@ -50,7 +51,7 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
     {
         if (statement.Body.SelectInto != null || statement.Body.Body.HasSelectInto())
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "SELECT INTO in CREATE MATERIALIZED VIEW", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "SELECT INTO in CREATE MATERIALIZED VIEW", source);
         }
 
         SqlValueList<Identifier>? declaredColumns = statement.Columns?.Map(componentNormalizer.NormalizeSingleIdentifier);
@@ -279,7 +280,7 @@ internal sealed class PgViewBuilder(PgConfig config, ComponentNormalizer compone
                     };
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"view option {name}", optionSource);
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"view option {name}", optionSource);
             }
         }
 

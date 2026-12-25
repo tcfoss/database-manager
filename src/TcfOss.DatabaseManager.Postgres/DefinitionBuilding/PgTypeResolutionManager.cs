@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -101,7 +102,7 @@ public class PgTypeResolutionManager
                 {
                     throw TypeNotFound(arrayElement, activeSchema, sourceRef);
                 }
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", array.ToSql(), sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, array.ToSql(), sourceRef);
             }
             return new PgDataType.Array(element);
         }
@@ -110,7 +111,7 @@ public class PgTypeResolutionManager
             if (builtIn.DataType is PgDataType.Array && builtIn.DataType.GetBaseDataType() is PgDataType.PseudoType pseudo
                 && !SupportsArrayType(pseudo.Type))
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, reference.ToSql(), sourceRef);
             }
             return builtIn.DataType;
         }
@@ -120,7 +121,7 @@ public class PgTypeResolutionManager
         }
         if (reference is DataTypeReference.PgTypeOf typeOf)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", typeOf.ToSql(), sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, typeOf.ToSql(), sourceRef);
         }
 
         var named = (DataTypeReference.Named)reference;

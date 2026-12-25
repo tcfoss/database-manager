@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -33,7 +34,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
                 index.Comment, index.IndexOrganization, index.StorageLocation),
             CreateIndex.Unique index => (index.IndexMethod, index.Filter, index.IncludedColumns, index.Options,
                 index.Comment, index.IndexOrganization, index.StorageLocation),
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"CREATE INDEX variant {statement.GetType().Name}", source)
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"CREATE INDEX variant {statement.GetType().Name}", source)
         };
 
         RejectNonPostgresIndexOptions(comment, source, organization: organization, storageLocation: location);
@@ -41,7 +42,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         PgCreateIndexOptions? pgOptions = statement.PgOptions;
         if (pgOptions is { Concurrently: true })
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "CONCURRENTLY in a definition", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "CONCURRENTLY in a definition", source);
         }
         IndexMethod method = indexMethod ?? new IndexMethod.BuiltIn(defaultMethod);
         if (method is IndexMethod.Custom custom)
@@ -58,11 +59,11 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         }
         if (!IndexMethod.IsBtree(method) && unique)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"UNIQUE USING {method.ToSql()}", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"UNIQUE USING {method.ToSql()}", source);
         }
         if (!unique && pgOptions?.NullsDistinct != null)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "NULLS DISTINCT on a nonunique index", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "NULLS DISTINCT on a nonunique index", source);
         }
 
         ValidateIncludedColumnMethod(method, included, source);
@@ -125,7 +126,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
 
         if (clause != null)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", clause, source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, clause, source);
         }
     }
 
@@ -134,7 +135,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         if (includedColumns != null && !IndexMethod.IsBtree(method) && method is IndexMethod.BuiltIn builtIn
             && builtIn.Method != BuiltInIndexMethod.Gist && builtIn.Method != BuiltInIndexMethod.SpGist)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"INCLUDE with {method.ToSql()} indexes", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"INCLUDE with {method.ToSql()} indexes", source);
         }
     }
 
@@ -199,7 +200,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
         {
             if (column.Length != null)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "index column prefix lengths", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "index column prefix lengths", sourceRef);
             }
             return new PgKeyPart.Column(_componentNormalizer.NormalizeSingleIdentifier(column.Name))
             {
@@ -224,7 +225,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
                 || parameter.Value is not Value.Number { IsLong: false } number
                 || number.AsInt() is not > 0)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"operator class parameter {parameter.ToSql()}", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"operator class parameter {parameter.ToSql()}", sourceRef);
             }
             if (!seen.Add(name.Values[0].Name))
             {
@@ -252,7 +253,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
                 StatementIndexOption.FillFactor fillFactor => index with { FillFactor = fillFactor.Value },
                 StatementIndexOption.PgBuffering buffering => index with { Buffering = buffering.Mode },
                 StatementIndexOption.PgDeduplicateItems deduplicateItems => index with { DeduplicateItems = deduplicateItems.IsOn ?? true },
-                _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"{owner} option {parameter.ToSql()}", sourceRef)
+                _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"{owner} option {parameter.ToSql()}", sourceRef)
             };
         }
         return index;
@@ -266,7 +267,7 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
             && (storage.Buffering != null && known.Method != BuiltInIndexMethod.Gist
                 || storage.DeduplicateItems != null && known.Method != BuiltInIndexMethod.Btree))
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"storage parameters for {method.ToSql()} indexes", source);
         }
         return preserveExplicitDefaults ? storage : storage with
         {
@@ -294,12 +295,12 @@ public sealed class PgIndexNormalizer(INormalizeComponents componentNormalizer, 
 
         if (givenFillFactor is < 10 or > 100)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"index fillfactor {givenFillFactor} (expected 10-100)", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"index fillfactor {givenFillFactor} (expected 10-100)", sourceRef);
         }
 
         if (method is IndexMethod.BuiltIn && defaultFillFactor == null)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"storage parameters for {method.ToSql()} indexes", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"storage parameters for {method.ToSql()} indexes", sourceRef);
         }
 
         return givenFillFactor;

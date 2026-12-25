@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -91,7 +92,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 case CreateSequence sequence:
                     if (sequence.TemporaryLabel != null)
                     {
-                        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "temporary sequences in a definition", sourceRef);
+                        throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "temporary sequences in a definition", sourceRef);
                     }
                     AddDeclaration(sequence, activeSchemaId, sourceRef, _sequences);
                     break;
@@ -275,7 +276,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 default:
                     if (returnType == null)
                     {
-                        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"procedure option {statement.UniqueName}", sourceRef);
+                        throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"procedure option {statement.UniqueName}", sourceRef);
                     }
                     switch (statement)
                     {
@@ -311,7 +312,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         bool returnsSet = returnType is FunctionReturn.SetOf or FunctionReturn.Table;
         if (rows.HasValue && !returnsSet)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "ROWS on a function that does not return a set", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "ROWS on a function that does not return a set", sourceRef);
         }
         return new PgRoutineOptions.Function(language,
             cost ?? (language.Name is "c" or "internal" ? Config.AttributeDefaults.PgNativeFunctionCost : Config.AttributeDefaults.PgFunctionCost),
@@ -331,7 +332,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         if (!float.TryParse(number.DecimalText, NumberStyles.Float, CultureInfo.InvariantCulture, out float estimate)
             || !float.IsFinite(estimate) || estimate <= 0)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"{option} {number.Value}", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"{option} {number.Value}", sourceRef);
         }
         return estimate;
     }
@@ -347,7 +348,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             {
                 1 => ToFunctionReturnElement(outputParameters[0].DataType),
                 > 1 => new FunctionReturn.PseudoType(PgPseudoType.Record),
-                _ => throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a function without RETURNS or output parameters", sourceRef)
+                _ => throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "a function without RETURNS or output parameters", sourceRef)
             };
         }
 
@@ -358,7 +359,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
         if (returnType is StatementFunctionReturn.Table)
         {
-            throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "RETURNS TABLE with OUT or INOUT parameters", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "RETURNS TABLE with OUT or INOUT parameters", sourceRef);
         }
 
         FunctionReturn outputType = resolved is FunctionReturn.SetOf set ? set.ReturnType : resolved;
@@ -367,7 +368,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             : outputType is FunctionReturn.PseudoType { Type: var type } && type == PgPseudoType.Record;
         if (!matchesOutput)
         {
-            throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a RETURNS clause that conflicts with OUT or INOUT parameters", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "a RETURNS clause that conflicts with OUT or INOUT parameters", sourceRef);
         }
         return resolved;
     }
@@ -618,7 +619,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
         }
         if (body is Return { Body: null })
         {
-            throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a SQL-standard RETURN body without an expression", source);
+            throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "a SQL-standard RETURN body without an expression", source);
         }
         if (body is BeginAtomic atomicBody
             && atomicBody.Statements.Any(statement => statement is not (InertOnly or Select or SimpleSelect or Insert or Update or Delete)))
@@ -742,7 +743,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 || (declaration.Command == PgPolicyCommand.Select || declaration.Command == PgPolicyCommand.Delete)
                     && declaration.WithCheck != null)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"policy clauses for {declaration.Command}", source);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"policy clauses for {declaration.Command}", source);
             }
 
             SqlValueList<Account> roles = NormalizePolicyRoles(declaration.Roles, source);
@@ -774,7 +775,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 continue;
             }
             Identifier name = PgDeclarativeAlterBuilder.NormalizeNamedRole(role, ComponentNormalizer)
-                ?? throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "a policy role other than PUBLIC or a named role", source);
+                ?? throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "a policy role other than PUBLIC or a named role", source);
             names.TryAdd(name.Name, name);
         }
         return isPublic ? [] : [.. names.Values.Select(name => (Account)new Account.Identity(name))];
@@ -823,7 +824,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 Value.UnicodeString literal => literal.DecodedValue,
                 Value.DollarQuotedString literal => literal.Value,
                 Value.Null => null,
-                _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "non-string COMMENT ON value", pending.Source)
+                _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "non-string COMMENT ON value", pending.Source)
             };
             if (comment is { Length: > 0 })
             {
@@ -858,7 +859,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                 }
                 if (_views.ContainsKey(handle) || _sequences.ContainsKey(handle))
                 {
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres,
                         $"CREATE INDEX on unsupported relation {statement.TableName}", source);
                 }
             }
@@ -924,7 +925,7 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
             DataType dataType = resolver.Resolve(parameter.DataType, routineId.Schema, sourceRef);
             if (parameter is StatementRoutineParameter.Undirected or StatementRoutineParameter.General { Options: not null })
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "SQL Server routine parameter options", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "SQL Server routine parameter options", sourceRef);
             }
 
             RoutineParameterDirection direction = parameter.Direction ?? defaultDirection ?? RoutineParameterDirection.In;
@@ -944,31 +945,31 @@ public class PgDefinitionBuilder(PgConfig config, SourceManager sourceManager, I
                     PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.Any } => dataType,
                     PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyArray } => new PgDataType.PseudoType(PgPseudoType.AnyElement),
                     PgDataType.PseudoType { Type.Kind: PgPseudoType.ValueKind.AnyCompatibleArray } => new PgDataType.PseudoType(PgPseudoType.AnyCompatible),
-                    _ => throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "a non-array VARIADIC parameter", sourceRef)
+                    _ => throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "a non-array VARIADIC parameter", sourceRef)
                 };
                 hasVariadic = true;
             }
             else if (hasVariadic && (isInput || isProcedure))
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL",
+                throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres,
                     isInput ? "input parameters after VARIADIC" : "procedure OUT parameters after VARIADIC", sourceRef);
             }
 
             if (direction == RoutineParameterDirection.Out && defaultExpression != null)
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "defaults on OUT parameters", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "defaults on OUT parameters", sourceRef);
             }
             if (isInput)
             {
                 if (defaultExpression == null && hasInputDefault)
                 {
-                    throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "an input parameter without a default after a parameter with a default", sourceRef);
+                    throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "an input parameter without a default after a parameter with a default", sourceRef);
                 }
                 hasInputDefault |= defaultExpression != null;
             }
             else if (isProcedure && hasInputDefault)
             {
-                throw new SqlSyntaxException.UnsupportedDialect("PostgreSQL", "procedure OUT parameters after a parameter with a default", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect(SqlDialect.Postgres, "procedure OUT parameters after a parameter with a default", sourceRef);
             }
             result.Add(new RoutineParameter.Postgres(name, dataType, direction, defaultExpression)
             {

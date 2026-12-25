@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -102,7 +103,7 @@ public class PgCommentResolutionManager(
 
         if (!isType && target.ObjectType.Kind is not (ObjectTypeKind.Table or ObjectTypeKind.View or ObjectTypeKind.MaterializedView or ObjectTypeKind.Index or ObjectTypeKind.Sequence))
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "definition construction for COMMENT ON " + target.ObjectType.ToString(), source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "definition construction for COMMENT ON " + target.ObjectType.ToString(), source);
         }
 
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(target.Name, schema))
@@ -182,7 +183,7 @@ public class PgCommentResolutionManager(
         {
             PgCommentObjectType.ValueKind.Function => DroppableObject.Function,
             PgCommentObjectType.ValueKind.Procedure => DroppableObject.Procedure,
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"COMMENT ON routine kind {target.ObjectType}", source)
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"COMMENT ON routine kind {target.ObjectType}", source)
         };
         ObjectHandle key = _routineReferenceResolver.Resolve(new PgRoutineReference(target.Name, target.Parameters), kind, schema, source);
         if (kind == DroppableObject.Function)

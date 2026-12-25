@@ -31,7 +31,7 @@ public class MyAttributeNormalizer(MyConfig config, INormalizeComponents compone
     public RoutineParameter.Directed NormalizeRoutineParameter(StatementRoutineParameter parameter, bool isFunction)
     {
         Identifier name = parameter.Name
-            ?? throw new SqlSyntaxException.UnsupportedDialect("MySQL/MariaDB", "unnamed routine parameters");
+            ?? throw new SqlSyntaxException.UnsupportedDialect(SqlDialectGroup.MySqlFamily, "unnamed routine parameters");
         Expression? defaultExpression = parameter.ParameterDefault switch
         {
             ParameterDefault.ExpressionDefault expression => expression.Expression,

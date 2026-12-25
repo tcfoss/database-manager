@@ -2,6 +2,7 @@ using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -115,7 +116,7 @@ public class PgTableBuilder(
         SourceRef actualSource = sourceRef ?? SourceRef;
         if (column is not StatementColumn.Typed typedColumn)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"column declaration {column.GetType().Name}", actualSource);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"column declaration {column.GetType().Name}", actualSource);
         }
         if (!ColumnNames.Add(Handle.GetNamePart(typedColumn.Name, NameHandling)))
         {
@@ -188,7 +189,7 @@ public class PgTableBuilder(
                     compression = compressionOption.Method;
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"column option {option.DuplicateCheckKey}", actualSource);
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"column option {option.DuplicateCheckKey}", actualSource);
             }
         }
         if (generated != null && defaultValue != null)
@@ -217,7 +218,7 @@ public class PgTableBuilder(
         {
             if (dataType is DataTypeReference.Array or DataTypeReference.BuiltIn { DataType: PgDataType.Array })
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "arrays of SERIAL", actualSource);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "arrays of SERIAL", actualSource);
             }
             string? conflict = defaultValue != null ? "DEFAULT"
                 : generated != null ? "GENERATED"
@@ -291,7 +292,7 @@ public class PgTableBuilder(
                 AddTableExclusion(exclusion, actualSource);
                 break;
             default:
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"table constraint {constraint.GetType().Name}", actualSource);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"table constraint {constraint.GetType().Name}", actualSource);
         }
     }
 
@@ -455,7 +456,7 @@ public class PgTableBuilder(
             unique.IndexOrganization, unique.Options, unique.StorageLocation);
         if (unique.IndexName != null)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "separate UNIQUE index name", sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "separate UNIQUE index name", sourceRef);
         }
     }
 
@@ -553,7 +554,7 @@ public class PgTableBuilder(
 
     public override void AddOption(StatementTableOption tableOption)
     {
-        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"table option {tableOption.GetType().Name}", SourceRef);
+        throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"table option {tableOption.GetType().Name}", SourceRef);
     }
 
     public override PseudoTable ToPseudoTable()
@@ -613,7 +614,7 @@ public class PgTableBuilder(
                 case PgStatementSequenceOption.SequenceName:
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"identity sequence option {option.DuplicateCheckKey}", sourceRef);
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"identity sequence option {option.DuplicateCheckKey}", sourceRef);
             }
         }
 
@@ -644,7 +645,7 @@ public class PgTableBuilder(
             DataType dataType = manager.ResolveStoredType(column.DataType, Name, column.SourceRef);
             if (column.Generated?.Mode == GenerationMode.Virtual && dataType.GetBaseDataType() is PgDataType.Custom)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "virtual generated columns with user-defined types", column.SourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "virtual generated columns with user-defined types", column.SourceRef);
             }
             PgColumnStorageMode typeStorage = typeDefaultResolver.GetStorage(dataType);
             PgIdentityOptions? identityOptions = column.Identity is { } identity
@@ -804,7 +805,7 @@ public class PgTableBuilder(
         {
             if (keyPart is not StatementKeyPart.Column { Length: null, Direction: null, OperatorClass: null, NullsOrder: null } column)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "index expressions or key options in PRIMARY KEY/UNIQUE constraints", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "index expressions or key options in PRIMARY KEY/UNIQUE constraints", sourceRef);
             }
             Identifier actual = ComponentNormalizer.NormalizeSingleIdentifier(column.Name);
             if (!seen.Add(actual.Name))
