@@ -11,8 +11,8 @@ using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Postgres.Configuration;
 
-public sealed partial class PgConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
-    : ConfigLoaderBase<PgConfig, PgSchemaMapping>(logger, fileSystem)
+public sealed partial class PgConfigLoader(IFileSystem fileSystem, ILogger logger)
+    : ConfigLoaderBase<PgConfig, PgSchemaMapping>(fileSystem, logger)
 {
     public override PgConfig LoadConfig(
         string configDirectory,

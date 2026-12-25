@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Hosting;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Configuration;
@@ -24,6 +25,7 @@ public static class StartupHelpers
             rawConfig,
             builder,
             environmentVariableReader ?? new EnvironmentVariableReader(),
+            fileSystem: new FileSystem(),
             loggingSetupFunc: LoggingRegistration.AddLogging,
             configSetupAction: c => config = c,
             logSetupAction: null,

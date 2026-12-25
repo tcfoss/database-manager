@@ -8,8 +8,8 @@ using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.MsSql.Configuration;
 
-public class MsConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
-    : ConfigLoaderBase<MsConfig, MsSchemaMapping>(logger, fileSystem)
+public class MsConfigLoader(IFileSystem fileSystem, ILogger logger)
+    : ConfigLoaderBase<MsConfig, MsSchemaMapping>(fileSystem, logger)
 {
     public Version DefaultVersion { get; } = new(16, 0, 0);
 

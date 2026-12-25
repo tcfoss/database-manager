@@ -51,6 +51,6 @@ public static class MsSqlServiceRegistration
         // services.AddScoped<IComputeChanges, MsChangeComputer>()
         services.AddScoped<IRunCommands, MsCommandRunner>();
         // services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<MsSchemaMapping>>()
-        services.AddScoped<IFormatSqlFiles, MsSqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, SqlFormatter<MsConfig>>();
     }
 }

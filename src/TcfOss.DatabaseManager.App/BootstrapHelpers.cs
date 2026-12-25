@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.IO.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -121,6 +122,7 @@ public static partial class BootstrapHelpers
             rawConfig: rawConfig,
             builder: builder,
             environmentVariableReader: new EnvironmentVariableReader(),
+            fileSystem: new FileSystem(),
             loggingSetupFunc: LoggingRegistration.AddLogging,
             logSetupAction: (innerLogger, _) =>
             {

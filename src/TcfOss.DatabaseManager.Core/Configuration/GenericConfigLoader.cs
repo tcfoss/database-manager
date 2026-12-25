@@ -7,8 +7,8 @@ using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Core.Configuration;
 
-public class GenericConfigLoader(ILogger logger, IFileSystem? fileSystem = null)
-    : ConfigLoaderBase<GenericConfig, SchemaMappingBase>(logger, fileSystem)
+public class GenericConfigLoader(IFileSystem fileSystem, ILogger logger)
+    : ConfigLoaderBase<GenericConfig, SchemaMappingBase>(fileSystem, logger)
 {
     public override GenericConfig LoadConfig(
         string configDirectory,

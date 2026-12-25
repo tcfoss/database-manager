@@ -8,8 +8,8 @@ edit_uri: edit/master/docs/
 theme:
   name: material
   palette:
-    primary: teal
-    accent: green
+    primary: indigo
+    accent: teal
   features:
     - navigation.sections
     - navigation.indexes

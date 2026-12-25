@@ -5,6 +5,7 @@ using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
+using TcfOss.DatabaseManager.Core.DefinitionMapping;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Postgres.App;
@@ -13,6 +14,7 @@ using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms;
 using TcfOss.DatabaseManager.Postgres.DatabaseComms.EntityFramework;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 using TcfOss.DatabaseManager.Postgres.Lexing;
 using TcfOss.DatabaseManager.Postgres.Parsing;
 
@@ -46,16 +48,15 @@ public static class PgServiceRegistration
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<PgContext>());
         services.AddScoped<IRetrievePgObjects, PgObjectRepo>();
         services.AddScoped<IRetrieveDeparsedText, DeparsedTextRetriever>();
-        // services.AddScoped<IRetrieveRawEntities, RawEntityRetriever>();
-        // services.AddScoped<ILoadFsDefinition<PgDefinition>, PgFsDefinitionLoader>();
+        services.AddScoped<ILoadFsDefinition<PgDefinition>, PgFsDefinitionLoader>();
         services.AddScoped<ILoadDbDefinition<PgDefinition>, PgDbDefinitionLoader>();
         // services.AddScoped<IGetUnappliedRefactors, PgDbDefinitionLoader>();
         // services.AddScoped<IGetUnappliedDeployScripts, PgDbDefinitionLoader>();
         services.AddScoped<IDownloadSchema, PgDownloadSchema>();
-        // services.AddScoped<IComputeChanges, PgChangeComputer>();
-        // services.AddScoped<IRunCommands, PgCommandRunner>();
+        services.AddScoped<IComputeChanges, PgChangeComputer>();
+        services.AddScoped<IRunCommands, CommandRunner<PgConfig, PgDefinition>>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<PgSchemaMapping>>();
-        // services.AddScoped<IFormatSqlFiles, PgSqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, SqlFormatter<PgConfig, PgDefinition>>();
         services.AddSingleton<IFunctionNameProvider, PgFunctionNameProvider>();
     }
 }

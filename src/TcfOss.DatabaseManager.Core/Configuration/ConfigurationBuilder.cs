@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
@@ -15,6 +16,7 @@ public abstract class ConfigurationBuilder<TConfig>
         string rootDirectory,
         ConfigParsing.Config rawConfig,
         EnvironmentVariableReaderBase environmentVariableReader,
+        IFileSystem fileSystem,
         bool relaxed,
         ILogger logger);
 }

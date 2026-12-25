@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
@@ -16,6 +17,7 @@ public abstract class StartupBase
         ConfigParsing.Config rawConfig,
         IHostApplicationBuilder builder,
         EnvironmentVariableReaderBase environmentVariableReader,
+        IFileSystem fileSystem,
         Func<IHostApplicationBuilder, LogSettings, (ILogger, string?)> loggingSetupFunc,
         Action<ILogger, string?>? logSetupAction = null,
         Action<ConfigBase>? configSetupAction = null,
@@ -40,10 +42,11 @@ public abstract class StartupBase<TConfig> : StartupBase
     public virtual TConfig BuildConfiguration(string rootDirectory,
         ConfigParsing.Config rawConfig,
         EnvironmentVariableReaderBase environmentVariableReader,
+        IFileSystem fileSystem,
         bool relaxed,
         ILogger logger)
     {
-        return ConfigurationBuilder.BuildConfiguration(rootDirectory, rawConfig, environmentVariableReader, relaxed, logger);
+        return ConfigurationBuilder.BuildConfiguration(rootDirectory, rawConfig, environmentVariableReader, fileSystem, relaxed, logger);
     }
 
     /// <inheritdoc/>
@@ -52,6 +55,7 @@ public abstract class StartupBase<TConfig> : StartupBase
         ConfigParsing.Config rawConfig,
         IHostApplicationBuilder builder,
         EnvironmentVariableReaderBase environmentVariableReader,
+        IFileSystem fileSystem,
         Func<IHostApplicationBuilder, LogSettings, (ILogger, string?)> loggingSetupFunc,
         Action<ILogger, string?>? logSetupAction = null,
         Action<ConfigBase>? configSetupAction = null,
@@ -62,10 +66,10 @@ public abstract class StartupBase<TConfig> : StartupBase
         (ILogger logger, string? logFilePath) = loggingSetupFunc(builder, logSettings);
         logSetupAction?.Invoke(logger, logFilePath);
 
-        TConfig config = BuildConfiguration(rootDirectory, rawConfig, environmentVariableReader, relaxed, logger);
+        TConfig config = BuildConfiguration(rootDirectory, rawConfig, environmentVariableReader, fileSystem, relaxed, logger);
         configSetupAction?.Invoke(config);
 
-        builder.RegisterCommonServices(config);
+        builder.Services.RegisterCommonServices(config, fileSystem);
 
         RegisterServices(builder, config);
     }

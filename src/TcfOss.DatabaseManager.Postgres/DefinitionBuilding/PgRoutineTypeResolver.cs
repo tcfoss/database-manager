@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
@@ -32,7 +33,7 @@ public class PgRoutineTypeResolver(
         DataTypeReference element = reference.GetBaseDataType();
         if (element is DataTypeReference.PgTypeOf anchoredElement)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), anchoredElement.Name.Source ?? sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, reference.ToSql(), anchoredElement.Name.Source ?? sourceRef);
         }
         return PgRoutineIdentityBuilder.NormalizeIdentityType(_typeResolver.Resolve(reference, activeSchema, sourceRef));
     }
@@ -79,7 +80,7 @@ public class PgRoutineTypeResolver(
         sourceRef = reference.Name.Source ?? sourceRef;
         if (reference.Name.Values.Count is < 2 or > 4)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, reference.ToSql(), sourceRef);
         }
 
         var relationName = new ObjectName([.. reference.Name.Values[..^1]]);
@@ -118,7 +119,7 @@ public class PgRoutineTypeResolver(
         sourceRef = reference.Name.Source ?? sourceRef;
         if (reference.Name.Values.Count is < 1 or > 3)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", reference.ToSql(), sourceRef);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, reference.ToSql(), sourceRef);
         }
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(reference.Name, activeSchema))
         {

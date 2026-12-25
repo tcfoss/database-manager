@@ -1,19 +1,21 @@
 using System.Globalization;
+using System.IO.Abstractions;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Errors;
 
 namespace TcfOss.DatabaseManager.Core.IO;
 
-public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
+public partial class FileWriter(IFileSystem fileSystem, ILogger<FileWriter> logger) : IWriteFiles
 {
+    private readonly IFileSystem _fileSystem = fileSystem;
     private readonly ILogger<FileWriter> _logger = logger;
     private static readonly Regex s_existingBakRegex = GetExistingBakRegex();
 
     public void RenameExistingFile(string filePath)
     {
-        string? directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
-        if (directory == null || !Directory.Exists(directory))
+        string? directory = _fileSystem.Path.GetDirectoryName(_fileSystem.Path.GetFullPath(filePath));
+        if (directory == null || !_fileSystem.Directory.Exists(directory))
         {
             s_logCouldNotDetermineDirectory(_logger, filePath, null);
             throw new DirectoryNotFoundException($"Directory for file '{filePath}' not found.");
@@ -28,26 +30,26 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
         string newFileName = $"{fileName}{nextBakExtension}";
         string newFilePath = Path.Combine(directory, newFileName);
 
-        File.Move(filePath, newFilePath);
+        _fileSystem.File.Move(filePath, newFilePath);
         s_logRenamedExistingFile(_logger, filePath, newFilePath, null);
     }
 
     public void CreateDirectory(string path)
     {
-        Directory.CreateDirectory(path);
+        _fileSystem.Directory.CreateDirectory(path);
     }
 
     public string? GetNextBackupExtension(string directory, string fileName)
     {
-        string filePath = Path.Combine(directory, fileName);
-        if (!File.Exists(filePath))
+        string filePath = _fileSystem.Path.Combine(directory, fileName);
+        if (!_fileSystem.File.Exists(filePath))
         {
             s_logFileNotFound(_logger, filePath, null);
             return null;
         }
 
-        int? lastBakNumber = Directory.GetFiles(directory, $"{fileName}.bak.*")
-            .Select(fn => s_existingBakRegex.Match(Path.GetFileName(fn)))
+        int? lastBakNumber = _fileSystem.Directory.GetFiles(directory, $"{fileName}.bak.*")
+            .Select(fn => s_existingBakRegex.Match(_fileSystem.Path.GetFileName(fn)))
             .Where(m => m.Success)
             .Select(m => Convert.ToInt32(m.Groups[2].Value, CultureInfo.InvariantCulture))
             .OrderByDescending(n => n)
@@ -60,7 +62,7 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
 
     public void WriteTextToFile(string filePath, string text, FileExistsAction fileExistsAction)
     {
-        if (File.Exists(filePath))
+        if (_fileSystem.File.Exists(filePath))
         {
             Action action = fileExistsAction switch
             {
@@ -79,12 +81,12 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
             }
         }
 
-        File.WriteAllText(filePath, text);
+        _fileSystem.File.WriteAllText(filePath, text);
     }
 
-    public StreamWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction)
+    public TextWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction)
     {
-        if (File.Exists(filePath))
+        if (_fileSystem.File.Exists(filePath))
         {
             Action action = fileExistsAction switch
             {
@@ -103,7 +105,12 @@ public partial class FileWriter(ILogger<FileWriter> logger) : IWriteFiles
             }
         }
 
-        return new StreamWriter(filePath);
+        return _fileSystem.File.CreateText(filePath);
+    }
+
+    public TextWriter GetFileStreamWriter(string filePath)
+    {
+        return GetFileStreamWriter(filePath, FileExistsAction.Error)!;
     }
 
     private static void NoOp()

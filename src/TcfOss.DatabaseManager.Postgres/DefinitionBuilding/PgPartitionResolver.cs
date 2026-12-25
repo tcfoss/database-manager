@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -71,7 +72,7 @@ public class PgPartitionResolver(
             {
                 if (partition.Parent.Values.Count is < 1 or > 3)
                 {
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition parent " + partition.Parent.ToSql(), partition.SourceRef);
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "partition parent " + partition.Parent.ToSql(), partition.SourceRef);
                 }
                 ObjectHandle? parentHandle = null;
                 foreach (ObjectHandle candidate in _config.GetCandidateHandles(partition.Parent, builder.Name.Schema))
@@ -133,7 +134,7 @@ public class PgPartitionResolver(
         {
             if (column is not StatementColumn.PgPartitionOverride localPartitionOverride)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "typed partition columns", partitionOf.SourceRef);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "typed partition columns", partitionOf.SourceRef);
             }
 
             string columnName = Handle.GetNamePart(_componentNormalizer.NormalizeSingleIdentifier(localPartitionOverride.Name), _config.NameHandling);
@@ -227,7 +228,7 @@ public class PgPartitionResolver(
                         ValidatePartitionLocalExpression(check.Expression, name, partitionOf.SourceRef);
                         break;
                     default:
-                        throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition column " + option.DuplicateCheckKey, partitionOf.SourceRef);
+                        throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "partition column " + option.DuplicateCheckKey, partitionOf.SourceRef);
                 }
             }
 

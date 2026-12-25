@@ -1,7 +1,6 @@
-﻿using Microsoft.Extensions.Logging;
-using TcfOss.DatabaseManager.Core.Configuration.Attributes;
+﻿using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
-using TcfOss.DatabaseManager.MariaDb.Configuration;
+using TcfOss.DatabaseManager.MariaDb.Tests.Fixtures;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseComms;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
@@ -35,7 +34,7 @@ public class MaInfoSchemaRepoTests : BaseInfoSchemaRepoTests, IClassFixture<MaIn
         rawConfig.Catalog = "def";
         rawConfig.ProjectDirectory = "/fake/project/root";
         var otherInfo = MyGetOtherData.GetData(rawConfig);
-        MyConfig = new MaConfigLoader(new LoggerFactory().CreateLogger<MaConfigLoader>()).LoadConfig("/home/username/database", rawConfig, otherInfo);
+        MyConfig = MaConfigHelpers.GetMaConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo);
         Repo = new InfoSchemaRepo(MyConfig, contextFactory, new FakeRawEntityRetriever());
         // ReSharper restore VirtualMemberCallInConstructor
     }

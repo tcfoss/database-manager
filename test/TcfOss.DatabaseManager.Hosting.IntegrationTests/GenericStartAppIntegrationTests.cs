@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -56,8 +57,9 @@ public class GenericStartAppIntegrationTests(FsProjectFixture fixture) : IClassF
         string workingDirectory = CreateWorkingDirectory();
         var startup = new GenericStartup();
         var rawConfig = startup.GetDefaultConfig(workingDirectory);
+        var fs = new FileSystem();
         var config = startup.BuildConfiguration(
-            workingDirectory, rawConfig, new EnvironmentVariableReader(),
+            workingDirectory, rawConfig, new EnvironmentVariableReader(), fs,
             relaxed: false, logger: NullLogger.Instance);
 
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
@@ -66,7 +68,7 @@ public class GenericStartAppIntegrationTests(FsProjectFixture fixture) : IClassF
             DisableDefaults = true
         });
         builder.Services.AddLogging();
-        builder.RegisterCommonServices(config);
+        builder.Services.RegisterCommonServices(config, fs);
         builder.Services.RegisterGenericServices(config);
 
         using var host = builder.Build();

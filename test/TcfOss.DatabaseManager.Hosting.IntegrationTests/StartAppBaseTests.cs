@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -193,6 +194,7 @@ public class StartAppBaseTests(FsProjectFixture fixture) : IClassFixture<FsProje
             Config rawConfig,
             IHostApplicationBuilder builder,
             EnvironmentVariableReaderBase environmentVariableReader,
+            IFileSystem fileSystem,
             Func<IHostApplicationBuilder, LogSettings, (ILogger, string?)> loggingSetupFunc,
             Action<ILogger, string?>? logSetupAction = null,
             Action<ConfigBase>? configSetupAction = null,

@@ -1,4 +1,5 @@
-﻿using TcfOss.DatabaseManager.Core.App;
+﻿using System.IO.Abstractions;
+using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.MySql.Hosting;
@@ -63,6 +64,7 @@ public class EnvironmentConfigTests
             CommonHelpers.InitialSourceDirectory.FullName,
             rawConfig,
             envReader,
+            new FileSystem(),
             false,
             new Microsoft.Extensions.Logging.Abstractions.NullLogger<MyStartup>()
         );

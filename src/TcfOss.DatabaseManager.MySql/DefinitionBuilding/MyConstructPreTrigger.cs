@@ -37,7 +37,7 @@ public class MyConstructPreTrigger(MyAttributeNormalizer normalizer, SourceManag
 
         if (createTriggerStatement.Events.Count != 1)
         {
-            throw new SqlSyntaxException.TriggerSupportsOnlyOneEvent("MySQL/MariaDB", name.ToString(), createTriggerStatement.Events.Count, sourceRef);
+            throw new SqlSyntaxException.TriggerSupportsOnlyOneEvent(SqlDialectGroup.MySqlFamily, name.ToString(), createTriggerStatement.Events.Count, sourceRef);
         }
 
         return new MyPreTrigger(name, onTable, createTriggerStatement.TriggerTime, createTriggerStatement.Events[0], createTriggerStatement.Body)

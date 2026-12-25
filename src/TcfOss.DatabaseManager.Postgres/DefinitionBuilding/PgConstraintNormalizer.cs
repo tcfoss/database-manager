@@ -1,5 +1,6 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Statements.Components;
@@ -35,7 +36,7 @@ public static class PgConstraintNormalizer
                     noInherit = true;
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres,
                         $"{option.ToSql()} on CREATE TABLE {constraintType}", sourceRef);
             }
         }

@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
@@ -97,9 +98,9 @@ public partial class MsConfigurationBuilder : ConfigurationBuilder<MsConfig>
         return credentials;
     }
 
-    public override MsConfig BuildConfiguration(string rootDirectory, Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, bool relaxed, ILogger logger)
+    public override MsConfig BuildConfiguration(string rootDirectory, Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, IFileSystem fileSystem, bool relaxed, ILogger logger)
     {
-        var loader = new MsConfigLoader(logger);
+        var loader = new MsConfigLoader(fileSystem, logger);
         bool canConnect = false;
 
         MsDatabaseCredentials credentials = ExtractDatabaseCredentials(rawConfig, environmentVariableReader);

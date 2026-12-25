@@ -1,5 +1,4 @@
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -25,8 +24,7 @@ public class MyConstructFunction(MyConfig config, MyAttributeNormalizer normaliz
         IEnumerable<RoutineParameter.Directed> parameters = createFunctionStatement.Parameters.Select(p => _normalizer.NormalizeRoutineParameter(p, true));
         if (createFunctionStatement.ReturnType is not StatementFunctionReturn.DataTypeReturn { DataType: DataTypeReference.BuiltIn returnType })
         {
-            string dialect = _config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL";
-            throw new SqlSyntaxException.UnsupportedDialect(dialect,
+            throw new SqlSyntaxException.UnsupportedDialect(_config.Dialect,
                 $"function return type {createFunctionStatement.ReturnType?.ToSql() ?? "omitted"}", sourceRef);
         }
         return new MyStoredFunction(name, [.. parameters], returnType.DataType, createFunctionStatement.Body)

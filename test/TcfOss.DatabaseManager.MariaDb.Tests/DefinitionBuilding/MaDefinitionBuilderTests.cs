@@ -6,8 +6,8 @@ using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.IO;
-using TcfOss.DatabaseManager.MariaDb.Configuration;
 using TcfOss.DatabaseManager.MariaDb.Tests.Configuration;
+using TcfOss.DatabaseManager.MariaDb.Tests.Fixtures;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
@@ -43,9 +43,8 @@ public class MaDefinitionBuilderTests : MyDefinitionBuilderTestsBase
             dialect: SqlDialect.MariaDb,
             projectDirectory: "/fake/project/root",
             differFormattingSettings: differFormatSettings);
-        var logger = new LoggerFactory().CreateLogger<MyDefinitionBuilder>();
         var otherInfo = MaGetOtherData.GetData(rawConfig);
-        MyConfig = new MaConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
+        MyConfig = MaConfigHelpers.GetMaConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
         DefinitionBuilder = GetDefinitionBuilder();
         // ReSharper restore VirtualMemberCallInConstructor
     }

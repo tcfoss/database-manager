@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Lexing;
 using TcfOss.DatabaseManager.Core.Lexing.Tokens;
@@ -5,16 +6,17 @@ using TcfOss.DatabaseManager.Core.Statements;
 
 namespace TcfOss.DatabaseManager.Core.Parsing;
 
-public class FileParser(ILexer? lexer = null, IParser? parser = null)
+public class FileParser(ILexer lexer, IParser parser, IFileSystem fileSystem)
 {
-    private readonly ILexer _lexer = lexer ?? new GenericLexer();
-    private readonly IParser _parser = parser ?? new Parser();
+    private readonly ILexer _lexer = lexer;
+    private readonly IParser _parser = parser;
+    private readonly IFileSystem _fileSystem = fileSystem;
 
     public SqlValueList<Statement> ParseFile(string filePath, out string text)
     {
         string fullPath = Path.GetFullPath(filePath);
 
-        text = File.ReadAllText(fullPath);
+        text = _fileSystem.File.ReadAllText(fullPath);
 
         try
         {

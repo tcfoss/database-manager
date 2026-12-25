@@ -12,13 +12,13 @@ using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Core.Configuration;
 
-public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(ILogger logger, IFileSystem? fileSystem = null)
+public abstract partial class ConfigLoaderBase<TConfig, TSchemaMapping>(IFileSystem fileSystem, ILogger logger)
     : IConfigLoader<TConfig, TSchemaMapping>
     where TConfig : ConfigWithSchemaMapsBase<TSchemaMapping>
     where TSchemaMapping : ISchemaMapping
 {
     private readonly ILogger _logger = logger;
-    private readonly IFileSystem _fileSystem = fileSystem ?? new FileSystem();
+    private readonly IFileSystem _fileSystem = fileSystem;
 
     public abstract TConfig LoadConfig(string configDirectory, ConfigParsing.Config rawConfig, Dictionary<string, object> otherInformation, bool relaxed = false);
 

@@ -17,7 +17,7 @@ public static class GenericServiceRegistration
         services.AddScoped<IParser, Parser>();
         services.AddScoped<IRunCommands, CommandRunner<GenericConfig>>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<SchemaMappingBase>>();
-        services.AddScoped<IFormatSqlFiles, GenericSqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, SqlFormatter<GenericConfig>>();
         services.AddSingleton<IFunctionNameProvider, FunctionNameProvider>();
     }
 }

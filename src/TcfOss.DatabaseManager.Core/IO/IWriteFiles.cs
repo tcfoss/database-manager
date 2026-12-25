@@ -10,7 +10,9 @@ public interface IWriteFiles
 
     public void WriteTextToFile(string filePath, string text, FileExistsAction fileExistsAction);
 
-    public StreamWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction);
+    public TextWriter? GetFileStreamWriter(string filePath, FileExistsAction fileExistsAction);
+
+    public TextWriter GetFileStreamWriter(string filePath);
 
     public string? GetNextBackupExtension(string directory, string fileName);
 }

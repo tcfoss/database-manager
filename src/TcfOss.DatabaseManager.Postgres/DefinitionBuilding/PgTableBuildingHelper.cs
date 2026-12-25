@@ -1,6 +1,7 @@
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
@@ -91,7 +92,7 @@ public class PgTableBuildingHelper(
                 && (identifiers.Count < 4 || Handle.GetNamePart(identifiers[0], nameHandling) == target.Schema.Catalog.Name);
             if (!ownRelation)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL",
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres,
                     $"composite-field or external-table reference {new ObjectName(identifiers)}", source);
             }
         }

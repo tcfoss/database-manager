@@ -1,4 +1,5 @@
 
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Common;
@@ -171,6 +172,6 @@ public class ConfigLoaderTestsMessedUpRefactors
             QuoteStyle = QuoteStyle.Ansi,
             Schemas = schemas
         };
-        return builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), false, NullLogger.Instance);
+        return builder.BuildConfiguration(rootDirectory, rawConfig, new EnvironmentVariableReader(), new FileSystem(), false, NullLogger.Instance);
     }
 }

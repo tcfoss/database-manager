@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
@@ -59,6 +60,7 @@ public class EnvironmentConfigTests
                 AppContext.BaseDirectory,
                 rawConfig,
                 environmentReader,
+                new FileSystem(),
                 relaxed: false,
                 NullLogger<PgStartup>.Instance);
 

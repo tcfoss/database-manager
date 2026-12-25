@@ -56,9 +56,9 @@ public static class MySqlServiceRegistration
         services.AddScoped<IGetUnappliedDeployScripts, MyDbDefinitionLoader>();
         services.AddScoped<IDownloadSchema, MyDownloadSchema>();
         services.AddScoped<IComputeChanges, MyChangeComputer>();
-        services.AddScoped<IRunCommands, MyCommandRunner>();
+        services.AddScoped<IRunCommands, CommandRunner<MyConfig, MyDefinition>>();
         services.AddScoped<IReadSchemaMapFiles, DefinitionFileLoader<MySchemaMapping>>();
-        services.AddScoped<IFormatSqlFiles, MySqlFormatter>();
+        services.AddScoped<IFormatSqlFiles, SqlFormatter<MyConfig, MyDefinition>>();
         services.AddSingleton<IFunctionNameProvider, MyFunctionNameProvider>();
     }
 }

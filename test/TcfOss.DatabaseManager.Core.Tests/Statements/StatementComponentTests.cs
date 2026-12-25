@@ -89,13 +89,14 @@ public class StatementComponentTests
             Alias = alias ? new Identifier("nested") : null,
         };
 
-        string aliasString = alias ? " AS nested" : "";
+        string rawAliasString = alias ? " AS nested" : "";
+        string formattedAliasString = alias ? " AS \"nested\"" : "";
 
-        Assert.Equal($"(mytable){aliasString}", factor.ToSql());
+        Assert.Equal($"(mytable){rawAliasString}", factor.ToSql());
         string expectedFormatted = $"""
         (
             "mytable"
-        ){aliasString}
+        ){formattedAliasString}
         """;
         Assert.Equal(expectedFormatted, FormatComponent(factor).ReplaceLineEndings("\n"));
     }

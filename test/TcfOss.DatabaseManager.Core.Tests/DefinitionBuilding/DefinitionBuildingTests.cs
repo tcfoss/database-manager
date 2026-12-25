@@ -1,10 +1,12 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions.TestingHelpers;
+using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests.Configuration;
+using TcfOss.DatabaseManager.Core.Tests.Fixtures;
 
 namespace TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
 
@@ -15,9 +17,11 @@ public class DefinitionBuildingTests
     {
         // Arrange
         var loggerFactory = new LoggerFactory();
-        var config = new GenericConfigLoader(loggerFactory.CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.MyTestRawConfig, []);
+        var fs = new MockFileSystem();
+        fs.Initialize(TestDataFileSystem.GetData());
+        var config = new GenericConfigLoader(fs, loggerFactory.CreateLogger<GenericConfigLoader>()).LoadConfig("database", TestDataRawConfig.MyTestRawConfig, []);
         var logger = loggerFactory.CreateLogger<DefinitionFileLoader<SchemaMappingBase>>();
-        var fileLoader = new FakeFileLoader<SchemaMappingBase>(config, logger);
+        var fileLoader = new DefinitionFileLoader<SchemaMappingBase>(config, fs, logger);
 
         // Act
         var files = fileLoader.GetFiles().ToList();

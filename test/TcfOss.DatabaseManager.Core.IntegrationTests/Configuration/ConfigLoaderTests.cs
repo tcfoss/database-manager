@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using System.IO.Abstractions;
+using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
@@ -266,7 +267,7 @@ public class ConfigLoaderTests(ConfigLoaderFixture fixture) : IClassFixture<Conf
     private GenericConfig GetConfig(ConfigParsing.Config? rawConfig = null)
     {
         rawConfig ??= Fixture.LoadRawConfig();
-        var loader = new GenericConfigLoader(new LoggerFactory().CreateLogger<GenericConfigLoader>());
+        var loader = new GenericConfigLoader(new FileSystem(), new LoggerFactory().CreateLogger<GenericConfigLoader>());
         var config = loader.LoadConfig(Fixture.RootDirectory.FullName, rawConfig, []);
         return config;
     }

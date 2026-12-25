@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
@@ -71,7 +72,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
                     owner = ownedBy.Column == null ? null : ResolveOwner(ownedBy.Column, name, source);
                     break;
                 default:
-                    throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"CREATE SEQUENCE option {option.DuplicateCheckKey}", source);
+                    throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"CREATE SEQUENCE option {option.DuplicateCheckKey}", source);
             }
         }
 
@@ -191,7 +192,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
     {
         if (reference.Values.Count is < 2 or > 4)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"sequence OWNED BY target {reference}", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"sequence OWNED BY target {reference}", source);
         }
         var relation = new ObjectName([.. reference.Values[..^1]]);
         foreach (ObjectHandle candidate in _config.GetCandidateHandles(relation, sequence.Schema))
@@ -209,7 +210,7 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
                 ?? throw new SqlSyntaxException.TypeOfColumnNotFound(reference, table.Name, source);
             if (sequence.Schema != table.Name.Schema)
             {
-                throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "sequence OWNED BY a table in a different schema", source);
+                throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "sequence OWNED BY a table in a different schema", source);
             }
             return column.Name;
         }
@@ -221,11 +222,11 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
     {
         if (increment == 0)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"zero {kind} increment", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"zero {kind} increment", source);
         }
         if (cache <= 0)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"nonpositive {kind} cache", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"nonpositive {kind} cache", source);
         }
 
         long min = minimum ?? (increment > 0 ? 1 : typeMin);
@@ -233,17 +234,17 @@ internal sealed partial class PgSequenceBuilder(PgConfig config, INormalizeCompo
 
         if (min < typeMin || min > typeMax || max < typeMin || max > typeMax)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"{kind} bounds outside the integer type range", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"{kind} bounds outside the integer type range", source);
         }
         if (min >= max)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"{kind} MINVALUE not less than MAXVALUE", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"{kind} MINVALUE not less than MAXVALUE", source);
         }
 
         long first = start ?? (increment > 0 ? min : max);
         if (first < min || first > max)
         {
-            throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", $"{kind} start outside its bounds", source);
+            throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, $"{kind} start outside its bounds", source);
         }
 
         return (min, max, first);

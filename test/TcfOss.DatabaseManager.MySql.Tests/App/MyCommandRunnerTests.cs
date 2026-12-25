@@ -1,4 +1,6 @@
+using System.IO.Abstractions.TestingHelpers;
 using Microsoft.Extensions.Logging;
+using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.IO;
@@ -7,6 +9,7 @@ using TcfOss.DatabaseManager.MySql.App;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseComms;
+using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
@@ -49,16 +52,27 @@ public class MyCommandRunnerTests
         });
     }
 
-    private static MyCommandRunner GetRunner(MyConfig? config = null, MyConfig? configForRunner = null)
+    // [Fact]
+    // public async Task FormatSql_Test()
+    // {
+    //     var runner = GetRunner();
+
+    //     var text = "SELECT * FROM my_table;";
+
+    //     var f = await runner.FormatSql()
+    // }
+
+    private static CommandRunner<MyConfig, MyDefinition> GetRunner(MyConfig? config = null, MyConfig? configForRunner = null)
     {
         var factory = new LoggerFactory();
         config ??= GetConfig();
 
         var parser = new MyParser();
         var lexer = new MyLexer();
+        var fs = new MockFileSystem();
         var textParser = new TextParser(lexer, parser);
-        var reader = new DefinitionFileLoader<MySchemaMapping>(config, factory.CreateLogger<DefinitionFileLoader<MySchemaMapping>>());
-        var writer = new FileWriter(factory.CreateLogger<FileWriter>());
+        var reader = new DefinitionFileLoader<MySchemaMapping>(config, fs, factory.CreateLogger<DefinitionFileLoader<MySchemaMapping>>());
+        var writer = new FileWriter(fs, factory.CreateLogger<FileWriter>());
         var contextFixture = new MyInfoSchemaContextFixture();
         var contextFactory = contextFixture.CreateFactory();
 
@@ -68,7 +82,6 @@ public class MyCommandRunnerTests
             textParser,
             new SourceManager(),
             new MyFunctionNameProvider(),
-            factory.CreateLogger<MyFsDefinitionLoader>(),
             factory
         );
         var dbLoader = new MyDbDefinitionLoader(
@@ -78,25 +91,29 @@ public class MyCommandRunnerTests
             new MyFunctionNameProvider(),
             factory.CreateLogger<MyDbDefinitionLoader>()
         );
-        var formatter = new MySqlFormatter(
+        var formatter = new SqlFormatter<MyConfig, MyDefinition>(
             config,
             writer,
             textParser,
-            new MyFunctionNameProvider(),
             fsLoader,
-            factory.CreateLogger<MySqlFormatter>());
+            new MyFunctionNameProvider(),
+            fs,
+            factory.CreateLogger<SqlFormatter<MyConfig, MyDefinition>>());
 
-        return new MyCommandRunner(
+        var fileWriter = new FileWriter(fs, factory.CreateLogger<FileWriter>());
+
+        return new CommandRunner<MyConfig, MyDefinition>(
             configForRunner!,
-            parser,
             lexer,
+            parser,
             formatter,
             fsLoader,
-            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader),
+            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader, fileWriter),
             writer,
             new MyChangeComputer(config, writer, dbLoader, fsLoader, dbLoader, dbLoader, factory.CreateLogger<MyChangeComputer>()),
             new SourceManager(),
-            factory.CreateLogger<MyCommandRunner>());
+            fs,
+            factory.CreateLogger<CommandRunner<MyConfig, MyDefinition>>());
     }
 
     private static MyConfig GetConfig()

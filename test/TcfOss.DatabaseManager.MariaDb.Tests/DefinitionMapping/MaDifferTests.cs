@@ -1,7 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.Configuration.Parsing;
-using TcfOss.DatabaseManager.MariaDb.Configuration;
+using TcfOss.DatabaseManager.MariaDb.Tests.Fixtures;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.Tests.DefinitionMapping;
 
@@ -15,7 +15,6 @@ public class MaDifferTests : MyDifferTestsBase
     protected override MyConfig LoadConfig(Config rawConfig, ILogger logger)
     {
         var otherData = GetOtherData(rawConfig);
-        return new MaConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherData);
+        return MaConfigHelpers.GetMaConfigLoader().LoadConfig("/home/username/database", rawConfig, otherData);
     }
-
 }

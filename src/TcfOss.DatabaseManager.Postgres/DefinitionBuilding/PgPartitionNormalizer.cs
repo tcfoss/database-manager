@@ -1,3 +1,4 @@
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
@@ -26,7 +27,7 @@ public class PgPartitionNormalizer(INormalizeComponents componentNormalizer, INo
                 range.From.Map(value => NormalizeRangeValue(value, sourceRef)),
                 range.To.Map(value => NormalizeRangeValue(value, sourceRef))),
             PgPartitionBound.HashValues hash => new PgPartitionBounds.Hash(hash.Modulus, hash.Remainder),
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition bound " + bound.GetType().Name, sourceRef)
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "partition bound " + bound.GetType().Name, sourceRef)
         };
     }
 
@@ -38,7 +39,7 @@ public class PgPartitionNormalizer(INormalizeComponents componentNormalizer, INo
             PgPartitionBound.RangeValue.MaxValue => new PgPartitionBounds.RangeValue.MaxValue(),
             PgPartitionBound.RangeValue.ExpressionValue expression => new PgPartitionBounds.RangeValue.ExpressionValue(
                 sqlNormalizer.NormalizeExpressionNoFlatten(expression.Expression)),
-            _ => throw new SqlSyntaxException.UnsupportedDialectClause("PostgreSQL", "partition range bound " + value.GetType().Name, sourceRef)
+            _ => throw new SqlSyntaxException.UnsupportedDialectClause(SqlDialect.Postgres, "partition range bound " + value.GetType().Name, sourceRef)
         };
     }
 }

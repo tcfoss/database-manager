@@ -18,7 +18,8 @@ public class Config
     public DifferFormattingSettings? DifferFormatting { get; set; }
 
     public Credentials? Credentials { get; set; }
-    public PgSettings? Postgres { get; set; }
+    public PgServerDefaults ServerDefaults { get; set; } = new();
+    public string[]? SearchPath { get; set; }
 
     public string? DefaultDefinerAccount { get; set; }
     public string? DefaultDefinerHost { get; set; }

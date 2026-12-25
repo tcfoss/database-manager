@@ -6,7 +6,7 @@ using TcfOss.DatabaseManager.Core.StatementAnalysis;
 
 namespace TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
-public class MyDefinition : IHaveObjects
+public class MyDefinition : IHaveObjects, IHavePseudoTables
 {
     public DatabaseObjectDict<MyTable> Tables { get; init; } = [];
     public DatabaseObjectDict<MyStoredProcedure> Procedures { get; init; } = [];

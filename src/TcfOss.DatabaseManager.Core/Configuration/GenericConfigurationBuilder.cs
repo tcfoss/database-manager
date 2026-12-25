@@ -1,3 +1,4 @@
+using System.IO.Abstractions;
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
 using TcfOss.DatabaseManager.Core.Common;
@@ -30,10 +31,9 @@ public class GenericConfigurationBuilder : ConfigurationBuilder<GenericConfig>
         };
     }
 
-    public override GenericConfig BuildConfiguration(string rootDirectory, ConfigParsing.Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, bool relaxed, ILogger logger)
+    public override GenericConfig BuildConfiguration(string rootDirectory, ConfigParsing.Config rawConfig, EnvironmentVariableReaderBase environmentVariableReader, IFileSystem fileSystem, bool relaxed, ILogger logger)
     {
-        var loader = new GenericConfigLoader(logger);
+        var loader = new GenericConfigLoader(fileSystem, logger);
         return loader.LoadConfig(rootDirectory, rawConfig, [], relaxed);
     }
-
 }

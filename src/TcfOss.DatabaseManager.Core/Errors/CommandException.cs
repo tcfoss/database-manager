@@ -11,6 +11,12 @@ public class CommandException(string message, Exception? innerException = null) 
         private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Cmd_DialectRequired);
     }
 
+    public class NotImplementedForDialect(string command, DiagnosticDialect dialect)
+        : CommandException(s_compositeFormat.Apply(command, dialect.ToUserFriendlyName()))
+    {
+        private static readonly CompositeFormat s_compositeFormat = CompositeFormat.Parse(ErrorMessages.Err_Cmd_NotImplementedForDialect);
+    }
+
     public class ConfigurationRequired(string command)
         : CommandException(s_compositeFormat.Apply(command))
     {

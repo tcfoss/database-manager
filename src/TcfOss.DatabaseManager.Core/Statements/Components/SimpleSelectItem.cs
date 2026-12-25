@@ -81,7 +81,8 @@ public abstract record SimpleSelectItem() : IWriteSql, IHaveMeta
         {
             writer.Write(manager.Indent);
             Expression.FormatSql(writer, manager);
-            writer.WriteSql($" AS {Alias}");
+            writer.Write(" AS ");
+            Alias.FormatSql(writer, manager);
             if (!manager.SelectItemsLast)
             {
                 writer.WriteLine(",");

@@ -10,6 +10,7 @@ using TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 using TcfOss.DatabaseManager.MySql.Lexing;
 using TcfOss.DatabaseManager.MySql.Parsing;
 using TcfOss.DatabaseManager.MySql.Tests.Configuration;
+using TcfOss.DatabaseManager.MySql.Tests.Fixtures;
 
 namespace TcfOss.DatabaseManager.MySql.Tests.DefinitionBuilding;
 
@@ -27,7 +28,7 @@ public class MyRelaxedDefinitionBuilderTests : MyDefinitionBuilderTests
 
         var logger = new LoggerFactory().CreateLogger<MyDefinitionBuilder>();
         var otherInfo = MyGetOtherData.GetData(rawConfig);
-        var config = new MyConfigLoader(logger).LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
+        var config = MyConfigHelpers.GetMyConfigLoader().LoadConfig("/home/username/database", rawConfig, otherInfo, Relaxed);
         config = config with { ValidationSettings = validationSettings };
 
         var builder = new MyRelaxedDefinitionBuilder(config, new SourceManager(), new MyFunctionNameProvider(), logger);

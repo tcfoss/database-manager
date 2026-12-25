@@ -21,7 +21,7 @@ using TcfOss.DatabaseManager.MySql.StatementAnalysis;
 namespace TcfOss.DatabaseManager.MySql.DefinitionBuilding;
 
 public partial class MyDefinitionBuilder
-    : DefinitionBuilder<MyDefinition, MyConfig, MySchemaMapping>
+    : DefinitionBuilder<MyDefinition, MyConfig>
 {
     private readonly Dictionary<ObjectHandle, MyTableBuilder> _tableBuilders = [];
     private readonly DatabaseObjectDict<MyStoredProcedure> _procedures;
@@ -422,16 +422,15 @@ public partial class MyDefinitionBuilder
             {
                 continue;
             }
-            string dialect = Config.Dialect == SqlDialect.MariaDb ? "MariaDB" : "MySQL";
             if (Config.Dialect != SqlDialect.MariaDb)
             {
-                throw new SqlSyntaxException.UnsupportedDialect(dialect,
+                throw new SqlSyntaxException.UnsupportedDialect(Config.Dialect,
                     isFunction ? "defaults on function parameters" : "defaults on procedure parameters", sourceRef);
             }
             RoutineParameterDirection? direction = parameter.Direction;
             if (direction != null && direction != RoutineParameterDirection.In)
             {
-                throw new SqlSyntaxException.UnsupportedDialect(dialect, "defaults on OUT or INOUT parameters", sourceRef);
+                throw new SqlSyntaxException.UnsupportedDialect(Config.Dialect, "defaults on OUT or INOUT parameters", sourceRef);
             }
         }
     }

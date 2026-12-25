@@ -1,35 +1,33 @@
+# .NET run/build artifacts
 [Bb]in/
 [Oo]bj/
 .nupkgs/
 .nupkg/
 packages/
+BuildInfo.cs
 
-.vscode/
-
+# Testing and analysis artifacts
 [Tt]est[Rr]esult*/
 [Tt]est-[Rr]esult*/
 [Cc]overage[Hh]istory/
 [Cc]overage-[Hh]istory/
 [Rr]esharper[Ii]nspect[Rr]esults/
 [Rr]esharper-[Ii]nspect-[Rr]esults/
+[Tt]races/
 
-TestDocs/
+# Log files
+[Ll]og/
+[Ll]ogs/
 
-__pycache__/
+# Python artifacts
 *.py[codz]
 .mypy_cache/
 build/
 dist/
 .venv/
+__pycache__/
 /site/
 
-BuildInfo.cs
-
+# IDE and editor artifacts
+.vscode/
 *.sln.DotSettings.user
-
-traces/
-
-unreachable-coverage-filter.*.log
-
-planning/
-local-refs/
