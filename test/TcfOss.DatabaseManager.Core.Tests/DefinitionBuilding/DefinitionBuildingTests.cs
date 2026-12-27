@@ -2,11 +2,14 @@
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.Configuration;
+using TcfOss.DatabaseManager.Core.Configuration.Attributes;
+using TcfOss.DatabaseManager.Core.DatabaseComms;
 using TcfOss.DatabaseManager.Core.DefinitionBuilding;
 using TcfOss.DatabaseManager.Core.Errors;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Core.Tests.Configuration;
 using TcfOss.DatabaseManager.Core.Tests.Fixtures;
+using ConfigParsing = TcfOss.DatabaseManager.Core.Configuration.Parsing;
 
 namespace TcfOss.DatabaseManager.Core.Tests.DefinitionBuilding;
 
@@ -48,6 +51,48 @@ public class DefinitionBuildingTests
         Assert.Contains(schema2Files, f => f.FullPath.EndsWith("file5.sql"));
         Assert.Contains(schema2Files, f => f.RelativePath == Path.Combine("subdir", "file4.sql"));
         Assert.Contains(schema2Files, f => f.RelativePath == "file5.sql");
+    }
+
+    [Fact]
+    public void FileLoader_SkipsDeployScriptSharedByTwoSchemas()
+    {
+        var fs = new MockFileSystem();
+        string projectRoot = Path.Combine(Path.GetTempPath(), "dbman-in-memory-tests", Guid.NewGuid().ToString("N"));
+        string schemaRoot = Path.Combine(projectRoot, "shared");
+        fs.Directory.CreateDirectory(schemaRoot);
+        fs.File.WriteAllText(Path.Combine(schemaRoot, "deploy.sql"), "-- deploy");
+        fs.File.WriteAllText(Path.Combine(schemaRoot, "table.sql"), "CREATE TABLE t (id INT);");
+
+        var rawConfig = new ConfigParsing.Config
+        {
+            Dialect = SqlDialect.Generic,
+            Schemas =
+            [
+                new ConfigParsing.SchemaMapping
+                {
+                    SchemaName = "schema1",
+                    RootPath = "shared",
+                    DeployScripts = [new ConfigParsing.DeployScript { FilePath = "deploy.sql", Type = DeployScriptType.PreDeployment }],
+                },
+                new ConfigParsing.SchemaMapping
+                {
+                    SchemaName = "schema2",
+                    RootPath = "shared",
+                    DeployScripts = [new ConfigParsing.DeployScript { FilePath = "deploy.sql", Type = DeployScriptType.PostDeployment }],
+                },
+            ],
+        };
+        using var loggerFactory = new LoggerFactory();
+        var config = new GenericConfigLoader(fs, loggerFactory.CreateLogger<GenericConfigLoader>()).LoadConfig(projectRoot, rawConfig, []);
+        var fileLoader = new DefinitionFileLoader<SchemaMappingBase>(config, fs, loggerFactory.CreateLogger<DefinitionFileLoader<SchemaMappingBase>>());
+
+        var files = fileLoader.GetFiles().ToList();
+
+        Assert.Equal(2, files.Count);
+        Assert.Equal("schema1", files[0].SchemaId.Name);
+        Assert.Equal("table.sql", Assert.Single(files[0].Files).RelativePath);
+        Assert.Equal("schema2", files[1].SchemaId.Name);
+        Assert.Equal("table.sql", Assert.Single(files[1].Files).RelativePath);
     }
 
     [Theory]
