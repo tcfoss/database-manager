@@ -12,38 +12,19 @@ namespace TcfOss.DatabaseManager.Core.Tests.DatabaseObjects;
 
 public class ObjectComparisonTests
 {
+
+
     [Fact]
     public void Trigger_HasType_Trigger()
     {
-        var trigger = new TestTrigger(
-            new ObjectIdentifier("mytrigger", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            new ObjectIdentifier("mytable", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            new SimpleSelect([new SimpleSelectItem.Wildcard()])
-            {
-                From = [new TableWithJoins(new TableFactor.Table(new ObjectName([new Identifier("mytable")])))]
-            }
-        )
-        {
-            RawBodyText = "RAW BODY TEXT 1"
-        };
-
+        var trigger = BasicTestObjects.GetTrigger("RAW BODY TEXT 1");
         Assert.Equal(ObjectType.Trigger, trigger.ObjectType);
-
     }
+
     [Fact]
     public void Trigger_Comparison()
     {
-        var trigger = new TestTrigger(
-            new ObjectIdentifier("mytrigger", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            new ObjectIdentifier("mytable", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            new SimpleSelect([new SimpleSelectItem.Wildcard()])
-            {
-                From = [new TableWithJoins(new TableFactor.Table(new ObjectName([new Identifier("mytable")])))]
-            }
-        )
-        {
-            RawBodyText = "RAW BODY TEXT 1"
-        };
+        var trigger = BasicTestObjects.GetTrigger("RAW BODY TEXT 1");
 
         Trigger? otherTrigger = trigger with { RawBodyText = "RAW BODY TEXT 2" };
 
@@ -64,40 +45,24 @@ public class ObjectComparisonTests
     }
 
     [Fact]
+    public void Trigger_GetHandle()
+    {
+        var trigger = BasicTestObjects.GetTrigger("RAW BODY TEXT 1");
+        var handle = (trigger as IDatabaseObject<CreateTrigger>).GetHandle(NameHandling.Uppercase);
+        Assert.Equal("MYTRIGGER", handle.Name);
+    }
+
+    [Fact]
     public void Function_HasType_Function()
     {
-        var function = new TestStoredFunction(new ObjectIdentifier("myfunction", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            [
-                new RoutineParameter.Directed(new Identifier("param1"), new DataType.Int(), RoutineParameterDirection.In),
-            ],
-            new DataType.Int(),
-            new SimpleSelect([new SimpleSelectItem.Wildcard()])
-            {
-                From = [new TableWithJoins(new TableFactor.Table(new ObjectName([new Identifier("mytable")])))]
-            }
-        )
-        {
-            RawBodyText = "RAW BODY TEXT 1"
-        };
+        var function = BasicTestObjects.GetFunction("RAW BODY TEXT 1");
         Assert.Equal(ObjectType.Function, function.ObjectType);
     }
 
     [Fact]
-    public void FunctionComparison()
+    public void Function_Comparison()
     {
-        var function = new TestStoredFunction(new ObjectIdentifier("myfunction", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            [
-                new RoutineParameter.Directed(new Identifier("param1"), new DataType.Int(), RoutineParameterDirection.In),
-            ],
-            new DataType.Int(),
-            new SimpleSelect([new SimpleSelectItem.Wildcard()])
-            {
-                From = [new TableWithJoins(new TableFactor.Table(new ObjectName([new Identifier("mytable")])))]
-            }
-        )
-        {
-            RawBodyText = "RAW BODY TEXT 1"
-        };
+        var function = BasicTestObjects.GetFunction("RAW BODY TEXT 1");
 
         StoredFunction<RoutineParameter>? otherFunction = function with { RawBodyText = "RAW BODY TEXT 2" };
 
@@ -124,26 +89,23 @@ public class ObjectComparisonTests
     }
 
     [Fact]
+    public void Function_GetHandle()
+    {
+        var function = BasicTestObjects.GetFunction("RAW BODY TEXT 1");
+        var handle = function.GetHandle(NameHandling.Uppercase);
+        Assert.Equal("MYFUNCTION", handle.Name);
+    }
+
+    [Fact]
     public void Procedure_HasType_Procedure()
     {
-        var procedure = new TestStoredProcedure(new ObjectIdentifier("myprocedure", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
-            [
-                new RoutineParameter.Directed(new Identifier("param1"), new DataType.Int(), RoutineParameterDirection.In),
-            ],
-            new SimpleSelect([new SimpleSelectItem.Wildcard()])
-            {
-                From = [new TableWithJoins(new TableFactor.Table(new ObjectName([new Identifier("mytable")])))]
-            }
-        )
-        {
-            RawBodyText = "RAW BODY TEXT 1"
-        };
+        var procedure = BasicTestObjects.GetProcedure("RAW BODY TEXT 1");
 
         Assert.Equal(ObjectType.Procedure, procedure.ObjectType);
     }
 
     [Fact]
-    public void ProcedureComparison()
+    public void Procedure_Comparison()
     {
         var procedure = new TestStoredProcedure(new ObjectIdentifier("myprocedure", new SchemaIdentifier("myschema", new CatalogIdentifier("def"))),
             [
@@ -182,12 +144,20 @@ public class ObjectComparisonTests
         Assert.NotEqual(procedure.GetHashCode(), otherProcedure?.GetHashCode());
     }
 
+    [Fact]
+    public void Procedure_GetHandle()
+    {
+        var procedure = BasicTestObjects.GetProcedure("RAW BODY TEXT 1");
+        var handle = procedure.GetHandle(NameHandling.Uppercase);
+        Assert.Equal("MYPROCEDURE", handle.Name);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public void ViewComparison(bool normalizeLeft, bool normalizeRight)
+    public void View_Comparison(bool normalizeLeft, bool normalizeRight)
     {
         var body = new Select(new SelectBody.SimpleSelectQuery(new SimpleSelect([
             new SimpleSelectItem.ExpressionWithAlias(new SingleIdentifier(new Identifier("mycolumn", QuoteStyle.None)),
