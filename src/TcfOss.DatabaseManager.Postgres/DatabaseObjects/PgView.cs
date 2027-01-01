@@ -55,7 +55,12 @@ public sealed record PgView(ObjectIdentifier Name, Select Body)
         return new PseudoTable(Name.Name, Name, [.. OutputColumns.Select(column => column.Name)], PseudoTableType.View);
     }
 
-    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager manager)
+    {
+        return BuildCreateStatement(includeSchema);
+    }
+
+    private CreateView BuildCreateStatement(bool includeSchema)
     {
         return new CreateView(Name.ToObjectName(includeSchema ? 2 : 1), Body)
         {
@@ -68,6 +73,6 @@ public sealed record PgView(ObjectIdentifier Name, Select Body)
 
     public override IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
-        return PgObjectReferences.AtCreation(context, () => ToCreateStatement(includeSchema: true).GetReferencedItems(context));
+        return PgObjectReferences.AtCreation(context, () => BuildCreateStatement(includeSchema: true).GetReferencedItems(context));
     }
 }

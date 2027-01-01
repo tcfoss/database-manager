@@ -11,7 +11,7 @@ namespace TcfOss.DatabaseManager.Core.Tests.DatabaseObjects;
 public record TestStoredProcedure(ObjectIdentifier Name, SqlValueList<RoutineParameter> Parameters, Statement Body)
     : StoredProcedure<RoutineParameter>(Name, Parameters, Body)
 {
-    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateProcedure(Name.ToObjectName(includeSchema ? 2 : 1), [.. Parameters.Select(parameter => parameter.ToStatementParameter())], Body)
         {

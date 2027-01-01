@@ -62,7 +62,7 @@ public class PgReferencedItemsTests : PgDefinitionBuildingTestsBase
         Assert.Equal("items", references[0].ObjectHandle?.Name);
         Assert.Equal("id", references[1].ColumnIdentifier?.Name);
         Assert.False(context.HasLocalScope);
-        Assert.Equal(function.Body, function.ToCreateStatement(true).Body);
+        Assert.Equal(function.Body, function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).Body);
 
         ItemRef dependency = Assert.Single(function.GetReferencedItems(CreateProceduralContext(definition, ObjectNameFilters.AnyObject)));
         AssertReference(dependency, ItemType.Table, "items");

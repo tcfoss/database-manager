@@ -190,7 +190,7 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
     }
 
     [Fact]
-    public async Task OmitsDefaultStorageOnPartitionWhoseParentIsNotDownloaded()
+    public async Task KeepsStorageOnPartitionWhoseParentIsNotAvailable()
     {
         var (writer, fs) = await DownloadAsync(GetLibraryConfig(), definition =>
         {
@@ -200,7 +200,8 @@ public class PgDownloadSchemaTests(PgContextFixture fixture) : IClassFixture<PgC
 
         Assert.DoesNotContain("LibraryActivity/Tables/branch_closure.sql", fs.AllFiles);
         string partition = fs.GetFile("LibraryActivity/Tables/branch_closure_2026.sql").TextContents;
-        Assert.DoesNotContain("TABLESPACE", partition, StringComparison.Ordinal);
+        Assert.Contains("USING \"heap\"", partition, StringComparison.Ordinal);
+        Assert.Contains("TABLESPACE \"pg_default\"", partition, StringComparison.Ordinal);
     }
 
     [Fact]

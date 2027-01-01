@@ -13,7 +13,6 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
-using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.App;
 
@@ -43,6 +42,7 @@ public partial class PgDownloadSchema(
             QuoteStyle = _config.QuoteStyle,
             AttributeDefaults = _config.AttributeDefaults,
             Formatting = _config.DifferFormatting,
+            PgServerDefaults = _config.ServerDefaults,
         };
         using var formatter = new Formatter(_config, _textParser, _functionNameProvider);
         var writer = new SchemaWriter(this, definition, formatContext, formatter);
@@ -67,8 +67,6 @@ public partial class PgDownloadSchema(
         private readonly DifferFormatManager _formatContext = formatContext;
         private readonly Formatter _formatter = formatter;
         private readonly bool _includeSchema = downloader._config.Formatting.ObjectNamePrefixWithSchema;
-        private readonly bool _omitDefaults = downloader._config.DifferFormatting.OmitModifiersIfDefault;
-        private readonly PgServerDefaults _serverDefaults = downloader._config.ServerDefaults;
 
         /// <summary>Comments that have not yet been written to an object's file.</summary>
         public Dictionary<PgCommentTarget, string> Comments { get; } = [with(definition.Comments)];
@@ -102,10 +100,14 @@ public partial class PgDownloadSchema(
 
         private List<Statement> GetTableStatements(ObjectHandle key, PgTable table)
         {
-            DifferFormatManager tableContext = _formatContext with { Table = table };
+            PgTable? parent = table.PartitionOf is { } partitionOf
+                    && _definition.Tables.TryGetValue(partitionOf.Parent, out PgTable? parentTable)
+                ? parentTable
+                : null;
+            DifferFormatManager tableContext = _formatContext with { Table = table, ParentTable = parent };
             PgTrigger[] triggers = GetTriggers(key);
-            List<Statement> statements = [OmitDefaults(table, table.ToCreateStatement(_includeSchema, tableContext))];
-            statements.AddRange(table.ToCreateIndexStatements(_includeSchema, tableContext).Select(OmitDefaults));
+            List<Statement> statements = [table.ToCreateStatement(_includeSchema, tableContext)];
+            statements.AddRange(table.ToCreateIndexStatements(_includeSchema, tableContext));
             statements.AddRange(table.ToAddIndexConstraintStatements(_includeSchema));
             statements.AddRange(table.ToAttachIndexStatements(_includeSchema));
             AddIfPresent(statements, table.ToAlterStateStatement(_includeSchema));
@@ -134,9 +136,9 @@ public partial class PgDownloadSchema(
 
         private List<Statement> GetMaterializedViewStatements(PgMaterializedView view)
         {
-            List<Statement> statements = [OmitDefaults(view.ToCreateStatement(_includeSchema, _formatContext))];
+            List<Statement> statements = [view.ToCreateStatement(_includeSchema, _formatContext)];
             AddIfPresent(statements, view.ToAlterOwnerStatement(_includeSchema));
-            statements.AddRange(view.ToCreateIndexStatements(_includeSchema, _formatContext).Select(OmitDefaults));
+            statements.AddRange(view.ToCreateIndexStatements(_includeSchema, _formatContext));
 
             statements.AddRange(TakeObjectComments(view.Name, PgCommentObjectType.MaterializedView));
             statements.AddRange(TakeColumnComments(view.Name, view.OutputColumns));
@@ -216,65 +218,6 @@ public partial class PgDownloadSchema(
                 yield return exclusion.BackingIndex.Name ?? exclusion.Name;
             }
         }
-
-        #region Default Omission
-
-        private CreateTable OmitDefaults(PgTable table, CreateTable statement)
-        {
-            if (!_omitDefaults || statement.PgOptions is not { } options)
-            {
-                return statement;
-            }
-
-            PgTable? parent = table.PartitionOf is { } partitionOf
-                && _definition.Tables.TryGetValue(partitionOf.Parent, out PgTable? parentTable) ? parentTable : null;
-            bool partitioned = table.PartitionBy != null;
-            return statement with
-            {
-                PgOptions = options with
-                {
-                    AccessMethod = OmitIfDefault(options.AccessMethod,
-                        PgStorageDefaults.GetTableAccessMethod(_serverDefaults, partitioned, parent)),
-                    Tablespace = OmitIfDefault(options.Tablespace,
-                        PgStorageDefaults.GetTableTablespace(_serverDefaults, partitioned, parent)),
-                },
-            };
-        }
-
-        private CreateMaterializedView OmitDefaults(CreateMaterializedView statement)
-        {
-            if (!_omitDefaults)
-            {
-                return statement;
-            }
-            return statement with
-            {
-                AccessMethod = OmitIfDefault(statement.AccessMethod, PgStorageDefaults.GetMaterializedViewAccessMethod(_serverDefaults)),
-                Tablespace = OmitIfDefault(statement.Tablespace, PgStorageDefaults.GetMaterializedViewTablespace(_serverDefaults)),
-            };
-        }
-
-        private CreateIndex OmitDefaults(CreateIndex statement)
-        {
-            if (!_omitDefaults || statement.PgOptions is not { } options)
-            {
-                return statement;
-            }
-            return statement with
-            {
-                PgOptions = options with
-                {
-                    Tablespace = OmitIfDefault(options.Tablespace, PgStorageDefaults.GetIndexTablespace(_serverDefaults)),
-                },
-            };
-        }
-
-        private static Identifier? OmitIfDefault(Identifier? value, Identifier? defaultValue)
-        {
-            return value != null && string.Equals(value.Name, defaultValue?.Name, StringComparison.Ordinal) ? null : value;
-        }
-
-        #endregion Default Omission
 
         #region Comments
 

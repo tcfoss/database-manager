@@ -28,7 +28,7 @@ public record MyTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
         return HashCode.Combine(base.GetHashCode(), TriggerTime, TriggerEvent, Definer, Order);
     }
 
-    public override CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateTrigger(Name.ToObjectName(includeSchema ? 2 : 1), TriggerTime, [TriggerEvent], OnTable.ToObjectName(includeSchema ? 2 : 1), Body)
         {

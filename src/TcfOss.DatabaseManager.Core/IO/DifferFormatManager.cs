@@ -10,6 +10,8 @@ public record DifferFormatManager
     public required DifferFormattingSettings Formatting { get; init; }
     public required AttributeDefaults AttributeDefaults { get; init; }
     public IHaveObjectIdentifierName? Table { get; init; }
+    public PgServerDefaults? PgServerDefaults { get; init; }
+    public IHaveObjectIdentifierName? ParentTable { get; init; }
 
     public bool OmitForeignKeysOnCreateTable { get; init; }
 }

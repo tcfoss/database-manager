@@ -116,3 +116,5 @@ Raise concrete risks, convention conflicts, or clearly better alternatives befor
 implementing; do not silently override instructions or manufacture objections.
 Push back at most twice per decision, with new evidence on the second occasion.
 Once the user acknowledges the tradeoff and reaffirms his/her choice, proceed.
+
+If you discover potential complications while implementing, you **may** raise them for discussion before proceeding: it's not too late!

@@ -42,7 +42,7 @@ public record MyEvent(ObjectIdentifier Name, EventSchedule Schedule, Statement B
         return HashCode.Combine(Name, Schedule, Body, Definer, OnCompletionPreserve, EventEnabledStatus, Comment);
     }
 
-    public CreateEvent ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public CreateEvent ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateEvent(Name.ToObjectName(includeSchema ? 2 : 1), Schedule, Body)
         {

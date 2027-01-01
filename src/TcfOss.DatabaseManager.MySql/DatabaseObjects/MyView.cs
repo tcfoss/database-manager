@@ -34,7 +34,7 @@ public record MyView(ObjectIdentifier Name, Select Body)
         return HashCode.Combine(base.GetHashCode(), Definer, SecurityContext, Algorithm, CheckOption);
     }
 
-    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateView(Name.ToObjectName(includeSchema ? 2 : 1), Body)
         {

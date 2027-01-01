@@ -37,7 +37,7 @@ public record MyStoredProcedure(
         return HashCode.Combine(base.GetHashCode(), Definer, SecurityContext, Comment, Deterministic, SqlDataRelation);
     }
 
-    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateProcedure(Name.ToObjectName(includeSchema ? 2 : 1), [.. Parameters.Select(parameter => parameter.ToStatementParameter())], Body)
         {

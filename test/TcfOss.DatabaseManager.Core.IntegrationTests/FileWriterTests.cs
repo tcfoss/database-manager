@@ -93,6 +93,19 @@ public class FileWriterTests : IClassFixture<FsProjectFixture>
     }
 
     [Fact]
+    public void GetFileStreamWriter_CreatesNewFile()
+    {
+        var filePath = Path.Combine(RootDirectory.FullName, "testfile.txt");
+
+        using (TextWriter writer = FileWriter.GetFileStreamWriter(filePath))
+        {
+            writer.Write("New content");
+        }
+
+        Assert.Equal("New content", File.ReadAllText(filePath));
+    }
+
+    [Fact]
     public void GetFileStreamWriter_Skip()
     {
         var filePath = Path.Combine(RootDirectory.FullName, "testfile.txt");

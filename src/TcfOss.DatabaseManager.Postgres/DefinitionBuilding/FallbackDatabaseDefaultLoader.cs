@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
-using static TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog;
+using static TcfOss.DatabaseManager.Core.Configuration.PgOperatorClassCatalog;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 

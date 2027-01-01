@@ -42,7 +42,7 @@ public abstract record StoredProcedure<TParam>(
         return HashCode.Combine(Name, Parameters, NormalizedBody ?? Body);
     }
 
-    public abstract CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
+    public abstract CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager manager);
 
     public virtual IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {

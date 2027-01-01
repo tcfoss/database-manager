@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Logging;
 using TcfOss.DatabaseManager.Core.App;
+using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.DatabaseComms;
+using TcfOss.DatabaseManager.Core.Formatting;
 using TcfOss.DatabaseManager.Core.IO;
+using TcfOss.DatabaseManager.Core.Parsing;
 using TcfOss.DatabaseManager.Core.Statements;
-using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.MySql.Configuration;
 using TcfOss.DatabaseManager.MySql.DatabaseObjects;
 
@@ -14,12 +16,16 @@ public partial class MyDownloadSchema(
     MyConfig config,
     ILogger<MyDownloadSchema> logger,
     ILoadDbDefinition<MyDefinition> dbLoader,
-    IWriteFiles fileWriter) : IDownloadSchema
+    IWriteFiles fileWriter,
+    IParseText textParser,
+    IFunctionNameProvider functionNameProvider) : IDownloadSchema
 {
     private readonly MyConfig _config = config;
     private readonly ILogger<MyDownloadSchema> _logger = logger;
     private readonly ILoadDbDefinition<MyDefinition> _dbLoader = dbLoader;
     private readonly IWriteFiles _fileWriter = fileWriter;
+    private readonly IParseText _textParser = textParser;
+    private readonly IFunctionNameProvider _functionNameProvider = functionNameProvider;
 
     public async Task ExecuteAsync()
     {
@@ -33,26 +39,27 @@ public partial class MyDownloadSchema(
             AttributeDefaults = _config.AttributeDefaults,
             Formatting = _config.DifferFormatting,
         };
+        using var formatter = new Formatter(_config, _textParser, _functionNameProvider);
 
         foreach ((SchemaIdentifier schemaId, MySchemaMapping schema) in _config.Schemas)
         {
             s_logSavingSchema(_logger, schemaId, schema.RootPath);
 
-            WriteTables(schema.RootPath, definition, schemaId, formatContext);
+            WriteTables(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteTriggers(schema.RootPath, definition, schemaId);
+            WriteTriggers(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteFunctions(schema.RootPath, definition, schemaId);
+            WriteFunctions(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteProcedures(schema.RootPath, definition, schemaId);
+            WriteProcedures(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteViews(schema.RootPath, definition, schemaId);
+            WriteViews(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteEvents(schema.RootPath, definition, schemaId);
+            WriteEvents(schema.RootPath, definition, schemaId, formatContext, formatter);
         }
     }
 
-    private void WriteTables(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext)
+    private void WriteTables(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         foreach ((ObjectHandle objectKey, MyTable table) in definition.Tables.Where(x => x.Key.Schema == schemaId.Name).OrderBy(x => x.Key.Name))
         {
@@ -66,37 +73,11 @@ public partial class MyDownloadSchema(
             s_logWritingObject(_logger, "table", objectKey, fpath);
             CreateTable stmt = table.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, subFormatContext);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            fout.WriteLine($"CREATE TABLE {stmt.Name.ToSql()}");
-            fout.WriteLine("(");
-            int i = 0;
-            foreach (StatementColumn col in stmt.Columns)
-            {
-                fout.Write($"    {col.ToSql()}");
-                if (i < stmt.Columns.Count - 1 || stmt.Constraints.Count > 0)
-                {
-                    fout.WriteLine(",");
-                }
-                else
-                {
-                    fout.WriteLine();
-                }
-                i++;
-            }
-            fout.WriteLine("    " + stmt.Constraints.ToSqlDelimited(",\n    "));
-            fout.WriteLine(")");
-            if (stmt.TableOptions.Count > 0)
-            {
-                fout.WriteLine($" {stmt.TableOptions.ToSqlDelimited(" ")}");
-            }
-
-            fout.WriteLine(";");
-            fout.WriteLine();
+            WriteStatement(fpath, stmt, formatter);
         }
     }
 
-    private void WriteTriggers(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
+    private void WriteTriggers(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Triggers");
         _fileWriter.CreateDirectory(dirPath);
@@ -106,25 +87,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "trigger", objectKey, fpath);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            CreateTrigger stmt = trigger.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
-            fout.WriteLine("DELIMITER //");
-            fout.WriteLine();
-
-            fout.WriteLine("CREATE");
-            fout.WriteLine($"    {trigger.Definer.ToSql()}");
-            fout.WriteLine($"TRIGGER {stmt.Name.ToSql()}");
-            fout.WriteLine($"    {stmt.TriggerTime.ToSql()} {stmt.Events[0].ToSql()}");
-            fout.WriteLine($"    ON {stmt.TableName.ToSql()}");
-            fout.WriteLine("FOR EACH ROW");
-            fout.WriteLine(trigger.RawBodyText!.TrimStart() + "//");
-            fout.WriteLine();
-            fout.WriteLine("DELIMITER ;");
+            CreateTrigger stmt = trigger.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
+            WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteFunctions(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
+    private void WriteFunctions(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Functions");
         _fileWriter.CreateDirectory(dirPath);
@@ -134,30 +102,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "function", objectKey, fpath);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            CreateFunction stmt = function.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
-            string? aggregate = function.Aggregate ? "AGGREGATE " : null;
-
-            fout.WriteLine("DELIMITER //");
-            fout.WriteLine();
-
-            fout.WriteLine("CREATE");
-            fout.WriteLine($"    {function.Definer.ToSql()}");
-            fout.WriteLine($"{aggregate}FUNCTION {stmt.Name.ToSql()} ({stmt.Parameters.ToSqlDelimited()})");
-            fout.WriteLine($"    RETURNS {stmt.ReturnType!.ToSql()}");
-            if (stmt.MyCharacteristic != null)
-            {
-                fout.WriteLine($"    {stmt.MyCharacteristic.ToSql()}");
-            }
-            fout.WriteLine(function.RawBodyText!.TrimStart() + "//");
-
-            fout.WriteLine();
-            fout.WriteLine("DELIMITER ;");
+            CreateFunction stmt = function.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
+            WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteProcedures(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
+    private void WriteProcedures(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Procedures");
         _fileWriter.CreateDirectory(dirPath);
@@ -167,28 +117,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "procedure", objectKey, fpath);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            CreateProcedure stmt = procedure.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
-
-            fout.WriteLine("DELIMITER //");
-            fout.WriteLine();
-
-            fout.WriteLine("CREATE");
-            fout.WriteLine($"    {procedure.Definer.ToSql()}");
-            fout.WriteLine($"PROCEDURE {stmt.Name.ToSql()} ({stmt.Parameters.ToSqlDelimited()})");
-            if (stmt.MyCharacteristic != null)
-            {
-                fout.WriteLine($"    {stmt.MyCharacteristic.ToSql()}");
-            }
-            fout.WriteLine(procedure.RawBodyText!.TrimStart() + "//");
-
-            fout.WriteLine();
-            fout.WriteLine("DELIMITER ;");
+            CreateProcedure stmt = procedure.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
+            WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteViews(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
+    private void WriteViews(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Views");
         _fileWriter.CreateDirectory(dirPath);
@@ -198,23 +132,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "view", objectKey, fpath);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            CreateView stmt = view.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
-            fout.WriteLine("CREATE");
-            if (view.Algorithm != null)
-            {
-                fout.WriteLine($"    ALGORITHM = {view.Algorithm.ToSql()}");
-            }
-            fout.WriteLine($"    {view.Definer.ToSql()}");
-            fout.WriteLine($"    SQL SECURITY {view.SecurityContext.ToSql()}");
-            fout.WriteLine($"VIEW {stmt.Name.ToSql()}");
-            fout.WriteLine("AS");
-            fout.WriteLine($"{view.Body.ToSql()};");
+            CreateView stmt = view.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
+            WriteStatement(fpath, stmt, formatter);
         }
     }
 
-    private void WriteEvents(string rootDir, MyDefinition definition, SchemaIdentifier schemaId)
+    private void WriteEvents(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Events");
         _fileWriter.CreateDirectory(dirPath);
@@ -224,29 +147,19 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "event", objectKey, fpath);
 
-            using TextWriter fout = _fileWriter.GetFileStreamWriter(fpath);
-
-            CreateEvent stmt = evt.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
-
-            fout.WriteLine("DELIMITER //");
-            fout.WriteLine();
-
-            fout.WriteLine("CREATE");
-            fout.WriteLine($"    {evt.Definer.ToSql()}");
-            fout.WriteLine($"EVENT {stmt.Name.ToSql()}");
-            fout.WriteLine($"    {stmt.Schedule.ToSql()}");
-            fout.WriteLine($"    ON COMPLETION {(evt.OnCompletionPreserve ? "PRESERVE" : "NOT PRESERVE")}");
-            fout.WriteLine($"    {evt.EventEnabledStatus.ToSql()}");
-            if (evt.Comment != null)
-            {
-                fout.WriteLine($"    COMMENT {evt.Comment.ToSql()}");
-            }
-            fout.WriteLine("DO");
-            fout.WriteLine(evt.RawBodyText + "//");
-
-            fout.WriteLine();
-            fout.WriteLine("DELIMITER ;");
+            CreateEvent stmt = evt.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
+            WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
+    }
+
+    private void WriteStatement(string path, Statement statement, Formatter formatter, bool useDelimiter = false)
+    {
+        string sql = formatter.GetFormatted(statement);
+        if (useDelimiter)
+        {
+            sql = $"DELIMITER //{Environment.NewLine}{Environment.NewLine}{sql[..^1]}//{Environment.NewLine}{Environment.NewLine}DELIMITER ;";
+        }
+        _fileWriter.WriteTextToFile(path, sql + Environment.NewLine, FileExistsAction.Overwrite);
     }
 
     #region Log Delegates

@@ -44,7 +44,7 @@ public record PgStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
             isTriggerFunction);
     }
 
-    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd }
             or PgRoutineBody.StatementBody { UseAsBeforeBody: true };

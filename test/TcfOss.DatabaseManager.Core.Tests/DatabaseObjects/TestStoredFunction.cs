@@ -10,7 +10,7 @@ namespace TcfOss.DatabaseManager.Core.Tests.DatabaseObjects;
 public record TestStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParameter> Parameters, FunctionReturn ReturnType, Statement Body)
     : StoredFunction<RoutineParameter>(Name, Parameters, ReturnType, Body)
 {
-    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateFunction(Name.ToObjectName(includeSchema ? 2 : 1), [.. Parameters.Select(parameter => parameter.ToStatementParameter())], ReturnType.ToStatementReturn(), Body)
         {

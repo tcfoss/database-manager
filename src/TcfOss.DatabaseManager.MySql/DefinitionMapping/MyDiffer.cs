@@ -646,7 +646,7 @@ public partial class MyDiffer
                 results.Add(new DefinitionAlterStatement(
                     DefinitionAlterPhase.CreateTrigger,
                     map.End.Name.Schema,
-                    map.End.ToCreateStatement(_includeSchema),
+                    map.End.ToCreateStatement(_includeSchema, _manager),
                     Comment: $"Create trigger {map.End.Name}"
                 ));
             }
@@ -668,7 +668,7 @@ public partial class MyDiffer
             }
             if (map.End != null)
             {
-                results.Add(new DefinitionAlterStatement(DefinitionAlterPhase.CreateEvent, map.End.Name.Schema, map.End.ToCreateStatement(_includeSchema)));
+                results.Add(new DefinitionAlterStatement(DefinitionAlterPhase.CreateEvent, map.End.Name.Schema, map.End.ToCreateStatement(_includeSchema, _manager)));
             }
         }
 

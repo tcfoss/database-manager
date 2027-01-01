@@ -138,8 +138,8 @@ public class PgWholeDefinitionTests : PgDefinitionBuildingTestsBase
         PgStoredFunction function = Assert.Single(definition.Functions.Values);
         PgStoredProcedure procedure = Assert.Single(definition.Procedures.Values);
 
-        CreateFunction emittedFunction = function.ToCreateStatement(true);
-        CreateProcedure emittedProcedure = procedure.ToCreateStatement(true);
+        CreateFunction emittedFunction = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure emittedProcedure = procedure.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
 
         Assert.True(emittedFunction.UseAsBeforeBody);
         Assert.True(emittedProcedure.UseAsBeforeBody);

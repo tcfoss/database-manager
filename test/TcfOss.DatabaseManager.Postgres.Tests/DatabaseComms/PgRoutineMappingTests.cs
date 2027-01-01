@@ -90,7 +90,7 @@ public class PgRoutineMappingTests(PgContextFixture fixture) : IClassFixture<PgC
 
         Assert.NotNull(function.Parameters[1].DefaultExpression);
         Assert.True(function.Options?.Leakproof);
-        string sql = function.ToCreateStatement(includeSchema: true).ToSql();
+        string sql = function.ToCreateStatement(includeSchema: true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.Contains("LEAKPROOF", sql, StringComparison.Ordinal);
         var parser = new PgParser();
         CreateFunction parsed = Assert.IsType<CreateFunction>(

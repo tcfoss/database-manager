@@ -1,8 +1,8 @@
 using Npgsql;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Postgres.Configuration;
-using static TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog;
+using TcfOss.DatabaseManager.Core.Configuration;
+using static TcfOss.DatabaseManager.Core.Configuration.PgOperatorClassCatalog;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 

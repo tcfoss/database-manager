@@ -14,7 +14,7 @@ public class PgDatabaseObjectTests : PgDefinitionBuildingTestsBase
     {
         var shell = new PgCustomType.Shell(ObjectIdentifier.FromStrings("catalog", "app", "pending"));
 
-        Assert.Equal(expectedName, shell.ToCreateStatement(includeSchema).Name.ToSql());
+        Assert.Equal(expectedName, shell.ToCreateStatement(includeSchema, PgTestConfig.GetDifferFormatManager()).Name.ToSql());
     }
 
     [Fact]

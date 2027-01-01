@@ -44,7 +44,7 @@ public abstract record StoredFunction<TParam>(
         return HashCode.Combine(Name, Parameters, ReturnType, NormalizedBody ?? Body);
     }
 
-    public abstract CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
+    public abstract CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager manager);
 
     public virtual IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {

@@ -177,6 +177,18 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
 
             return new StatementColumn.PgPartitionOverride(typedStatementColumn.Name, options);
         });
+        Identifier? accessMethod = AccessMethod;
+        Identifier? tablespace = Tablespace;
+        PgTable? parent = manager.ParentTable as PgTable;
+        if (omitModifiersIfDefault && manager.PgServerDefaults is { } defaults
+            && (PartitionOf == null || parent != null && parent.Name == PartitionOf.Parent))
+        {
+            bool partitioned = PartitionBy != null;
+            accessMethod = PgStorageDefaults.OmitIfDefault(accessMethod,
+                PgStorageDefaults.GetTableAccessMethod(defaults, partitioned, parent: PartitionOf == null ? null : parent));
+            tablespace = PgStorageDefaults.OmitIfDefault(tablespace,
+                PgStorageDefaults.GetTableTablespace(defaults, partitioned, parent: PartitionOf == null ? null : parent));
+        }
         return new CreateTable(Name.ToObjectName(includeSchema ? 2 : 1), columns, constraints)
         {
             PgOptions = Unlogged || PartitionBy != null || PartitionOf != null || AccessMethod != null || Tablespace != null
@@ -184,8 +196,8 @@ public record PgTable(ObjectIdentifier Name, SqlValueList<PgColumn> Columns) : I
                 {
                     PartitionBy = PartitionBy?.ToStatementPartitionBy(),
                     PartitionOf = PartitionOf?.ToStatementPartitionOf(includeSchema),
-                    AccessMethod = AccessMethod,
-                    Tablespace = Tablespace
+                    AccessMethod = accessMethod,
+                    Tablespace = tablespace
                 }
                 : null
         };

@@ -48,7 +48,7 @@ public record PgTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Trigger
             ForEachType, ConstraintOptions, OldTransitionTable, NewTransitionTable, NormalizedWhen ?? When);
     }
 
-    public CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         SqlValueList<PgTriggerTransitionRelation> relations = [];
         if (OldTransitionTable != null)

@@ -13,14 +13,15 @@ public static class PgTestConfig
 {
     public static Identifier DefaultOwner => new("postgres", QuoteStyle.None);
 
-    public static DifferFormatManager GetDifferFormatManager()
+    public static DifferFormatManager GetDifferFormatManager(bool omitModifiersIfDefault = false, bool includeServerDefaults = false)
     {
         var config = GetTestConfig();
         return new DifferFormatManager
         {
             QuoteStyle = config.QuoteStyle,
             AttributeDefaults = config.AttributeDefaults,
-            Formatting = new DifferFormattingSettings { OmitModifiersIfDefault = false }
+            Formatting = new DifferFormattingSettings { OmitModifiersIfDefault = omitModifiersIfDefault },
+            PgServerDefaults = includeServerDefaults ? config.ServerDefaults : null
         };
     }
 
