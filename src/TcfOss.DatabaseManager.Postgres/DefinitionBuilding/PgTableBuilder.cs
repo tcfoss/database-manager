@@ -13,10 +13,8 @@ using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
 using TcfOss.DatabaseManager.Core.Statements.LabelAttributes;
 using TcfOss.DatabaseManager.Postgres.BuiltIn;
-using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
-// using static TcfOss.DatabaseManager.Postgres.DefinitionBuilding.PgIndexNormalizer;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 

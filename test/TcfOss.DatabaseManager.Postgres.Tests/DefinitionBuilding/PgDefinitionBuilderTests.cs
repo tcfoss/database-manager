@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using TcfOss.DatabaseManager.Core;
 using TcfOss.DatabaseManager.Core.BuiltIn;
 using TcfOss.DatabaseManager.Core.Common;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Core.DatabaseObjects;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Attributes;
 using TcfOss.DatabaseManager.Core.DatabaseObjects.Components;
@@ -1353,7 +1354,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         FunctionReturn element = function.ReturnType is FunctionReturn.SetOf set ? set.ReturnType : function.ReturnType;
         Assert.IsType<FunctionReturn.PseudoType>(element);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 1);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 1);
         PgStoredFunction rebuiltFunction = Assert.Single(rebuilt.ToDefinition().Functions).Value;
 
         Assert.Equal(function.Parameters, rebuiltFunction.Parameters);
@@ -1394,7 +1395,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(originalSql, funcStatement.ToSql());
 
         Assert.IsType<DataTypeReference.PgTypeOf>(Assert.IsType<StatementFunctionReturn.DataTypeReturn>(funcStatement.ReturnType).DataType);
-        string generatedSql = function.ToCreateStatement(true).ToSql();
+        string generatedSql = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.DoesNotContain("%TYPE", generatedSql);
 
         var rebuilt = CreateBuilder();
@@ -1713,7 +1714,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(isSet, function.ReturnType is FunctionReturn.SetOf);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 1);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 1);
         PgStoredFunction rebuiltFunction = Assert.Single(rebuilt.ToDefinition().Functions).Value;
         Assert.Equal(function.Parameters, rebuiltFunction.Parameters);
         Assert.Equal(function.ReturnType, rebuiltFunction.ReturnType);
@@ -1757,7 +1758,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(PgPseudoType.Parse(typeName), Assert.IsType<PgDataType.PseudoType>(parameter.DataType).Type);
         Assert.Equal(PgPseudoType.Parse(elementType), Assert.IsType<PgDataType.PseudoType>(parameter.VariadicElementType).Type);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 1);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 1);
 
         Assert.Equal(function.Parameters, Assert.Single(rebuilt.ToDefinition().Functions).Value.Parameters);
     }
@@ -1853,7 +1854,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredFunction comparison = Build(Declaration(second));
         RoutineParameter.Postgres parameter = Assert.Single(original.Parameters);
         RoutineParameter.Postgres other = Assert.Single(comparison.Parameters);
-        string emitted = original.ToCreateStatement(true).ToSql();
+        string emitted = original.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
 
         Assert.Equal(equivalent, parameter.Equals(other));
         if (equivalent)
@@ -1974,8 +1975,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         StoredFunction<RoutineParameter.Postgres> function = Assert.Single(original.Functions).Value;
         StoredProcedure<RoutineParameter.Postgres> procedure = Assert.Single(original.Procedures).Value;
 
-        CreateFunction functionStatement = function.ToCreateStatement(includeSchema);
-        CreateProcedure procedureStatement = procedure.ToCreateStatement(includeSchema);
+        CreateFunction functionStatement = function.ToCreateStatement(includeSchema, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure procedureStatement = procedure.ToCreateStatement(includeSchema, PgTestConfig.GetDifferFormatManager());
 
         Assert.Equal(includeSchema ? 2 : 1, functionStatement.Name.Values.Count);
         Assert.Equal(includeSchema ? 2 : 1, procedureStatement.Name.Values.Count);
@@ -2014,7 +2015,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var statements = new List<Statement> { tableStatement };
         foreach (PgCustomType type in original.CustomTypes.Values)
         {
-            Statement statement = type.ToCreateStatement(includeSchema, null!);
+            Statement statement = type.ToCreateStatement(includeSchema, PgTestConfig.GetDifferFormatManager());
             Assert.Equal(ObjectType.Type, type.ObjectType);
             Assert.Equal(includeSchema ? 2 : 1, Assert.IsType<ICreateStatement>(statement, exactMatch: false).Name.Values.Count);
             statements.Add(statement);
@@ -2040,8 +2041,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredFunction function = Assert.Single(definition.Functions).Value;
         PgStoredProcedure procedure = Assert.Single(definition.Procedures).Value;
 
-        CreateFunction functionStatement = function.ToCreateStatement(true);
-        CreateProcedure procedureStatement = procedure.ToCreateStatement(true);
+        CreateFunction functionStatement = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure procedureStatement = procedure.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
 
         Assert.Null(functionStatement.CreateOrLabel);
         Assert.Null(procedureStatement.CreateOrLabel);
@@ -2052,21 +2053,21 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var plainBuilder = CreateBuilder();
         plainBuilder.ProcessStatements(ParseStatements("CREATE FUNCTION Echo() RETURNS INT RETURN 1; CREATE PROCEDURE save() BEGIN ATOMIC SELECT 1; END"), GetSchema(), 0);
         PgDefinition plain = plainBuilder.ToDefinition();
-        Assert.Equal(Assert.Single(plain.Functions).Value.ToCreateStatement(true).ToSql(), functionStatement.ToSql());
-        Assert.Equal(Assert.Single(plain.Procedures).Value.ToCreateStatement(true).ToSql(), procedureStatement.ToSql());
+        Assert.Equal(Assert.Single(plain.Functions).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql(), functionStatement.ToSql());
+        Assert.Equal(Assert.Single(plain.Procedures).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql(), procedureStatement.ToSql());
         var functionWithRawBody = function with { RawBodyText = "RETURN 1 /* raw body */" };
         var procedureWithRawBody = procedure with { RawBodyText = "SELECT 1 /* raw body */" };
         Assert.Equal(function, functionWithRawBody);
         Assert.Equal(function.GetHashCode(), functionWithRawBody.GetHashCode());
         Assert.Equal(procedure, procedureWithRawBody);
         Assert.Equal(procedure.GetHashCode(), procedureWithRawBody.GetHashCode());
-        Assert.Equal(functionWithRawBody.RawBodyText, functionWithRawBody.ToCreateStatement(true).Meta.RawText);
-        Assert.Equal(procedureWithRawBody.RawBodyText, procedureWithRawBody.ToCreateStatement(true).Meta.RawText);
+        Assert.Equal(functionWithRawBody.RawBodyText, functionWithRawBody.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).Meta.RawText);
+        Assert.Equal(procedureWithRawBody.RawBodyText, procedureWithRawBody.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).Meta.RawText);
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements($"{functionStatement.ToSql()}; {procedureStatement.ToSql()}"), GetSchema(), 1);
         PgDefinition result = rebuilt.ToDefinition();
-        Assert.Equal(functionStatement.ToSql(), Assert.Single(result.Functions).Value.ToCreateStatement(true).ToSql());
-        Assert.Equal(procedureStatement.ToSql(), Assert.Single(result.Procedures).Value.ToCreateStatement(true).ToSql());
+        Assert.Equal(functionStatement.ToSql(), Assert.Single(result.Functions).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
+        Assert.Equal(procedureStatement.ToSql(), Assert.Single(result.Procedures).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
     }
 
     [Theory]
@@ -2096,7 +2097,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredFunction function = Assert.Single(builder.ToDefinition().Functions).Value;
         Assert.NotNull(function.Options);
         Assert.Equal(language, function.Options.Language.Name);
-        CreateFunction generated = function.ToCreateStatement(true);
+        CreateFunction generated = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
         Assert.Equal(function.Options.ToStatementOptions(), generated.PgOptionsBeforeBody);
         Assert.NotNull(generated.PgOptionsAfterBody);
         Assert.Empty(generated.PgOptionsAfterBody);
@@ -2121,7 +2122,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         builder.ProcessStatements([parsed], GetSchema(), 0);
         PgStoredProcedure procedure = Assert.Single(builder.ToDefinition().Procedures).Value;
         Assert.NotNull(procedure.Options);
-        CreateProcedure generated = procedure.ToCreateStatement(true);
+        CreateProcedure generated = procedure.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
         Assert.Equal(procedure.Options.ToStatementOptions(), generated.PgOptionsBeforeBody);
         Assert.NotNull(generated.PgOptionsAfterBody);
         Assert.Empty(generated.PgOptionsAfterBody);
@@ -2133,10 +2134,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         string rawTail = SourceManager.GetText(sql, parsed.RoutineTailMeta)!;
         var withRaw = procedure with { RawBodyText = rawTail };
-        string rawSql = withRaw.ToCreateStatement(true).ToSql(new WriteOptions { PreferRawText = true });
+        string rawSql = withRaw.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql(new WriteOptions { PreferRawText = true });
         Assert.EndsWith(tail, rawSql);
         Assert.Equal(1, rawSql.Split("LANGUAGE", StringSplitOptions.None).Length - 1);
-        Assert.Equal(generated.ToSql(), withRaw.ToCreateStatement(true).ToSql(new WriteOptions { PreferRawText = false }));
+        Assert.Equal(generated.ToSql(), withRaw.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql(new WriteOptions { PreferRawText = false }));
     }
 
     [Theory]
@@ -2170,7 +2171,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredProcedure procedure = Assert.Single(builder.ToDefinition().Procedures).Value;
         Assert.Null(procedure.Options);
         Assert.Same(statement.Body, procedure.Body);
-        CreateProcedure generatedProcedure = procedure.ToCreateStatement(true);
+        CreateProcedure generatedProcedure = procedure.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
         Assert.Null(generatedProcedure.PgOptionsBeforeBody);
         Assert.Empty(generatedProcedure.PgOptionsAfterBody!);
         Assert.Same(statement.Body, generatedProcedure.Body);
@@ -2188,7 +2189,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgStoredFunction definition = Assert.Single(functionBuilder.ToDefinition().Functions).Value;
         Assert.Null(definition.Options);
         Assert.Same(function.Body, definition.Body);
-        CreateFunction generatedFunction = definition.ToCreateStatement(true);
+        CreateFunction generatedFunction = definition.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
         Assert.Null(generatedFunction.PgOptionsBeforeBody);
         Assert.Empty(generatedFunction.PgOptionsAfterBody!);
         Assert.Same(function.Body, generatedFunction.Body);
@@ -2222,8 +2223,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         builder.ProcessStatements([function, procedure], GetSchema(), 0);
         PgDefinition definition = builder.ToDefinition();
 
-        CreateFunction generatedFunction = Assert.Single(definition.Functions).Value.ToCreateStatement(true);
-        CreateProcedure generatedProcedure = Assert.Single(definition.Procedures).Value.ToCreateStatement(true);
+        CreateFunction generatedFunction = Assert.Single(definition.Functions).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure generatedProcedure = Assert.Single(definition.Procedures).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
 
         Assert.Equal(body, generatedFunction.Body);
         Assert.Equal(quoted ? true : null, generatedFunction.PgQuoteBody);
@@ -2273,7 +2274,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(rows > 0, function.Options.ToStatementOptions().OfType<PgStatementRoutineOption.Rows>().Any());
 
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 1);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 1);
         Assert.Equal(function, Assert.Single(rebuilt.ToDefinition().Functions).Value);
     }
 
@@ -2294,8 +2295,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             UseAsBeforeBody = useAsBeforeBody
         };
 
-        CreateFunction function = (Assert.Single(definition.Functions).Value with { Body = body }).ToCreateStatement(true);
-        CreateProcedure procedure = (Assert.Single(definition.Procedures).Value with { Body = body }).ToCreateStatement(true);
+        CreateFunction function = (Assert.Single(definition.Functions).Value with { Body = body }).ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure procedure = (Assert.Single(definition.Procedures).Value with { Body = body }).ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
 
         Assert.Equal(useAsBeforeBody ? true : null, function.PgQuoteBody);
         Assert.Equal(useAsBeforeBody, function.UseAsBeforeBody);
@@ -2303,8 +2304,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(useAsBeforeBody, procedure.UseAsBeforeBody);
 
         var literal = new PgRoutineBody.Literal("'opaque'", new Identifier("plpgsql")) { UseAsBeforeBody = useAsBeforeBody };
-        CreateFunction literalFunction = (Assert.Single(definition.Functions).Value with { Body = literal }).ToCreateStatement(true);
-        CreateProcedure literalProcedure = (Assert.Single(definition.Procedures).Value with { Body = literal }).ToCreateStatement(true);
+        CreateFunction literalFunction = (Assert.Single(definition.Functions).Value with { Body = literal }).ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
+        CreateProcedure literalProcedure = (Assert.Single(definition.Procedures).Value with { Body = literal }).ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
 
         Assert.Null(literalFunction.PgQuoteBody);
         Assert.Equal(useAsBeforeBody, literalFunction.UseAsBeforeBody);
@@ -2333,7 +2334,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var plainBuilder = CreateBuilder();
         plainBuilder.ProcessStatements(ParseStatements("CREATE FUNCTION f() RETURNS SETOF INT LANGUAGE sql IMMUTABLE STRICT LEAKPROOF SECURITY DEFINER PARALLEL SAFE COST 2.5 ROWS 7 SET app.mode TO 'x' AS $$body$$"), GetSchema(), 0);
         Assert.Equal(Assert.Single(plainBuilder.ToDefinition().Functions).Value, function);
-        string sql = function.ToCreateStatement(true).ToSql();
+        string sql = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.DoesNotContain("EXTERNAL", sql);
         Assert.Contains("SET app.mode TO 'x'", sql);
         Assert.DoesNotContain("RETURNS NULL ON NULL INPUT", sql);
@@ -2384,7 +2385,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             setting => Assert.Equal("SET app.mode TO 'x'", setting.ToSql()),
             setting => Assert.Equal("SET app.limit TO 2", setting.ToSql()));
 
-        string sql = procedure.ToCreateStatement(true).ToSql();
+        string sql = procedure.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
 
         Assert.Contains("SET app.mode TO 'x' SET app.limit TO 2", sql);
         var rebuilt = CreateBuilder();
@@ -2742,8 +2743,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("label", Assert.IsType<PgDataType.Custom>(Assert.IsType<PgDataType.Array>(table.Columns[2].DataType).ElementType).Name.Name);
         PgStoredFunction function = Assert.Single(definition.Functions).Value;
         Assert.Equal("labels", Assert.IsType<PgDataType.Custom>(Assert.IsType<PgDataType.Array>(Assert.IsType<FunctionReturn.DataTypeReturn>(function.ReturnType).DataType).ElementType).Name.Name);
-        var statements = new List<Statement> { table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()), function.ToCreateStatement(true), Assert.Single(definition.Procedures).Value.ToCreateStatement(true) };
-        statements.AddRange(definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true)));
+        var statements = new List<Statement> { table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()), function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()), Assert.Single(definition.Procedures).Value.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()) };
+        statements.AddRange(definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager())));
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", statements.Select(statement => statement.ToSql()))), GetSchema(), 1);
         PgDefinition result = rebuilt.ToDefinition();
@@ -3728,7 +3729,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         PgStoredFunction function = Assert.Single(builder.ToDefinition().Functions).Value;
         Assert.IsType(expectedType, function.ReturnType);
-        CreateFunction statement = function.ToCreateStatement(true);
+        CreateFunction statement = function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager());
         Assert.Equal(function.ReturnType.ToStatementReturn(), statement.ReturnType);
         Assert.Equal(statement.ReturnType!.ToSql(), function.ReturnType.ToSql());
         Assert.Equal("opaque body", Assert.IsType<RoutineBodyLiteral>(function.Body).Value);
@@ -3942,9 +3943,9 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             TriggerTime.After, [new TriggerEvent.Insert()], ObjectIdentifier.FromStrings("catalog", "app", "audit_fn"), ["named", "1", "it's ok"]);
 
         Assert.Equal("CREATE TRIGGER audit AFTER INSERT ON app.items FOR EACH STATEMENT EXECUTE FUNCTION app.audit_fn('named', '1', 'it''s ok')",
-            trigger.ToCreateStatement(true).ToSql());
+            trigger.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
         Assert.Equal("CREATE TRIGGER audit AFTER INSERT ON items FOR EACH STATEMENT EXECUTE FUNCTION audit_fn('named', '1', 'it''s ok')",
-            trigger.ToCreateStatement(false).ToSql());
+            trigger.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ToSql());
         Assert.Equal(trigger, Serialization.FromJson<PgTrigger>(Serialization.ToJson(trigger)));
     }
 
@@ -3962,7 +3963,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(TriggerForEachType.Statement, trigger.ForEachType);
         Assert.Equal(["named", "Quoted", "1", "1.5", "it's ok"], trigger.Arguments);
         Assert.Null(trigger.ConstraintOptions);
-        var body = Assert.IsType<PgTriggerExecute>(trigger.ToCreateStatement(true).Body);
+        var body = Assert.IsType<PgTriggerExecute>(trigger.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).Body);
         Assert.False(body.UseProcedure);
     }
 
@@ -4100,7 +4101,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         PgTrigger trigger = Assert.Single(Assert.Single(builder.ToDefinition().Triggers.Values).Values);
 
         var reloaded = CreateBuilder();
-        reloaded.ProcessStatements(ParseStatements(declarations + trigger.ToCreateStatement(true).ToSql()), GetSchema(), 0);
+        reloaded.ProcessStatements(ParseStatements(declarations + trigger.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 0);
 
         Assert.Equal(trigger, Assert.Single(Assert.Single(reloaded.ToDefinition().Triggers.Values).Values));
     }
@@ -4130,7 +4131,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(view.Name, Assert.IsType<PgCommentTarget.Trigger>(Assert.Single(definition.Comments).Key).Table);
 
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements($"{declarations}\n{trigger.ToCreateStatement(true).ToSql()}"), GetSchema(), 1);
+        rebuilt.ProcessStatements(ParseStatements($"{declarations}\n{trigger.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()}"), GetSchema(), 1);
         Assert.Equal(definition.Triggers, rebuilt.ToDefinition().Triggers);
     }
 
@@ -4149,7 +4150,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(nested, fallback);
         Assert.Equal(nested.GetHashCode(), fallback.GetHashCode());
         Assert.NotEqual(bare, different);
-        Assert.Contains("(\"new\".\"id\") > 0", nested.ToCreateStatement(true).ToSql());
+        Assert.Contains("(\"new\".\"id\") > 0", nested.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
 
         static PgTrigger BuildTrigger(string condition)
         {
@@ -4461,7 +4462,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var original = new PgTrigger(ObjectIdentifier.FromStrings("catalog", "public", "audit"), table,
             TriggerTime.After, [new TriggerEvent.Insert()], ObjectIdentifier.FromStrings("catalog", "public", "audit_fn"), [.. arguments]);
         var builder = CreateBuilder();
-        var statements = ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'; " + original.ToCreateStatement(true).ToSql());
+        var statements = ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'; " + original.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
 
         builder.ProcessStatements(statements, GetSchema(), 0);
 
@@ -4559,7 +4560,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal([expected], trigger.Arguments);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'; " + trigger.ToCreateStatement(includeSchema: true).ToSql()), GetSchema(), 0);
+        rebuilt.ProcessStatements(ParseStatements("CREATE TABLE items (id INT); CREATE FUNCTION audit_fn() RETURNS trigger LANGUAGE plpgsql AS 'opaque'; " + trigger.ToCreateStatement(includeSchema: true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 0);
         Assert.Equal(trigger.Arguments, Assert.Single(Assert.Single(rebuilt.ToDefinition().Triggers.Values).Values).Arguments);
     }
 
@@ -4586,10 +4587,10 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
             ? hasFrom ? ["public.items", "public.parent", "public.audit_fn"] : ["public.items", "public.audit_fn"]
             : [];
         Assert.Equal(hasWhen && includeReferences ? [.. expected, "util.allowed"] : expected, references.Select(reference => reference.Name.ToSql()));
-        Assert.Equal(expected, trigger.ToCreateStatement(true).GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>().Select(reference => reference.Name.ToSql()));
+        Assert.Equal(expected, trigger.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>().Select(reference => reference.Name.ToSql()));
         if (hasFrom)
         {
-            Assert.Equal("parent", trigger.ToCreateStatement(false).PgOptions!.ConstraintOptions!.FromTable!.ToSql());
+            Assert.Equal("parent", trigger.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).PgOptions!.ConstraintOptions!.FromTable!.ToSql());
         }
     }
 
@@ -5138,7 +5139,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(expectedCost, function.Options.Cost);
         Assert.Equal(expectedRows, function.Options.Rows);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 0);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 0);
         Assert.Equal(function, Assert.Single(rebuilt.ToDefinition().Functions).Value);
     }
 
@@ -5487,7 +5488,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(expectedName, Assert.IsType<PgDomainConstraint.Check>(Assert.Single(domain.Constraints)).Name!.Name);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(domain.ToCreateStatement(true).ToSql()), GetSchema(), 58);
+        rebuilt.ProcessStatements(ParseStatements(domain.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 58);
         Assert.Equal(domain, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
 
@@ -5591,7 +5592,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.True(foreignKey.Options.InitiallyDeferred);
         Assert.All(table.Checks.Values, check => Assert.True(check.Options.NoInherit));
         var rebuilt = CreateBuilder();
-        IEnumerable<Statement> statements = definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true))
+        IEnumerable<Statement> statements = definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()))
             .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager())));
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", statements.Select(statement => statement.ToSql()))), GetSchema(), 62);
         PgDefinition roundTrip = rebuilt.ToDefinition();
@@ -7198,12 +7199,12 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.IsType(expectedType, type);
         Assert.Equal("widget", type.Name.Name);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 92);
+        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 92);
         AddSupportFunctions(rebuilt, definition);
         PgCustomType roundTripped = Assert.Single(rebuilt.ToDefinition().CustomTypes.Values);
         Assert.Equal(type, roundTripped);
         Assert.Equal(type.GetHashCode(), roundTripped.GetHashCode());
-        Assert.StartsWith("CREATE TYPE \"widget\"", type.ToCreateStatement(false).ToSql());
+        Assert.StartsWith("CREATE TYPE \"widget\"", type.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ToSql());
     }
 
     [Fact]
@@ -7235,7 +7236,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("\"app\".\"spans\"", range.MultirangeTypeName?.ToSql());
         Assert.Equal(range.Name, Assert.IsType<PgDataType.Custom>(Assert.Single(Assert.Single(definition.Tables.Values).Columns).DataType).Name);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql()))), GetSchema(), 94);
+        rebuilt.ProcessStatements(ParseStatements(string.Join("; ", definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()))), GetSchema(), 94);
         AddSupportFunctions(rebuilt, definition);
         Assert.Equal(definition.CustomTypes, rebuilt.ToDefinition().CustomTypes);
     }
@@ -7317,7 +7318,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(";", options.Delimiter);
         Assert.True(options.Collatable);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 98);
+        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 98);
         AddSupportFunctions(rebuilt, definition);
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
@@ -7468,7 +7469,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(equivalent, type);
         Assert.Equal(equivalent.GetHashCode(), type.GetHashCode());
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 102);
+        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 102);
         AddBaseTypeIo(rebuilt, "widget", "app.read", "app.write");
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
     }
@@ -7484,7 +7485,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         var type = Assert.IsType<PgCustomType.Base>(Assert.Single(builder.ToDefinition().CustomTypes.Values));
         Assert.Equal("a''b", type.Options.Default);
         Assert.Equal("'", type.Options.Delimiter);
-        string sql = type.ToCreateStatement(true).ToSql();
+        string sql = type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.Contains("DEFAULT = 'a''''b'", sql);
         Assert.Contains("DELIMITER = ''''", sql);
 
@@ -7510,7 +7511,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Contains("0x10", domain.Default!.ToSql());
         Assert.Contains("000", Assert.IsType<PgDomainConstraint.Check>(Assert.Single(domain.Constraints)).Expression.ToSql());
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(domain.ToCreateStatement(true).ToSql()), GetSchema(), 102);
+        rebuilt.ProcessStatements(ParseStatements(domain.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 102);
         Assert.Equal(domain, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
         Assert.NotEqual(domain, domain with { BaseType = new DataType.Text() });
         Assert.NotEqual(domain, equivalent with { NormalizedDefault = ParseExpression("17") });
@@ -7670,7 +7671,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.True(Assert.IsType<PgDataType.PgTimestamp>(Assert.IsType<PgDataType.Array>(table.Columns[1].DataType).ElementType).WithTimeZone);
         Assert.IsType<PgDataType.Array>(Assert.Single(Assert.Single(definition.Procedures.Values).Parameters).DataType);
 
-        IEnumerable<Statement> emitted = definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true))
+        IEnumerable<Statement> emitted = definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()))
             .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager())));
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ", emitted.Select(statement => statement.ToSql()))), GetSchema(), 114);
@@ -7905,7 +7906,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(
-            type.ToCreateStatement(true).ToSql() + "; " + table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()),
+            type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql() + "; " + table.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()),
             GetSchema(), 126);
         AddSupportFunctions(rebuilt, definition);
         PgDefinition roundTrip = rebuilt.ToDefinition();
@@ -8053,7 +8054,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(input, Assert.Single(target.ArgumentTypes));
 
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 140);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 140);
         PgStoredFunction roundTrip = Assert.Single(rebuilt.ToDefinition().Functions.Values);
         Assert.Equal(function.Parameters, roundTrip.Parameters);
         Assert.Equal(function.ReturnType, roundTrip.ReturnType);
@@ -8079,7 +8080,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         Assert.Equal(PgPseudoType.Parse(resultType), Assert.IsType<FunctionReturn.PseudoType>(function.ReturnType).Type);
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 142);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 142);
         PgStoredFunction roundTrip = Assert.Single(rebuilt.ToDefinition().Functions.Values);
         Assert.Equal(function.Parameters, roundTrip.Parameters);
         Assert.Equal(function.ReturnType, roundTrip.ReturnType);
@@ -8112,8 +8113,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
-            definition.Functions.Values.Select(item => item.ToCreateStatement(true).ToSql())
-                .Concat(definition.Procedures.Values.Select(item => item.ToCreateStatement(true).ToSql())))), GetSchema(), 144);
+            definition.Functions.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())
+                .Concat(definition.Procedures.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())))), GetSchema(), 144);
 
         PgDefinition roundTrip = rebuilt.ToDefinition();
 
@@ -8219,7 +8220,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(parameter.DataType, returnType);
 
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true).ToSql()), GetSchema(), 151);
+        rebuilt.ProcessStatements(ParseStatements(function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 151);
         PgStoredFunction roundTrip = Assert.Single(rebuilt.ToDefinition().Functions.Values);
 
         Assert.Equal(function.Parameters, roundTrip.Parameters);
@@ -8518,7 +8519,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.False(type.Options.Collatable);
 
         var rebuilt = CreateBuilder();
-        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true).ToSql()), GetSchema(), 171);
+        rebuilt.ProcessStatements(ParseStatements(type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()), GetSchema(), 171);
         AddBaseTypeIo(rebuilt, "t", "read_t", "write_t");
 
         Assert.Equal(type, Assert.Single(rebuilt.ToDefinition().CustomTypes.Values));
@@ -8626,7 +8627,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
-            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql())
+            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())
                 .Concat(definition.Tables.Values.Select(item => item.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql())))), GetSchema(), 175);
         AddSupportFunctions(rebuilt, definition);
         PgDefinition roundTrip = rebuilt.ToDefinition();
@@ -8656,7 +8657,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
 
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements(string.Join("; ",
-            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true).ToSql()))), GetSchema(), 182);
+            definition.CustomTypes.Values.Select(type => type.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()))), GetSchema(), 182);
         AddSupportFunctions(rebuilt, definition);
 
         Assert.Equal(definition.CustomTypes, rebuilt.ToDefinition().CustomTypes);
@@ -10460,7 +10461,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         {
             Like = new DataType.Int()
         });
-        string sql = pending.ToCreateStatement(true).ToSql();
+        string sql = pending.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         Assert.Contains("LIKE = INT", sql);
         Assert.DoesNotContain("INTERNALLENGTH", sql);
         Assert.DoesNotContain("PASSEDBYVALUE", sql);
@@ -10764,7 +10765,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("label", Assert.Single(summary.OutputColumns).Name);
         Assert.Contains("\"preferred\".\"things\"", summary.NormalizedBody!.ToSql());
         Assert.Contains("\"public\".\"summary\"", views.GetEntry("consumer").NormalizedBody!.ToSql());
-        Assert.Contains("FROM Things", summary.ToCreateStatement(false).ToSql());
+        Assert.Contains("FROM Things", summary.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ToSql());
     }
 
     [Fact]
@@ -10789,8 +10790,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(left, right);
         Assert.Equal(left.GetHashCode(), right.GetHashCode());
         Assert.Equal(ViewCheckOptionScope.Local, left.CheckOption);
-        Assert.Contains("ORDER BY internal_name", left.ToCreateStatement(false).ToSql());
-        Assert.IsType<ViewCheckOption.Specified>(right.ToCreateStatement(false).ViewCheckOption);
+        Assert.Contains("ORDER BY internal_name", left.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ToSql());
+        Assert.IsType<ViewCheckOption.Specified>(right.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ViewCheckOption);
     }
 
     [Theory]
@@ -10868,7 +10869,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(ViewCheckOptionScope.Cascaded, view.CheckOption);
         Assert.Equal("id", Assert.Single(view.OutputColumns).Name);
         Assert.Contains("""FROM "public"."items" """.TrimEnd(), view.NormalizedBody!.ToSql());
-        Assert.IsType<ViewCheckOption.Unspecified>(view.ToCreateStatement(false).ViewCheckOption);
+        Assert.IsType<ViewCheckOption.Unspecified>(view.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).ViewCheckOption);
 
         var context = new ReferencedItemsManager { Filters = ObjectNameFilters.All };
         var relation = Assert.Single(view.GetReferencedItems(context).OfType<ItemRef.ObjectNameRef>());
@@ -10984,8 +10985,8 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.True(view.Recursive);
         Assert.Equal("step", Assert.Single(view.OutputColumns).Name);
         Assert.Contains("\"walk\".\"step\"", view.NormalizedBody!.ToSql());
-        Assert.Contains("RECURSIVE VIEW", view.ToCreateStatement(true).ToSql());
-        Assert.Equal("step", Assert.Single(view.ToCreateStatement(true).Columns!).Name);
+        Assert.Contains("RECURSIVE VIEW", view.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql());
+        Assert.Equal("step", Assert.Single(view.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).Columns!).Name);
     }
 
     [Fact]
@@ -11071,7 +11072,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("total", Assert.Single(summary.OutputColumns).Name);
         Assert.Contains("\"public\".\"source_view\"", summary.NormalizedBody!.ToSql());
         Assert.Contains("\"public\".\"summary\"", definition.Views.GetEntry("consumer").NormalizedBody!.ToSql());
-        CreateMaterializedView statement = summary.ToCreateStatement(includeSchema: true);
+        CreateMaterializedView statement = summary.ToCreateStatement(includeSchema: true, PgTestConfig.GetDifferFormatManager());
         Assert.Equal("total", Assert.Single(statement.Columns!).Name);
         Assert.Contains("SELECT amount + 1 FROM source_view WITH NO DATA", statement.ToSql());
     }
@@ -11102,7 +11103,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal("""COMMENT ON INDEX "public"."ix" IS 'summary label index'""",
             new CommentOn(comment.Key.ToStatementTarget(), new Value.SingleQuotedString(comment.Value)).ToSql());
 
-        string createView = view.ToCreateStatement(true).ToSql();
+        string createView = view.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql();
         string[] createIndexes = [.. view.ToCreateIndexStatements(true, PgTestConfig.GetDifferFormatManager()).Select(statement => statement.ToSql())];
         var rebuilt = CreateBuilder();
         rebuilt.ProcessStatements(ParseStatements($"CREATE TABLE items (amount INT, title TEXT); {createView}"), GetSchema(), 1);
@@ -11215,9 +11216,9 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
         Assert.Equal(explicitDefaults, implicitDefaults);
         Assert.Equal(explicitDefaults.GetHashCode(), implicitDefaults.GetHashCode());
         Assert.NotEqual(implicitDefaults, unpopulated);
-        Assert.Equal("custom_am", implicitDefaults.ToCreateStatement(false).AccessMethod!.Name);
-        Assert.Equal(expectedTablespace, implicitDefaults.ToCreateStatement(false).Tablespace!.Name);
-        Assert.True(implicitDefaults.ToCreateStatement(false).WithData);
+        Assert.Equal("custom_am", implicitDefaults.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).AccessMethod!.Name);
+        Assert.Equal(expectedTablespace, implicitDefaults.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).Tablespace!.Name);
+        Assert.True(implicitDefaults.ToCreateStatement(false, PgTestConfig.GetDifferFormatManager()).WithData);
 
         PgMaterializedView Build(string sql)
         {
@@ -11273,7 +11274,7 @@ public class PgDefinitionBuilderTests : PgDefinitionBuildingTestsBase
     private static void AddSupportFunctions(PgDefinitionBuilder builder, PgDefinition definition)
     {
         builder.ProcessStatements(ParseStatements(string.Join("; ",
-            definition.Functions.Values.Select(function => function.ToCreateStatement(true).ToSql()))), GetSchema(), 0);
+            definition.Functions.Values.Select(function => function.ToCreateStatement(true, PgTestConfig.GetDifferFormatManager()).ToSql()))), GetSchema(), 0);
     }
 
 }

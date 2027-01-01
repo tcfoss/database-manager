@@ -1,5 +1,5 @@
 using TcfOss.DatabaseManager.Core.Common;
-using TcfOss.DatabaseManager.Postgres.Configuration;
+using TcfOss.DatabaseManager.Core.Configuration;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
@@ -33,5 +33,10 @@ public static class PgStorageDefaults
     public static Identifier GetIndexTablespace(PgServerDefaults defaults)
     {
         return defaults.Tablespace ?? defaults.CatalogTablespace;
+    }
+
+    internal static Identifier? OmitIfDefault(Identifier? value, Identifier? defaultValue)
+    {
+        return value != null && string.Equals(value.Name, defaultValue?.Name, StringComparison.Ordinal) ? null : value;
     }
 }

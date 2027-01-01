@@ -47,7 +47,7 @@ public class DatabaseObjectReferencedItemsTests
 
     private record TestView(ObjectIdentifier Name, Select Body) : View(Name, Body)
     {
-        public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             throw new NotSupportedException();
         }

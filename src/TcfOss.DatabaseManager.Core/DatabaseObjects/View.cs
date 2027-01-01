@@ -40,7 +40,7 @@ public abstract record View(ObjectIdentifier Name, Select Body)
         return Body.ToPseudoTable(Name.Name, Name, null, PseudoTableType.View);
     }
 
-    public abstract CreateView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
+    public abstract CreateView ToCreateStatement(bool includeSchema, DifferFormatManager manager);
 
     public virtual IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {

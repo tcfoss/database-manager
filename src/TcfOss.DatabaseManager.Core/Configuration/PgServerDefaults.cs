@@ -1,6 +1,6 @@
 using TcfOss.DatabaseManager.Core.Common;
 
-namespace TcfOss.DatabaseManager.Postgres.Configuration;
+namespace TcfOss.DatabaseManager.Core.Configuration;
 
 public record PgServerDefaults
 {

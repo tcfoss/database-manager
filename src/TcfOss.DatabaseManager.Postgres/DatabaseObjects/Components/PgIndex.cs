@@ -6,6 +6,7 @@ using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.StatementAnalysis;
 using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Statements.Components;
+using TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 
 namespace TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
 
@@ -66,6 +67,11 @@ public record PgIndex(PgIndexDefinition Definition)
     {
         ObjectName tableName = table.ToObjectName(includeSchema ? 2 : 1);
         SqlValueList<StatementKeyPart> columns = Definition.Columns.Map(column => column.ToStatementKeyPart(manager.Formatting.OmitModifiersIfDefault));
+        Identifier? tablespace = Definition.Tablespace;
+        if (manager.Formatting.OmitModifiersIfDefault && manager.PgServerDefaults is { } defaults)
+        {
+            tablespace = PgStorageDefaults.OmitIfDefault(tablespace, PgStorageDefaults.GetIndexTablespace(defaults));
+        }
         return Definition.Unique
             ? new CreateIndex.Unique(columns, Name, tableName)
             {
@@ -79,7 +85,7 @@ public record PgIndex(PgIndexDefinition Definition)
                     ? null
                     : new PgCreateIndexOptions(false, Only)
                     {
-                        Tablespace = Definition.Tablespace,
+                        Tablespace = tablespace,
                         NullsDistinct = Definition.NullsNotDistinct ? false : null
                     }
             }
@@ -95,7 +101,7 @@ public record PgIndex(PgIndexDefinition Definition)
                     ? null
                     : new PgCreateIndexOptions(false, Only)
                     {
-                        Tablespace = Definition.Tablespace
+                        Tablespace = tablespace
                     }
             };
     }

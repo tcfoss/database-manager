@@ -8,7 +8,7 @@ namespace TcfOss.DatabaseManager.Core.Tests.DatabaseObjects;
 
 public record TestView(ObjectIdentifier Name, Select Body) : View(Name, Body)
 {
-    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateView ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateView(Name.ToObjectName(includeSchema ? 2 : 1), Body);
     }

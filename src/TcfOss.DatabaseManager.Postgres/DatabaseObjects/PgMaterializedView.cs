@@ -56,13 +56,20 @@ public sealed record PgMaterializedView(ObjectIdentifier Name, Select Body) : ID
         return new PseudoTable(Name.Name, Name, [.. OutputColumns.Select(column => column.Name)], PseudoTableType.View);
     }
 
-    public CreateMaterializedView ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public CreateMaterializedView ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
+        Identifier? accessMethod = AccessMethod;
+        Identifier? tablespace = Tablespace;
+        if (manager.Formatting.OmitModifiersIfDefault && manager.PgServerDefaults is { } defaults)
+        {
+            accessMethod = PgStorageDefaults.OmitIfDefault(accessMethod, PgStorageDefaults.GetMaterializedViewAccessMethod(defaults));
+            tablespace = PgStorageDefaults.OmitIfDefault(tablespace, PgStorageDefaults.GetMaterializedViewTablespace(defaults));
+        }
         return new CreateMaterializedView(Name.ToObjectName(includeSchema ? 2 : 1), Body)
         {
             Columns = DeclaredColumns,
-            AccessMethod = AccessMethod,
-            Tablespace = Tablespace,
+            AccessMethod = accessMethod,
+            Tablespace = tablespace,
             StorageParameters = StorageParameters.Count == 0 ? null : StorageParameters,
             WithData = WithData
         };

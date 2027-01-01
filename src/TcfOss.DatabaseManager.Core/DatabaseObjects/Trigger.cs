@@ -29,7 +29,7 @@ public abstract record Trigger(ObjectIdentifier Name, ObjectIdentifier OnTable, 
         return HashCode.Combine(Name, OnTable, Body);
     }
 
-    public abstract CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
+    public abstract CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager manager);
 
     public virtual IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {

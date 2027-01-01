@@ -1,4 +1,4 @@
-namespace TcfOss.DatabaseManager.Postgres.Configuration;
+namespace TcfOss.DatabaseManager.Core.Configuration;
 
 /// <summary>Operator classes, same-type binary operators, and their type information.</summary>
 public sealed record PgOperatorClassCatalog(

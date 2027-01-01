@@ -7,8 +7,8 @@ using TcfOss.DatabaseManager.Postgres.Configuration;
 using TcfOss.DatabaseManager.Postgres.Configuration.Attributes;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects;
 using TcfOss.DatabaseManager.Postgres.DatabaseObjects.Components;
-using static TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog;
-using BinaryOperator = TcfOss.DatabaseManager.Postgres.Configuration.PgOperatorClassCatalog.BinaryOperator;
+using static TcfOss.DatabaseManager.Core.Configuration.PgOperatorClassCatalog;
+using BinaryOperator = TcfOss.DatabaseManager.Core.Configuration.PgOperatorClassCatalog.BinaryOperator;
 
 namespace TcfOss.DatabaseManager.Postgres.DefinitionBuilding;
 

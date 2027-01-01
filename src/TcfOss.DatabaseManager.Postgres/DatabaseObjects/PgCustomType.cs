@@ -31,7 +31,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         return ObjectHandle.Create(Name, nameHandling, PgNameScopes.Type);
     }
 
-    public abstract Statement ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null);
+    public abstract Statement ToCreateStatement(bool includeSchema, DifferFormatManager manager);
 
     public IEnumerable<ItemRef> GetReferencedItems(ReferencedItemsManager context)
     {
@@ -45,7 +45,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 
     public record Enumerated(ObjectIdentifier Name, SqlValueList<string> Labels) : PgCustomType(Name)
     {
-        public override CreateType.Enumerated ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateType.Enumerated ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             return new CreateType.Enumerated(Name.ToObjectName(includeSchema ? 2 : 1), [.. Labels]);
         }
@@ -53,7 +53,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 
     public record Composite(ObjectIdentifier Name, SqlValueList<PgCompositeTypeField> Attributes) : PgCustomType(Name)
     {
-        public override CreateType.Composite ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateType.Composite ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             return new CreateType.Composite(Name.ToObjectName(includeSchema ? 2 : 1),
                 [.. Attributes.Select(field => new CompositeTypeField(field.Name, field.DataType, field.Collation))]);
@@ -77,7 +77,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 
     public record Shell(ObjectIdentifier Name) : PgCustomType(Name)
     {
-        public override CreateType.PgShell ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateType.PgShell ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             return new CreateType.PgShell(Name.ToObjectName(includeSchema ? 2 : 1));
         }
@@ -85,7 +85,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
 
     public record Base(ObjectIdentifier Name, PgBaseTypeOptions Options) : PgCustomType(Name)
     {
-        public override CreateType.PgBase ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateType.PgBase ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             return new CreateType.PgBase(Name.ToObjectName(includeSchema ? 2 : 1), Options.ToStatementOptions());
         }
@@ -119,7 +119,7 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
         public PgTypeSupportFunction? SubtypeDiff { get; init; }
         public ObjectName? MultirangeTypeName { get; init; }
 
-        public override CreateType.PgRange ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateType.PgRange ToCreateStatement(bool includeSchema, DifferFormatManager manager)
         {
             return new CreateType.PgRange(Name.ToObjectName(includeSchema ? 2 : 1), Subtype,
                 SubtypeOpClass, Collation, Canonical?.Name, SubtypeDiff?.Name, MultirangeTypeName);
@@ -175,13 +175,18 @@ public abstract record PgCustomType(ObjectIdentifier Name) : IDatabaseObject<Sta
             {
                 yield return collationReference;
             }
-            foreach (ItemRef item in ToCreateStatement(true).GetReferencedItems(context))
+            foreach (ItemRef item in BuildCreateStatement(true).GetReferencedItems(context))
             {
                 yield return item;
             }
         }
 
-        public override CreateDomain ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+        public override CreateDomain ToCreateStatement(bool includeSchema, DifferFormatManager manager)
+        {
+            return BuildCreateStatement(includeSchema);
+        }
+
+        private CreateDomain BuildCreateStatement(bool includeSchema)
         {
             return new CreateDomain(Name.ToObjectName(includeSchema ? 2 : 1), BaseType)
             {

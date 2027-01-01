@@ -47,15 +47,15 @@ public partial class MyDownloadSchema(
 
             WriteTables(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteTriggers(schema.RootPath, definition, schemaId, formatter);
+            WriteTriggers(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteFunctions(schema.RootPath, definition, schemaId, formatter);
+            WriteFunctions(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteProcedures(schema.RootPath, definition, schemaId, formatter);
+            WriteProcedures(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteViews(schema.RootPath, definition, schemaId, formatter);
+            WriteViews(schema.RootPath, definition, schemaId, formatContext, formatter);
 
-            WriteEvents(schema.RootPath, definition, schemaId, formatter);
+            WriteEvents(schema.RootPath, definition, schemaId, formatContext, formatter);
         }
     }
 
@@ -77,7 +77,7 @@ public partial class MyDownloadSchema(
         }
     }
 
-    private void WriteTriggers(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, Formatter formatter)
+    private void WriteTriggers(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Triggers");
         _fileWriter.CreateDirectory(dirPath);
@@ -87,12 +87,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "trigger", objectKey, fpath);
 
-            CreateTrigger stmt = trigger.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
+            CreateTrigger stmt = trigger.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
             WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteFunctions(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, Formatter formatter)
+    private void WriteFunctions(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Functions");
         _fileWriter.CreateDirectory(dirPath);
@@ -102,12 +102,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "function", objectKey, fpath);
 
-            CreateFunction stmt = function.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
+            CreateFunction stmt = function.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
             WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteProcedures(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, Formatter formatter)
+    private void WriteProcedures(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Procedures");
         _fileWriter.CreateDirectory(dirPath);
@@ -117,12 +117,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "procedure", objectKey, fpath);
 
-            CreateProcedure stmt = procedure.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
+            CreateProcedure stmt = procedure.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
             WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }
 
-    private void WriteViews(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, Formatter formatter)
+    private void WriteViews(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Views");
         _fileWriter.CreateDirectory(dirPath);
@@ -132,12 +132,12 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "view", objectKey, fpath);
 
-            CreateView stmt = view.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
+            CreateView stmt = view.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
             WriteStatement(fpath, stmt, formatter);
         }
     }
 
-    private void WriteEvents(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, Formatter formatter)
+    private void WriteEvents(string rootDir, MyDefinition definition, SchemaIdentifier schemaId, DifferFormatManager formatContext, Formatter formatter)
     {
         string dirPath = Path.Combine(rootDir, "Events");
         _fileWriter.CreateDirectory(dirPath);
@@ -147,7 +147,7 @@ public partial class MyDownloadSchema(
 
             s_logWritingObject(_logger, "event", objectKey, fpath);
 
-            CreateEvent stmt = evt.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema);
+            CreateEvent stmt = evt.ToCreateStatement(_config.Formatting.ObjectNamePrefixWithSchema, formatContext);
             WriteStatement(fpath, stmt, formatter, useDelimiter: true);
         }
     }

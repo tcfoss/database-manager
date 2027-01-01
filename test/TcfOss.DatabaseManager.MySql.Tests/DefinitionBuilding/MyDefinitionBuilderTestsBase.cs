@@ -1095,7 +1095,7 @@ public abstract class MyDefinitionBuilderTestsBase
 
         Assert.NotNull(parameter.DefaultExpression);
         var rebuilt = GetDefinitionBuilder();
-        rebuilt.ProcessStatements(TextParser.ParseText(procedure.ToCreateStatement(true).ToSql()), Schema, 1);
+        rebuilt.ProcessStatements(TextParser.ParseText(procedure.ToCreateStatement(true, GetDifferFormatManager()).ToSql()), Schema, 1);
         Assert.Equal(procedure.Parameters, Assert.Single(rebuilt.ToDefinition().Procedures).Value.Parameters);
     }
 
@@ -1119,7 +1119,7 @@ public abstract class MyDefinitionBuilderTestsBase
 
         Assert.NotNull(parameter.DefaultExpression);
         var rebuilt = GetDefinitionBuilder();
-        rebuilt.ProcessStatements(TextParser.ParseText(function.ToCreateStatement(true).ToSql()), Schema, 1);
+        rebuilt.ProcessStatements(TextParser.ParseText(function.ToCreateStatement(true, GetDifferFormatManager()).ToSql()), Schema, 1);
         Assert.Equal(function.Parameters, Assert.Single(rebuilt.ToDefinition().Functions).Value.Parameters);
     }
 
@@ -2343,7 +2343,7 @@ public abstract class MyDefinitionBuilderTestsBase
 
         var view = Assert.Single(definition.Views).Value;
         Assert.Equal(expectedMode, view.CheckOption?.ToSql());
-        CreateView statement = view.ToCreateStatement(includeSchema: true);
+        CreateView statement = view.ToCreateStatement(includeSchema: true, GetDifferFormatManager());
         if (expectedMode == null)
         {
             Assert.Null(statement.ViewCheckOption);

@@ -8,7 +8,7 @@ namespace TcfOss.DatabaseManager.Core.Tests.DatabaseObjects;
 public record TestTrigger(ObjectIdentifier Name, ObjectIdentifier OnTable, Statement Body)
     : Trigger(Name, OnTable, Body)
 {
-    public override CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateTrigger ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         throw new NotImplementedException();
     }

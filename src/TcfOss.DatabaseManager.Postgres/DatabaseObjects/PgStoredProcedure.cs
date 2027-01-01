@@ -45,7 +45,7 @@ public record PgStoredProcedure(
         return PgRoutineNameBinder.GetReferencedItems(Name, Parameters, null, Body, Options?.Language, context);
     }
 
-    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateProcedure ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         bool quoteBody = Body is BeginEnd or LabeledStatement.Pg { SubStatement: BeginEnd }
             or PgRoutineBody.StatementBody { UseAsBeforeBody: true };

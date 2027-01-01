@@ -36,7 +36,7 @@ public record MyStoredFunction(ObjectIdentifier Name, SqlValueList<RoutineParame
         return HashCode.Combine(base.GetHashCode(), Aggregate, Definer, SecurityContext, Comment, Deterministic, SqlDataRelation);
     }
 
-    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager? manager = null)
+    public override CreateFunction ToCreateStatement(bool includeSchema, DifferFormatManager manager)
     {
         return new CreateFunction(Name.ToObjectName(includeSchema ? 2 : 1), [.. Parameters.Select(parameter => parameter.ToStatementParameter())], ReturnType.ToStatementReturn(), Body)
         {
