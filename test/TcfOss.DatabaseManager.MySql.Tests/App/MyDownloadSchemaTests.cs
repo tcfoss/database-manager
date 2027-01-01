@@ -2,6 +2,7 @@ using System.IO.Abstractions.TestingHelpers;
 using TcfOss.DatabaseManager.Core.Common;
 using TcfOss.DatabaseManager.Core.IO;
 using TcfOss.DatabaseManager.Core.Parsing;
+using TcfOss.DatabaseManager.Core.Statements;
 using TcfOss.DatabaseManager.Core.Tests;
 using TcfOss.DatabaseManager.MySql.App;
 using TcfOss.DatabaseManager.MySql.BuiltIn;
@@ -21,8 +22,6 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
     [Fact]
     public async Task WritesObjects()
     {
-        // TODO: Clean up downloader to improve formatting.
-
         var (_, fs) = await DownloadAsync(GetLibraryConfig());
 
         const string bookText = """
@@ -39,13 +38,46 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
                 `isbn` VARCHAR(20) NULL DEFAULT NULL,
                 `full_title` VARCHAR(400) GENERATED ALWAYS AS (CONCAT(CONCAT_WS(': ', `title`, `subtitle`), IF((`publication_year` IS NOT NULL), CONCAT(' (', `publication_year`, ')'), ''))) VIRTUAL,
                 PRIMARY KEY (`book_id`)
-            )
-             ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci
-            ;
+            ) ENGINE InnoDB CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
             """;
 
         Assert.NotNull(fs.AllDirectories);
         Assert.Equal(bookText, fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents.TrimEnd());
+    }
+
+    [Fact]
+    public async Task FormatsAndParsesEachObjectKind()
+    {
+        MyConfig config = GetLibraryConfig();
+        config = config with { Formatting = config.Formatting with { TabSize = 2, OpeningParensOnNewLine = false } };
+        var (_, fs) = await DownloadAsync(config);
+        var parser = new TextParser(new MyLexer(), new MyParser());
+
+        string table = fs.GetFile("LibraryCatalog/Tables/book.sql").TextContents;
+        Assert.Contains("CREATE TABLE `book` (", table);
+        Assert.Contains("\n  `book_id`", table);
+        Assert.IsType<CreateTable>(Assert.Single(parser.ParseText(table), statement => statement is not InertOnly));
+
+        string view = fs.GetFile("LibraryActivity/Views/available_books.sql").TextContents;
+        Assert.Contains("\n  DEFINER", view);
+        Assert.IsType<CreateView>(Assert.Single(parser.ParseText(view), statement => statement is not InertOnly));
+
+        (string path, Type statementType)[] programs =
+        [
+            ("LibraryCatalog/Triggers/tr_genre_before_update.sql", typeof(CreateTrigger)),
+            ("LibraryActivity/Functions/get_late_charge.sql", typeof(CreateFunction)),
+            ("LibraryActivity/Procedures/search_available_books.sql", typeof(CreateProcedure)),
+            ("LibraryIdentity/Events/deactivate_stale_users.sql", typeof(CreateEvent)),
+        ];
+        foreach ((string path, Type statementType) in programs)
+        {
+            string sql = fs.GetFile(path).TextContents;
+            Assert.StartsWith("DELIMITER //", sql);
+            Assert.EndsWith($"//{Environment.NewLine}{Environment.NewLine}DELIMITER ;{Environment.NewLine}", sql);
+            Assert.Contains("\n  DEFINER", sql);
+            Assert.IsType(statementType, Assert.Single(parser.ParseText(sql),
+                statement => statement is not InertOnly and not MySql.Statements.SetDelimiter));
+        }
     }
 
     private static MyConfig GetLibraryConfig()
@@ -77,8 +109,10 @@ public class MyDownloadSchemaTests(MyInfoSchemaContextFixture fixture)
         var fs = new MockFileSystem();
         var writer = new FileWriter(fs, new TestLogger<FileWriter>());
         var repo = new InfoSchemaRepo(config, _fixture.CreateFactory(), new FakeRawEntityRetriever());
-        var loader = new MyDbDefinitionLoader(config, repo, new TextParser(new MyLexer(), new MyParser()), new MyFunctionNameProvider(), new TestLogger<MyDbDefinitionLoader>());
-        var downloader = new MyDownloadSchema(config, new TestLogger<MyDownloadSchema>(), loader, writer);
+        var parser = new TextParser(new MyLexer(), new MyParser());
+        var functionNameProvider = new MyFunctionNameProvider();
+        var loader = new MyDbDefinitionLoader(config, repo, parser, functionNameProvider, new TestLogger<MyDbDefinitionLoader>());
+        var downloader = new MyDownloadSchema(config, new TestLogger<MyDownloadSchema>(), loader, writer, parser, functionNameProvider);
 
         await downloader.ExecuteAsync();
         return (writer, fs);

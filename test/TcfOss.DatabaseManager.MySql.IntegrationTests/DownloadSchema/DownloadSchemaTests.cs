@@ -85,23 +85,23 @@ public abstract class DownloadSchemaTests<TBuilderEntity, TContainerEntity, TFix
         Assert.True(File.Exists(procPath), "Search Available Books procedure SQL file does not exist.");
 
         var procContent = File.ReadAllLines(procPath);
+        string[] nonEmptyLines = [.. procContent.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim())];
 
-        var skipLines = 2;
         string[] expectedLines = [
+            "DELIMITER //",
             "CREATE",
             "DEFINER = `admin`@`localhost`",
             $"PROCEDURE `search_available_books` (IN `search_term` VARCHAR(255) {DefaultCharacterSetAndCollation})",
             "LANGUAGE SQL NOT DETERMINISTIC CONTAINS SQL SQL SECURITY DEFINER",
             "BEGIN",
-            "",
-            "SELECT",
-            "ab.book_id,"
         ];
 
         for (var i = 0; i < expectedLines.Length; i++)
         {
-            Assert.Equal(expectedLines[i], procContent[i + skipLines].Trim());
+            Assert.Equal(expectedLines[i], nonEmptyLines[i]);
         }
+        Assert.Contains(nonEmptyLines, line => line.StartsWith("SELECT", StringComparison.Ordinal));
+        Assert.Contains(nonEmptyLines, line => line.Contains("book_id", StringComparison.Ordinal));
 
         Assert.StartsWith("END", procContent[^3].Trim());
         Assert.Equal("DELIMITER ;", procContent[^1].Trim());
@@ -114,22 +114,22 @@ public abstract class DownloadSchemaTests<TBuilderEntity, TContainerEntity, TFix
         Assert.True(File.Exists(funcPath), "Get Late Charge function SQL file does not exist.");
 
         var funcContent = File.ReadAllLines(funcPath);
+        string[] nonEmptyLines = [.. funcContent.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim())];
 
-        var skipLines = 2;
         string[] expectedLines = [
+            "DELIMITER //",
             "CREATE",
             "DEFINER = `admin`@`localhost`",
             $"FUNCTION `get_late_charge` ({DefaultFunctionParameterDirection}`rental_id` INT{DefaultIntegerWidthString}{DefaultNumericAttributeString}, {DefaultFunctionParameterDirection}`lateness_rate` DECIMAL(10,2){DefaultNumericAttributeString})",
             "RETURNS DECIMAL(10,2)",
             "LANGUAGE SQL NOT DETERMINISTIC READS SQL DATA SQL SECURITY DEFINER",
             "BEGIN",
-            "",
-            "DECLARE late_charge DECIMAL(10,2) DEFAULT 0.00;",
+            "DECLARE `late_charge` DECIMAL(10,2) DEFAULT 0.00;",
         ];
 
         for (var i = 0; i < expectedLines.Length; i++)
         {
-            Assert.Equal(expectedLines[i], funcContent[i + skipLines].Trim());
+            Assert.Equal(expectedLines[i], nonEmptyLines[i]);
         }
 
         Assert.StartsWith("END", funcContent[^3].Trim());
@@ -143,23 +143,22 @@ public abstract class DownloadSchemaTests<TBuilderEntity, TContainerEntity, TFix
         Assert.True(File.Exists(triggerPath), "Genre Before Update trigger SQL file does not exist.");
 
         var triggerContent = File.ReadAllLines(triggerPath);
+        string[] nonEmptyLines = [.. triggerContent.Where(line => !string.IsNullOrWhiteSpace(line)).Select(line => line.Trim())];
 
-        var skipLines = 2;
         string[] expectedLines = [
+            "DELIMITER //",
             "CREATE",
             "DEFINER = `admin`@`localhost`",
             "TRIGGER `tr_genre_before_update`",
-            "BEFORE UPDATE",
-            "ON `genre`",
+            "BEFORE UPDATE ON `genre`",
             "FOR EACH ROW",
             "BEGIN",
-            "",
-            "DECLARE parent_name VARCHAR(25);",
+            "DECLARE `parent_name` VARCHAR(25);",
         ];
 
         for (var i = 0; i < expectedLines.Length; i++)
         {
-            Assert.Equal(expectedLines[i], triggerContent[i + skipLines].Trim());
+            Assert.Equal(expectedLines[i], nonEmptyLines[i]);
         }
 
         Assert.StartsWith("END", triggerContent[^3].Trim());
@@ -189,7 +188,7 @@ public abstract class DownloadSchemaTests<TBuilderEntity, TContainerEntity, TFix
             Assert.Equal(expectedLines[i], viewContent[i + skipLines].Trim());
         }
 
-        Assert.StartsWith("SELECT", viewContent[^1]);
+        Assert.Contains(viewContent, line => line.TrimStart().StartsWith("SELECT", StringComparison.Ordinal));
         Assert.EndsWith(";", viewContent[^1]);
     }
 }

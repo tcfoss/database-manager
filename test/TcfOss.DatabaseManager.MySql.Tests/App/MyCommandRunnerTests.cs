@@ -108,7 +108,7 @@ public class MyCommandRunnerTests
             parser,
             formatter,
             fsLoader,
-            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader, fileWriter),
+            new MyDownloadSchema(config, factory.CreateLogger<MyDownloadSchema>(), dbLoader, fileWriter, textParser, new MyFunctionNameProvider()),
             writer,
             new MyChangeComputer(config, writer, dbLoader, fsLoader, dbLoader, dbLoader, factory.CreateLogger<MyChangeComputer>()),
             new SourceManager(),
